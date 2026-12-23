@@ -224,12 +224,84 @@ impl Object {
 
 /// Reads a Blueprint file.
 pub fn parse_blueprint(source: &str) -> Result<Document, ParseError> {
-    blp::parse(source)
+    let mut doc = blp::parse(source)?;
+    doc.objects.iter_mut().for_each(name_enums);
+    Ok(doc)
 }
 
 /// Reads a GtkBuilder XML file.
 pub fn parse_ui(source: &str) -> Result<Document, ParseError> {
-    xml::parse(source)
+    let mut doc = xml::parse(source)?;
+    doc.objects.iter_mut().for_each(name_enums);
+    Ok(doc)
+}
+
+/// The values of common enum properties, by number. `blueprint-compiler` writes the numbers.
+const ENUMS: &[(&[&str], &[&str])] = &[
+    (
+        &["halign", "valign"],
+        &[
+            "fill",
+            "start",
+            "end",
+            "center",
+            "baseline-fill",
+            "baseline-center",
+        ],
+    ),
+    (&["orientation"], &["horizontal", "vertical"]),
+    (&["justify"], &["left", "right", "center", "fill"]),
+    (&["icon-size"], &["inherit", "normal", "large"]),
+    (&["ellipsize"], &["none", "start", "middle", "end"]),
+    (
+        &["content-fit"],
+        &["fill", "contain", "cover", "scale-down"],
+    ),
+    (
+        &["selection-mode"],
+        &["none", "single", "browse", "multiple"],
+    ),
+    (
+        &["hscrollbar-policy", "vscrollbar-policy"],
+        &["always", "automatic", "never", "external"],
+    ),
+];
+
+/// Gives enum values one spelling: `center`, whether written so, as `3`, or as
+/// `GTK_ALIGN_CENTER`.
+fn name_enums(o: &mut Object) {
+    let properties = o.properties.iter_mut().map(|(n, v)| (&*n, v));
+    let setters = o.setters.iter_mut().map(|(_, n, v)| (&*n, v));
+    for (name, value) in properties.chain(setters) {
+        let Some((_, nicks)) = ENUMS
+            .iter()
+            .find(|(names, _)| names.contains(&name.as_str()))
+        else {
+            continue;
+        };
+        let nick = match &*value {
+            Value::Number(n) => nicks.get(*n as usize).copied(),
+            Value::Ident(s) | Value::String(s) => {
+                let s = s.to_lowercase().replace('_', "-");
+                // The longest, as `baseline-fill` also ends in `fill`.
+                let ends =
+                    |n: &&&str| s == **n || s.starts_with("gtk-") && s.ends_with(&format!("-{n}"));
+                nicks.iter().filter(ends).max_by_key(|n| n.len()).copied()
+            }
+            _ => None,
+        };
+        if let Some(nick) = nick {
+            *value = Value::Ident(nick.into());
+        }
+    }
+    for (_, value) in &mut o.properties {
+        if let Value::Object(o) = value {
+            name_enums(o);
+        }
+    }
+    for child in &mut o.children {
+        name_enums(&mut child.object);
+    }
 }
 
 /// Reads either, telling them apart by the first character.

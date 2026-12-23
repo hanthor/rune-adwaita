@@ -263,6 +263,13 @@ impl Ui {
         tree.keys.remove(&std::mem::take(&mut node.key));
     }
 
+    /// The names of all objects of a class, in file order.
+    pub fn instances(&self, class: &str) -> Vec<String> {
+        let nodes = self.tree.nodes.iter().filter(|n| !n.removed);
+        let named = nodes.filter(|n| n.classes.iter().any(|c| c == class));
+        named.map(|n| n.key.clone()).collect()
+    }
+
     /// Whether there is an object with this id or class.
     pub fn has(&self, object: &str) -> bool {
         self.find(object).is_some()
@@ -431,7 +438,13 @@ impl Ui {
         if let Some(v) = setters.get(&key).or_else(|| self.changed.get(&key)) {
             return Some(v.clone());
         }
-        match self.tree.nodes[node].props.get(property)? {
+        let Some(value) = self.tree.nodes[node].props.get(property) else {
+            // A control's number is that of its adjustment until it changes.
+            let adjustment = (property == "value").then(|| self.object_in(node, "adjustment"));
+            let adjustment = adjustment.flatten().filter(|a| *a != node && depth < 16)?;
+            return self.value(adjustment, property, setters, depth + 1);
+        };
+        match value {
             (Value::Bind(e), scope) => self.evaluate(e, *scope, setters, depth),
             (v, _) => Some(v.clone()),
         }
@@ -1412,8 +1425,8 @@ impl Painting {
             "GtkButton" | "GtkToggleButton" | "GtkLinkButton" => self.button(n, b),
             "GtkMenuButton" => self.menu_button(n, b),
             "AdwSplitButton" => {
-                let menu = self.menu_button(n, b).min_w(28.0).px(0.0);
-                row().gap(1.0).child(self.button(n, b)).child(menu)
+                let (button, menu) = (self.button(n, b), self.menu_button(n, b));
+                crate::widgets::split(&s, button, menu, self.has_style(n, "flat"))
             }
             "GtkSwitch" => {
                 let paint = self.clone();
@@ -1702,17 +1715,20 @@ impl Painting {
 
     fn sidebar<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
         let s = b.style;
-        let mut e = col().py(6.0).role("listbox").label("Sidebar").focus_group();
+        let mut e = col()
+            .pt(6.0)
+            .pb(4.0)
+            .role("listbox")
+            .label("Sidebar")
+            .focus_group();
         let (mut index, selected) = (0, self.num(n, "selected", 0.0) as usize);
         for (i, section) in self.children(n, None).into_iter().enumerate() {
             let title = self.text(section, "title");
             if !title.is_empty() {
-                let title = text(title)
-                    .font(s.label(LabelStyle::CaptionHeading))
-                    .color(s.dimmed());
-                e = e.child(title.px(18.0).py(6.0));
+                let title = text(title).font(s.heading()).color(s.fg);
+                e = e.child(title.px(12.0).pb(12.0).pt(if i > 0 { 12.0 } else { 0.0 }));
             } else if i > 0 {
-                e = e.child(el().h(1.0).mx(12.0).my(6.0).fill(s.border()));
+                e = e.child(el().h(1.0).mx(6.0).my(6.0).fill(s.border()));
             }
             for item in self.children(section, None) {
                 let (at, paint) = (index, self.clone());
@@ -1723,8 +1739,8 @@ impl Painting {
                     .key(self.key(item))
                     .items_center()
                     .gap(12.0)
-                    .min_h(40.0)
-                    .px(12.0);
+                    .min_h(42.0)
+                    .px(14.0);
                 let row = row
                     .mx(6.0)
                     .mb(2.0)
@@ -1787,6 +1803,7 @@ impl Painting {
             ("title-2", LabelStyle::Title2),
             ("title-3", LabelStyle::Title3),
             ("title-4", LabelStyle::Title4),
+            ("body", LabelStyle::Paragraph),
             ("heading", LabelStyle::Heading),
             ("caption", LabelStyle::Caption),
             ("caption-heading", LabelStyle::CaptionHeading),
@@ -1835,6 +1852,7 @@ impl Painting {
             "GtkFlowBox" => self.num(n, "column-spacing", 0.0),
             _ => self.num(n, "spacing", 0.0),
         };
+        let gap = gap + self.theme_spacing(n);
         let flow = if down { Flow::Down } else { Flow::Across };
         let e = if down { col() } else { row() };
         let gap = if self.has_style(n, "linked") {
@@ -1871,6 +1889,29 @@ impl Painting {
         e
     }
 
+    /// What libadwaita's stylesheet adds to the spacing of a box in a status page.
+    fn theme_spacing(&self, n: NodeId) -> f64 {
+        let up = |n: NodeId| {
+            let parent = self.node(n).parent?;
+            Some((parent, self.node(parent).base()))
+        };
+        let Some((parent, class)) = up(n) else {
+            return 0.0;
+        };
+        let in_clamp = |n| {
+            up(n).is_some_and(|(clamp, class)| {
+                class == "AdwClamp" && up(clamp).is_some_and(|(_, c)| c == "AdwStatusPage")
+            })
+        };
+        if in_clamp(n) {
+            36.0
+        } else if class == "GtkBox" && in_clamp(parent) {
+            12.0
+        } else {
+            0.0
+        }
+    }
+
     fn center_box<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
         let down = self.string(n, "orientation") == "vertical";
         let flow = if down { Flow::Down } else { Flow::Across };
@@ -1884,8 +1925,17 @@ impl Painting {
         let start = part("start-widget", "start");
         let center = part("center-widget", "center");
         let end = part("end-widget", "end");
+        // Expanding, the center takes what the sides leave.
+        let greedy = self
+            .slot(n, "center-widget")
+            .or_else(|| self.children(n, Some("center")).first().copied())
+            .is_some_and(|c| self.expands(c, if down { "vexpand" } else { "hexpand" }));
         let side = |c: Option<El>, last: bool| {
-            let e = if down { col() } else { row() }.items_stretch().grow(1.0);
+            let e = if down { col() } else { row() }.items_stretch();
+            if greedy {
+                return c.into_iter().fold(e, El::child);
+            }
+            let e = e.grow(1.0);
             let e = if down { e } else { e.w(0.0).shrink() };
             let e = if last { e.justify_end() } else { e };
             c.into_iter().fold(e, El::child)
@@ -1909,17 +1959,22 @@ impl Painting {
             .iter()
             .map(|c| at(*c, "column", 0.0) + at(*c, "column-span", 1.0).max(1));
         let columns = columns.max().unwrap_or(1);
-        let mut wide = vec![self.flag(n, "column-homogeneous", false); columns];
+        let same = self.flag(n, "column-homogeneous", false);
+        let mut wide = vec![same; columns];
         for c in &children {
             if self.expands(*c, "hexpand") {
                 wide[at(*c, "column", 0.0)] = true;
             }
         }
-        // Rune sizes a column by its share of the room, so narrow ones get a small share.
-        let some = wide.contains(&true);
         let tracks: Vec<_> = wide
             .iter()
-            .map(|w| GridTrack::new(0.0, if *w || !some { 1.0 } else { 0.25 }))
+            .map(|w| {
+                if *w {
+                    GridTrack::fr(1.0)
+                } else {
+                    GridTrack::auto()
+                }
+            })
             .collect();
         let gap = self
             .num(n, "column-spacing", 0.0)
@@ -1966,7 +2021,10 @@ impl Painting {
                 button
             }
             Some(c) => {
+                // Text in a button is bold.
+                b.style.weight = 700.0;
                 content = Some(self.child(c, Flow::Across, b));
+                b.style.weight = 400.0;
                 Button::new(key, "")
             }
             None if !icon.is_empty() => Button::icon(key, icon, self.name(n)),
@@ -1988,12 +2046,12 @@ impl Painting {
         let mut e = button.build(b);
         if let Some(content) = content {
             // In place of the empty label.
-            e = e.label(self.name(n)).child(content).gap(0.0);
+            e = e.label(self.name(n)).child(content).gap(0.0).px(10.0);
         }
         if active {
             e = e.fill(b.style.tint(0.3)).checked(true);
         }
-        if is("circular") { e.radius(17.0) } else { e }
+        if is("circular") { e.radius(999.0) } else { e }
     }
 
     fn menu_button<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
@@ -2010,7 +2068,12 @@ impl Painting {
             self.key(n)
         };
         let button = if split {
-            MenuButton::icon(key, "pan-down-symbolic", "More Options", menu)
+            let menu = MenuButton::icon(key, "pan-down-symbolic", "More Options", menu);
+            if self.has_style(n, "flat") {
+                menu
+            } else {
+                menu.raised()
+            }
         } else if !label.is_empty() {
             MenuButton::new(key, label, menu)
         } else {
@@ -2238,7 +2301,7 @@ impl Painting {
         };
         let ids: Vec<_> = choices.iter().map(|c| c.id.clone()).collect();
         let paint = self.clone();
-        ToggleGroup::new(self.key(n), self.name(n), choices)
+        let group = ToggleGroup::new(self.key(n), self.name(n), choices)
             .active(active)
             .enabled(self.enabled(n))
             .on_select(move |app: &mut A, id, ev| {
@@ -2246,8 +2309,23 @@ impl Painting {
                 app.ui().set_node(n, "active", Value::Number(index as f64));
                 paint.change(app, ev, n, "active-name", id);
                 paint.emit(app, ev, n, "notify::active", None);
-            })
-            .build(b)
+            });
+        let group = if self.has_style(n, "flat") {
+            group.flat()
+        } else {
+            group
+        };
+        let group = if self.has_style(n, "round") {
+            group.round()
+        } else {
+            group
+        };
+        let group = if self.flag(n, "homogeneous", false) {
+            group.homogeneous()
+        } else {
+            group
+        };
+        group.build(b)
     }
 
     /// The pages of a stack, with the name each goes by.
@@ -2302,6 +2380,11 @@ impl Painting {
         if class == "AdwInlineViewSwitcher" || class == "GtkStackSwitcher" {
             let choices: Vec<_> = views.map(|v| Choice::new(v.id, v.title)).collect();
             let group = ToggleGroup::new(self.key(n), "View", choices);
+            let group = if self.flag(n, "homogeneous", false) {
+                group.homogeneous()
+            } else {
+                group
+            };
             return group
                 .active(active.unwrap_or_default())
                 .on_select(select)
@@ -2411,10 +2494,10 @@ impl Painting {
                 group.row(self.row(c))
             } else {
                 // Other widgets go under the card, without one of their own.
-                group.widget(UiChild {
+                group.widget(UiBelow(UiChild {
                     paint: self.clone(),
                     node: c,
-                })
+                }))
             };
         }
         group
@@ -2654,6 +2737,15 @@ impl<A: UiApp> Widget<A> for UiChild {
     }
 }
 
+/// One object in a column.
+struct UiBelow(UiChild);
+
+impl<A: UiApp> Widget<A> for UiBelow {
+    fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        self.0.paint.child(self.0.node, Flow::Down, b)
+    }
+}
+
 /// One object filling the space it is given.
 struct UiFill {
     paint: Painting,
@@ -2716,6 +2808,14 @@ impl<A: UiApp> Row<A> for UiRow {
                 } else {
                     row.secret()
                 };
+                let row = p
+                    .children(n, None)
+                    .into_iter()
+                    .chain(p.children(n, Some("suffix")))
+                    .fold(row, |row, node| {
+                        let paint = p.clone();
+                        row.suffix(UiChild { paint, node })
+                    });
                 finish!(row.on_apply(move |app: &mut A, typed, ev| {
                     paint.change(app, ev, n, "text", typed);
                     paint.emit(app, ev, n, "changed", None);

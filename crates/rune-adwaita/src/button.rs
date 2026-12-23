@@ -132,7 +132,7 @@ impl<A: App> Button<A> {
             .gap(6.0)
             .px(px)
             .py(py)
-            .min_h(34.0)
+            .min_h(if self.pill { 44.0 } else { 34.0 })
             .min_w(34.0);
         let e = e.radius(if self.pill { 999.0 } else { BUTTON_RADIUS });
         let (mut e, fg) = self.style.paint(e, s);

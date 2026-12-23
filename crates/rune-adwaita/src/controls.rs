@@ -50,7 +50,11 @@ pub(crate) fn switch(on: bool, s: &Style) -> El {
         .key("knob")
         .size(20.0, 20.0)
         .radius(10.0)
-        .fill(Color::WHITE)
+        .fill(if on {
+            Color::WHITE
+        } else {
+            s.view_bg().mix(Color::WHITE, 0.8)
+        })
         .box_shadow(shadow(2.0, 4.0, 0.0, Color::BLACK.alpha(0.2)));
     let e = row()
         .key("switch")
@@ -235,6 +239,9 @@ pub struct ToggleGroup<A> {
     active: Option<String>,
     pub(crate) enabled: bool,
     on_select: Callback<A, String>,
+    flat: bool,
+    round: bool,
+    even: bool,
 }
 
 impl<A: App> ToggleGroup<A> {
@@ -251,7 +258,28 @@ impl<A: App> ToggleGroup<A> {
             active: None,
             enabled: true,
             on_select: Rc::new(|_, _, _| {}),
+            flat: false,
+            round: false,
+            even: false,
         }
+    }
+
+    /// Draws no background behind the group (`.flat`).
+    pub fn flat(mut self) -> Self {
+        self.flat = true;
+        self
+    }
+
+    /// Makes the options equally wide, sharing the room there is.
+    pub fn homogeneous(mut self) -> Self {
+        self.even = true;
+        self
+    }
+
+    /// Rounds the ends (`.round`).
+    pub fn round(mut self) -> Self {
+        self.round = true;
+        self
     }
 
     /// The id of the active option.
@@ -281,12 +309,13 @@ impl<A: App> ToggleGroup<A> {
             .iter()
             .position(|c| Some(c.id.as_str()) == selected);
         let icons: Vec<_> = self.choices.iter().map(|c| c.icon.clone()).collect();
-        let track = row()
-            .px(3.0)
-            .py(3.0)
-            .gap(3.0)
-            .radius(BUTTON_RADIUS)
-            .fill(s.tint(0.1));
+        let (flat, inset) = (self.flat, if self.flat { 0.0 } else { 3.0 });
+        let radius = if self.round { 17.0 } else { BUTTON_RADIUS };
+        let even = self.even;
+        let side = if self.round { 15.0 } else { 11.0 };
+        // Separators are a pixel wide with one on each side.
+        let track = row().px(inset).py(inset).gap(3.0).radius(radius);
+        let track = track.fill(s.tint(if flat { 0.0 } else { 0.1 }));
         let track = if s.prefs.high_contrast {
             track.border(1.0, s.border())
         } else {
@@ -305,10 +334,18 @@ impl<A: App> ToggleGroup<A> {
             .render_item(move |o| {
                 let e = row()
                     .center()
-                    .min_h(28.0)
-                    .px(14.0)
-                    .radius(BUTTON_RADIUS - 3.0);
-                let e = if o.selected {
+                    .min_h(34.0 - inset * 2.0)
+                    .radius(radius - inset);
+                let e = if even { e.w(0.0).grow(1.0) } else { e };
+                let icon = icons.get(o.index).cloned().flatten();
+                let e = if icon.is_some() {
+                    e.min_w(34.0)
+                } else {
+                    e.px(side - inset)
+                };
+                let e = if o.selected && flat {
+                    e.fill(s.tint(0.1)).hover(s.tint(0.13))
+                } else if o.selected {
                     e.fill(s.active_toggle_bg).box_shadow(shadow(
                         1.0,
                         3.0,
@@ -318,8 +355,17 @@ impl<A: App> ToggleGroup<A> {
                 } else {
                     e.hover(s.tint(0.07)).press(s.tint(0.16))
                 };
-                if let Some(Some(icon)) = icons.get(o.index) {
-                    return e.child(symbolic(icon, 16.0, s.fg)).help(o.label.to_owned());
+                let beside = selected.is_some_and(|i| o.index == i || o.index == i + 1);
+                let e = if o.index > 0 && !beside && !flat {
+                    let end = if side > 11.0 { 6.0 } else { 3.0 };
+                    let line = el().absolute(-2.0, end).size(1.0, 28.0 - end * 2.0);
+                    e.child(line.fill(s.border()))
+                } else {
+                    e
+                };
+                if let Some(icon) = icon {
+                    let e = e.child(symbolic(&icon, 16.0, s.fg));
+                    return e.help(o.label.to_owned());
                 }
                 let label = text(o.label.to_owned()).font(s.heading()).color(s.fg);
                 e.child(label.align(Align::Center).a11y_hidden())

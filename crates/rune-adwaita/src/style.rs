@@ -198,6 +198,8 @@ impl Preferences {
 #[allow(missing_docs)]
 pub struct Style {
     pub prefs: Preferences,
+    /// How bold ordinary text is.
+    pub(crate) weight: f32,
     pub window_bg: Color,
     pub fg: Color,
     pub sidebar_bg: Color,
@@ -226,6 +228,7 @@ impl Style {
         let pick = |light: u32, dark: u32| Color::srgb(if d { dark } else { light });
         Style {
             prefs,
+            weight: 400.0,
             window_bg: pick(0xfafafb, 0x222226),
             fg: if d { white } else { ink(0.8) },
             sidebar_bg: pick(0xebebed, 0x2e2e32),
@@ -247,6 +250,11 @@ impl Style {
     /// `color-mix(in srgb, currentColor N%, transparent)`.
     pub fn tint(&self, amount: f32) -> Color {
         self.fg.alpha(self.fg.a * amount)
+    }
+
+    /// `--view-bg-color`.
+    pub fn view_bg(&self) -> Color {
+        Color::srgb(if self.prefs.dark { 0x1d1d20 } else { 0xffffff })
     }
 
     /// `.dimmed`.
@@ -288,13 +296,16 @@ impl Style {
         let size = BASE * scale * self.prefs.text_scale;
         TextStyle {
             line_height: (size * line).round(),
+            // Pango leaves the font's own size axis alone.
+            // Pango sets a font's size axis in points, 72 to the inch rather than 96.
+            optical_size: rune::OpticalSize::Fixed(size * 0.75),
             ..TextStyle::new(size, weight)
         }
     }
 
     /// Ordinary text.
     pub fn body(&self) -> TextStyle {
-        self.type_(1.0, 400.0, 1.22)
+        self.type_(1.0, self.weight, 1.22)
     }
     /// Group titles, button labels and window titles.
     pub fn heading(&self) -> TextStyle {
@@ -324,6 +335,7 @@ impl Style {
     pub fn label(&self, style: LabelStyle) -> TextStyle {
         match style {
             LabelStyle::Body => self.body(),
+            LabelStyle::Paragraph => self.type_(1.0, 400.0, 1.4),
             LabelStyle::Title1 => self.title_1(),
             LabelStyle::Title2 => self.title_2(),
             LabelStyle::Title3 => self.type_(1.36, 700.0, 1.22),

@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 
 use rune::{Color, El, Icon, IconSource, OwnedIcon, el, icon};
 
@@ -22,7 +23,7 @@ const CONTEXTS: [&str; 9] = [
 ];
 
 /// Drawn for this library, for systems without an icon theme.
-static FALLBACKS: [Icon; 10] = [
+static FALLBACKS: [Icon; 12] = [
     glyph(
         "window-close-symbolic",
         r#"<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
@@ -60,6 +61,14 @@ static FALLBACKS: [Icon; 10] = [
         r#"<path d="M3 8h10" stroke="currentColor" stroke-width="2"/>"#,
     ),
     glyph(
+        "value-increase-symbolic",
+        r#"<path d="M8 4v8M4 8h8" stroke="currentColor" stroke-width="2"/>"#,
+    ),
+    glyph(
+        "value-decrease-symbolic",
+        r#"<path d="M4 8h8" stroke="currentColor" stroke-width="2"/>"#,
+    ),
+    glyph(
         "object-select-symbolic",
         r#"<path d="M3 8l4 4 6-8" fill="none" stroke="currentColor" stroke-width="2"/>"#,
     ),
@@ -74,33 +83,47 @@ const fn glyph(name: &'static str, body: &'static str) -> Icon {
 }
 
 thread_local! {
-    static EXTRA: RefCell<Vec<PathBuf>> = RefCell::default();
-    static CACHE: RefCell<HashMap<String, Option<IconSource>>> = RefCell::default();
+    static CACHE: RefCell<HashMap<(String, u32), Option<IconSource>>> = RefCell::default();
 }
+
+/// Folders added by [`add_search_path`]. Shared, as Rune may draw on another thread.
+static EXTRA: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
 /// Also looks for `name.svg` files in `dir`, before the themes. For an app's own icons.
 pub fn add_search_path(dir: impl Into<PathBuf>) {
-    EXTRA.with_borrow_mut(|e| e.push(dir.into()));
+    EXTRA
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(dir.into());
     CACHE.with_borrow_mut(HashMap::clear);
 }
 
 /// The icon called `name`, or `None` when no theme has it.
 pub fn lookup(name: &str) -> Option<IconSource> {
-    if let Some(hit) = CACHE.with_borrow(|c| c.get(name).cloned()) {
+    load(name, REGULAR)
+}
+
+/// The weight icons are drawn for, like that of a font.
+const REGULAR: u32 = 400;
+
+fn load(name: &str, weight: u32) -> Option<IconSource> {
+    let key = (name.to_owned(), weight);
+    if let Some(hit) = CACHE.with_borrow(|c| c.get(&key).cloned()) {
         return hit;
     }
-    let own = EXTRA.with_borrow(|dirs| {
+    let own = {
+        let dirs = EXTRA.read().unwrap_or_else(|e| e.into_inner());
         // Source trees often leave `-symbolic` to the resource file that installs the icon.
         let names = [name, name.trim_end_matches("-symbolic")];
         let mut files = dirs
             .iter()
             .flat_map(|d| names.map(|name| d.join(format!("{name}.svg"))));
         files.find(|p| !name.contains('/') && p.is_file())
-    });
+    };
     let found = own
         .or_else(|| find(name, &data_dirs()))
         .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|svg| OwnedIcon::from_restricted_svg(name, &svg).ok())
+        .and_then(|svg| parse(name, &svg, weight))
         .map(IconSource::from)
         .or_else(|| {
             FALLBACKS
@@ -108,13 +131,156 @@ pub fn lookup(name: &str) -> Option<IconSource> {
                 .find(|i| i.name == name)
                 .map(IconSource::from)
         });
-    CACHE.with_borrow_mut(|c| c.insert(name.to_owned(), found.clone()));
+    CACHE.with_borrow_mut(|c| c.insert(key, found.clone()));
     found
 }
 
 /// `name` drawn `size` points square in `color`; an empty box of that size when it is missing.
 pub fn symbolic(name: &str, size: f32, color: Color) -> El {
-    match lookup(name) {
+    draw(lookup(name), size, color)
+}
+
+/// Like [`symbolic`] with thinner lines, for big pictures (`-gtk-icon-weight`).
+pub(crate) fn thin(name: &str, size: f32, color: Color) -> El {
+    draw(load(name, 134), size, color)
+}
+
+/// The icon in `svg`, without what Rune doesn't take: leftovers of drawing programs, and the
+/// states that new symbolic icons have for GTK to animate between.
+fn parse(name: &str, svg: &str, weight: u32) -> Option<OwnedIcon> {
+    // Rune tells drawings apart by name, so each weight has its own.
+    let name = match weight {
+        REGULAR => name.to_owned(),
+        _ => format!("{name}@{weight}"),
+    };
+    if !svg.contains("gpa:")
+        && let Ok(icon) = OwnedIcon::from_restricted_svg(name.clone(), svg)
+    {
+        return Some(icon);
+    }
+    OwnedIcon::from_restricted_svg(name, &plain_svg(svg, weight)?).ok()
+}
+
+/// What shapes keep, beside their colours.
+const KEPT: [&str; 23] = [
+    "d",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "x",
+    "y",
+    "width",
+    "height",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "points",
+    "stroke-width",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "fill-rule",
+    "opacity",
+    "fill-opacity",
+    "stroke-opacity",
+    "transform",
+];
+
+/// Only the shapes of a symbolic icon, in their first state.
+fn plain_svg(svg: &str, weight: u32) -> Option<String> {
+    use roxmltree::Node;
+    const SHAPES: [&str; 7] = [
+        "path", "circle", "ellipse", "rect", "line", "polygon", "polyline",
+    ];
+    let options = roxmltree::ParsingOptions {
+        // Old icons have a document type.
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let doc = roxmltree::Document::parse_with_options(svg, options).ok()?;
+    let root = doc.root_element();
+    // Attributes that GTK added to SVG.
+    let gtk = |n: Node<'_, '_>, name: &str| {
+        let mut all = n.attributes();
+        let found = all.find(|a| a.name() == name && a.namespace() == Some(GTK))?;
+        Some(found.value().to_owned())
+    };
+    // CSS in `style` wins over attributes.
+    let value = |n: Node<'_, '_>, name: &str| {
+        let css = n.attribute("style").unwrap_or_default().split(';');
+        let css = css.filter_map(|d| d.split_once(':'));
+        let mut css = css.filter(|(k, _)| k.trim() == name);
+        let own = css.next().map(|(_, v)| v.trim().to_owned());
+        own.or_else(|| n.attribute(name).map(str::to_owned))
+    };
+    let state = gtk(root, "state").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let names = gtk(root, "state-names").unwrap_or_default();
+    let state = names.split_whitespace().nth(state).unwrap_or_default();
+    let view = root.attribute("viewBox").map(str::to_owned);
+    let view = view.unwrap_or_else(|| {
+        let side = |n| root.attribute(n).unwrap_or("16").trim_end_matches("px");
+        format!("0 0 {} {}", side("width"), side("height"))
+    });
+    let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{view}\">");
+    for n in root.descendants() {
+        let shape = n.tag_name().name();
+        if !SHAPES.contains(&shape) {
+            continue;
+        }
+        let groups: Vec<_> = n.ancestors().skip(1).filter(|g| g.is_element()).collect();
+        let hidden = |n: &Node<'_, '_>| {
+            let off = value(*n, "display").is_some_and(|d| d == "none");
+            off || ["defs", "clipPath", "mask", "symbol", "pattern"].contains(&n.tag_name().name())
+        };
+        let states = gtk(n, "states").filter(|_| !state.is_empty());
+        let other = states.is_some_and(|s| s != "all" && !s.split_whitespace().any(|s| s == state));
+        if other || hidden(&n) || groups.iter().any(hidden) {
+            continue;
+        }
+        let transforms = groups.iter().rev().filter_map(|g| g.attribute("transform"));
+        let transforms: Vec<_> = transforms.filter(|t| *t != "none").collect();
+        for t in &transforms {
+            out.push_str(&format!("<g transform=\"{t}\">"));
+        }
+        out.push_str(&format!("<{shape}"));
+        for (name, usual) in [("fill", "black"), ("stroke", "none")] {
+            let inherited = || groups.iter().find_map(|g| value(*g, name));
+            let color = gtk(n, name).or_else(|| value(n, name)).or_else(inherited);
+            let color = match color.as_deref().unwrap_or(usual) {
+                "none" => "none",
+                _ => "currentColor",
+            };
+            out.push_str(&format!(" {name}=\"{color}\""));
+        }
+        for name in KEPT {
+            let Some(mut value) = value(n, name).filter(|v| v != "none") else {
+                continue;
+            };
+            if name == "stroke-width" && weight < REGULAR {
+                let width = value.parse::<f32>().unwrap_or(1.0);
+                let least = gtk(n, "stroke-minwidth").unwrap_or_else(|| "100%".into());
+                let least = match least.strip_suffix('%') {
+                    Some(share) => width * share.parse::<f32>().unwrap_or(100.0) / 100.0,
+                    None => least.parse().unwrap_or(width),
+                };
+                value = (least + (width - least) * weight as f32 / REGULAR as f32).to_string();
+            }
+            out.push_str(&format!(" {name}=\"{value}\""));
+        }
+        out.push_str("/>");
+        out.push_str(&"</g>".repeat(transforms.len()));
+    }
+    out.push_str("</svg>");
+    Some(out)
+}
+
+/// The namespace of GTK's additions to SVG.
+const GTK: &str = "https://www.gtk.org/grappa";
+
+fn draw(source: Option<IconSource>, size: f32, color: Color) -> El {
+    match source {
         Some(source) => icon(source, size)
             .icon_one_color()
             .color(color)
@@ -173,6 +339,44 @@ mod tests {
         assert!(find("y-symbolic", &dirs).is_none());
         assert!(find("../actions/x-symbolic", &dirs).is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn newer_icons_are_cleaned() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:gpa="https://www.gtk.org/grappa"
+            width="16" height="16" gpa:state="0" gpa:state-names="outline empty">
+            <metadata><x/></metadata>
+            <path d="M1 1L9 9" fill="none" stroke="rgb(0,0,0)" gpa:stroke="foreground"
+              stroke-width="2" gpa:stroke-minwidth="25%" gpa:states="outline"/>
+            <path d="M2 2L9 9" gpa:states="none"/></svg>"#;
+        let clean = plain_svg(svg, REGULAR).unwrap();
+        assert!(
+            clean.contains(r#"stroke="currentColor""#) && clean.contains(r#"stroke-width="2""#)
+        );
+        assert!(!clean.contains("M2 2") && !clean.contains("metadata"));
+        assert!(OwnedIcon::from_restricted_svg("x", &clean).is_ok());
+        assert!(
+            plain_svg(svg, 134)
+                .unwrap()
+                .contains(r#"stroke-width="1.0"#)
+        );
+    }
+
+    /// Every icon in the folder `ICONS`, if that is set.
+    #[test]
+    fn all_of_a_folder() {
+        let Some(dir) = std::env::var_os("ICONS") else {
+            return;
+        };
+        let mut bad = Vec::new();
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            let svg = std::fs::read_to_string(&path).unwrap_or_default();
+            if parse("x", &svg, REGULAR).is_none() {
+                bad.push(path.display().to_string());
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     #[test]

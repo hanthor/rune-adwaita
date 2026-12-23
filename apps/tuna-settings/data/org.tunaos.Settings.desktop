@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Change how Tuna Desktop looks and works
+Exec=tuna-settings
+Icon=org.gnome.Settings
+Categories=Settings;
+Keywords=Preferences;Dock;Appearance;Windows;Workspaces;
+StartupNotify=true

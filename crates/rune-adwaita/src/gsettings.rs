@@ -111,6 +111,30 @@ impl Settings {
         self.open(key).is_some()
     }
 
+    /// The keys of a schema with a fixed path, sorted. None when it isn't installed.
+    pub fn keys(&self, schema: &'static str) -> Vec<Key> {
+        thread_local! {
+            static NAMES: RefCell<std::collections::HashSet<&'static str>> = RefCell::default();
+        }
+        let Some(found) = lookup(schema) else {
+            return Vec::new();
+        };
+        // Leaked once per name, so that `Key` stays `Copy`.
+        let name = |n: glib::GString| {
+            NAMES.with_borrow_mut(|names| {
+                if let Some(n) = names.get(n.as_str()) {
+                    return *n;
+                }
+                let n: &'static str = String::from(n).leak();
+                names.insert(n);
+                n
+            })
+        };
+        let mut keys: Vec<_> = found.list_keys().into_iter().map(name).collect();
+        keys.sort_unstable();
+        keys.into_iter().map(|n| Key::new(schema, n)).collect()
+    }
+
     /// Whether the user may change the key.
     pub fn is_writable(&self, key: Key) -> bool {
         self.open(key).is_some_and(|s| s.is_writable(key.name))
@@ -243,6 +267,9 @@ impl Settings {
 
     /// Redraws the app when another program changes any of the `schemas` (id and, for
     /// relocatable ones, path). Call it once, from [`crate::Application::run`]'s `init`.
+    ///
+    /// Works with dconf, which desktops use. Changes to the keyfile backend, which sandboxed
+    /// apps may use, aren't heard yet.
     pub fn watch<A: App>(
         &self,
         handle: Handle<A>,

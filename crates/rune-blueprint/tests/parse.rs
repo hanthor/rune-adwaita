@@ -125,7 +125,7 @@ fn ui_xml_gives_the_same_tree() {
           <signal name="activated" handler="go"/>
           <child type="suffix">
             <object class="GtkSwitch" id="sw">
-              <property name="valign">center</property>
+              <property name="valign">3</property>
               <style><class name="x"/></style>
             </object>
           </child>
@@ -172,4 +172,160 @@ fn corpus() {
         failed.join("\n")
     );
     println!("read {read} files");
+}
+
+/// Compares each `.blp` under `$BLUEPRINT_CORPUS` with what the official compiler makes of it,
+/// at the same path under `$BLUEPRINT_COMPILED`.
+#[test]
+fn same_as_the_official_compiler() {
+    let var = |name| std::env::var_os(name).map(std::path::PathBuf::from);
+    let (Some(root), Some(compiled)) = (var("BLUEPRINT_CORPUS"), var("BLUEPRINT_COMPILED")) else {
+        return;
+    };
+    let (mut same, mut different) = (0, Vec::new());
+    let mut dirs = vec![compiled.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "ui") {
+                let source = root.join(path.strip_prefix(&compiled).unwrap());
+                let source = source.with_extension("blp");
+                let read = |p: &std::path::Path| {
+                    let mut lines = Vec::new();
+                    for o in &parse(&std::fs::read_to_string(p).unwrap()).unwrap().objects {
+                        flatten(o, "", &o.class, &mut lines);
+                    }
+                    lines
+                };
+                let (ours, theirs) = (read(&source), read(&path));
+                let equal = |(a, b): (&String, &String)| {
+                    let value = |s: &str| {
+                        s.split_once(" = ")
+                            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    };
+                    // Enums and flags of properties whose type the parser doesn't know.
+                    let number = |(k, a): (String, String), (l, b): (String, String)| {
+                        k == l && a.starts_with("ident ") && b.parse::<f64>().is_ok()
+                    };
+                    a == b || value(a).zip(value(b)).is_some_and(|(a, b)| number(a, b))
+                };
+                let wrong = ours.iter().zip(&theirs).find(|p| !equal(*p));
+                match wrong {
+                    None if ours.len() == theirs.len() => same += 1,
+                    _ => different.push(format!("{}: {wrong:?}", source.display())),
+                }
+            }
+        }
+    }
+    println!("{same} files give the same tree");
+    assert!(
+        different.is_empty(),
+        "{} differ:\n{}",
+        different.len(),
+        different.join("\n")
+    );
+}
+
+/// One line per fact, without what the two formats can't agree on: XML has no types, so text
+/// that looks like a word or a number can't be told from one.
+fn flatten(o: &rune_blueprint::Object, at: &str, template: &str, out: &mut Vec<String>) {
+    let at = format!("{at}/{}#{}", o.class, o.id.as_deref().unwrap_or(""));
+    out.push(at.clone());
+    for (name, value) in &o.properties {
+        if let Value::Object(inner) = value {
+            flatten(inner, &format!("{at}.{name}"), template, out);
+        } else {
+            out.push(format!("{at}.{name} = {}", show(value, template)));
+        }
+    }
+    for s in &o.signals {
+        out.push(format!("{at} {} => {}", s.name, s.handler));
+    }
+    for (n, v) in &o.layout {
+        out.push(format!("{at} layout {n} = {}", show(v, template)));
+    }
+    for (object, name, value) in &o.setters {
+        let object = if object == template {
+            "template"
+        } else {
+            object
+        };
+        out.push(format!(
+            "{at} sets {object}.{name} = {}",
+            show(value, template)
+        ));
+    }
+    let items = o
+        .items
+        .iter()
+        .map(|i| format!("{:?} {} {:?}", i.id, i.text, i.flags));
+    let marks = o.marks.iter().map(|m| format!("{} {:?}", m.value, m.label));
+    out.extend(
+        o.styles
+            .iter()
+            .cloned()
+            .chain(items)
+            .chain(marks)
+            .chain(o.condition.clone()),
+    );
+    for c in &o.children {
+        flatten(
+            &c.object,
+            &format!("{at}[{}]", c.kind.as_deref().unwrap_or("")),
+            template,
+            out,
+        );
+    }
+}
+
+fn show(value: &Value, template: &str) -> String {
+    match value {
+        Value::Ident(s) if s == "template" || s == template => "ident template".into(),
+        Value::Ident(s) => format!("ident {}", s.replace('_', "-")),
+        Value::String(s) => match s.parse::<f64>() {
+            Ok(n) => n.to_string(),
+            _ if !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) =>
+            {
+                format!("ident {}", s.replace('_', "-"))
+            }
+            _ => s.clone(),
+        },
+        Value::Number(n) => n.to_string(),
+        Value::List(l) => l
+            .iter()
+            .map(|v| show(v, template))
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Bind(e) => express(e, template),
+        // Both clear an object property.
+        Value::Null => String::new(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn express(e: &Expression, template: &str) -> String {
+    match e {
+        Expression::Property {
+            object,
+            path,
+            inverted,
+            bidirectional,
+        } => {
+            let object = if object == template {
+                "template"
+            } else {
+                object
+            };
+            format!("{object}.{} {inverted} {bidirectional}", path.join("."))
+        }
+        Expression::Closure { name, arguments } => {
+            let all: Vec<_> = arguments.iter().map(|a| express(a, template)).collect();
+            format!("{name}({})", all.join(", "))
+        }
+        Expression::Literal(v) => show(v, template),
+    }
 }

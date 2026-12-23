@@ -157,6 +157,8 @@ impl<A: App> Widget<A> for Clamp<A> {
 pub enum LabelStyle {
     #[default]
     Body,
+    /// Text in paragraphs, with more room between lines (`.body`).
+    Paragraph,
     Title1,
     Title2,
     Title3,
@@ -325,6 +327,8 @@ impl<A: App> Widget<A> for Avatar {
         let (fg, top, bottom) = Self::color(&self.name);
         let e = row()
             .size(self.size, self.size)
+            .min_w(self.size)
+            .min_h(self.size)
             .radius(self.size / 2.0)
             .center();
         let e = e
@@ -335,7 +339,10 @@ impl<A: App> Widget<A> for Avatar {
             symbolic("avatar-default-symbolic", self.size / 2.0, Color::srgb(fg))
         } else {
             let font = b.style.heading();
-            let scale = self.size * 0.4 / font.size;
+            // As big as fits the square in the circle; libadwaita leaves the same padding.
+            let room = self.size / std::f32::consts::SQRT_2 - (self.size * 0.4 - 5.0).max(0.0);
+            let width = initials.chars().count() as f32 * font.size * 0.67;
+            let scale = (font.line_height * room / width).min(room) / font.size;
             let line_height = font.line_height * scale;
             let font = rune::TextStyle {
                 size: font.size * scale,
@@ -559,6 +566,7 @@ impl<A: App> Widget<A> for CheckButton<A> {
             .key(self.key)
             .items_center()
             .gap(8.0)
+            .px(3.0)
             .radius(6.0)
             .child(mark);
         if !self.label.is_empty() {
@@ -871,6 +879,12 @@ pub struct MenuButton<A> {
 }
 
 impl<A: App> MenuButton<A> {
+    /// Draws a background, as buttons outside header bars have.
+    pub fn raised(mut self) -> Self {
+        self.flat = false;
+        self
+    }
+
     /// A button reading `label`, with an arrow. `key` must be unique in the window.
     pub fn new(key: impl Into<String>, label: impl Into<String>, menu: Menu<A>) -> Self {
         let (key, label) = (key.into(), label.into());
@@ -972,24 +986,31 @@ impl<A: App> SplitButton<A> {
         let menu = MenuButton::icon(menu_key, "pan-down-symbolic", "More Options", menu);
         Self {
             button,
-            menu: MenuButton {
-                flat: false,
-                ..menu
-            },
+            menu: menu.raised(),
         }
     }
 }
 
 impl<A: App> Widget<A> for SplitButton<A> {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
-        let r = BUTTON_RADIUS;
-        let button = self.button.build(b).corners([r, 0.0, 0.0, r]);
-        let menu = Box::new(self.menu)
-            .build(b)
-            .min_w(28.0)
-            .corners([0.0, r, r, 0.0]);
-        row().gap(1.0).child(button).child(menu)
+        let button = self.button.build(b);
+        let menu = Box::new(self.menu).build(b);
+        split(&b.style, button, menu, false)
     }
+}
+
+/// Joins a button and the menu button beside it.
+pub(crate) fn split(s: &Style, button: El, menu: El, flat: bool) -> El {
+    let r = BUTTON_RADIUS;
+    let button = button.min_w(33.0).px(9.0).corners([r, 0.0, 0.0, r]);
+    let menu = menu.min_w(23.0).corners([0.0, r, r, 0.0]);
+    let line = el().w(1.0).self_stretch();
+    let line = if flat {
+        line.my(6.0).fill(s.tint(0.3))
+    } else {
+        line.fill(s.tint(0.2))
+    };
+    row().child(button).child(line).child(menu)
 }
 
 /// One view of a [`ViewSwitcher`], or one tab of a [`TabBar`].

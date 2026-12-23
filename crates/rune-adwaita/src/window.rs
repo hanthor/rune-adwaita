@@ -30,6 +30,11 @@ impl SidebarItem {
         }
     }
 
+    /// The id it was made with.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// A symbolic icon before the title.
     pub fn icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = Some(icon.into());

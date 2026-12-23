@@ -8,15 +8,45 @@
 
 use std::path::{Path, PathBuf};
 
+use adw::Preferences;
 use adw::prelude::*;
 use adw::ui::{Signal, Ui, UiApp};
 
 struct Demo {
     ui: Ui,
+    light: bool,
 }
 
 impl Demo {
+    /// What the C code of the pages sets up. It makes up a random name; this one is steady.
+    fn fill(&mut self) {
+        let name = std::env::var("DEMO_NAME").unwrap_or_else(|_| "Justin Lawrence".into());
+        self.ui.set("AdwDemoPageAvatar/text", "text", name);
+        self.ui
+            .set("AdwDemoPageAvatar/file_chooser_label", "label", "(None)");
+        self.ui.set(
+            "AdwDemoPageBanners/banner",
+            "button-label",
+            "Network Settings",
+        );
+        let ways = ["Ease-in", "Ease-out", "Ease-in-out"];
+        let easings = ["Quadratic", "Cubic"].map(|c| ways.map(|w| format!("{w} ({c})")));
+        let easings = easings.into_iter().flatten();
+        let easing = "AdwDemoPageAnimations/timed_animation_easing";
+        self.ui.set_strings(easing, easings);
+        self.ui.set(easing, "selected", 5.0);
+        let unit = "AdwDemoPageClamp/unit_row";
+        self.ui.set_strings(unit, ["px", "pt", "sp"]);
+        self.ui.set(unit, "selected", 2.0);
+    }
+
     fn show(&mut self, page: &str) {
+        // The rows of the sidebar say which page they are for.
+        let rows = self.ui.instances("AdwDemoSidebarItem");
+        let row = rows
+            .iter()
+            .position(|r| self.ui.string(r, "page-type") == page);
+        self.ui.set("sidebar", "selected", row.unwrap_or(0) as f64);
         self.ui.set_object("split_view", "content", page);
         self.ui.set("split_view", "show-content", true);
     }
@@ -43,6 +73,13 @@ impl UiApp for Demo {
 }
 
 impl App for Demo {
+    fn preferences(&self, system: Preferences) -> Preferences {
+        Preferences {
+            dark: system.dark && !self.light,
+            ..system
+        }
+    }
+
     fn view(&self, _: &ViewCx) -> Window<Self> {
         self.ui.window("AdwDemoWindow")
     }
@@ -70,14 +107,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("give the path of libadwaita’s demo folder")?,
     );
     let page = args.next().filter(|a| !a.starts_with("--"));
+    let light = std::env::args().any(|a| a == "--light");
     let mut files = Vec::new();
     read(&dir, &mut files)?;
-    adw::icon::add_search_path(dir.join("icons"));
-    let ui = Ui::parse(files.iter().map(String::as_str))?;
+    for icons in ["icons", "../icons", "../icons/scalable/actions"] {
+        adw::icon::add_search_path(dir.join(icons));
+    }
+    let ui = Ui::parse(files.iter().map(String::as_str))?
+        .closure("get_play_pause_icon_name", |_| {
+            "media-playback-start-symbolic".into()
+        })
+        .closure("timed_animation_can_reset", |_| false.into())
+        .closure("timed_animation_can_skip", |_| true.into());
     Application::new("io.github.hanthor.AdwaitaDemoPort", "Adwaita Demo")
         .size(800.0, 600.0)
         .run(move |_| {
-            let mut demo = Demo { ui };
+            let mut demo = Demo { ui, light };
+            demo.fill();
             demo.show(page.as_deref().unwrap_or("AdwDemoPageWelcome"));
             demo
         });

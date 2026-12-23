@@ -529,13 +529,13 @@ impl<A: App> Row<A> for SpinRow<A> {
         let field = field.w(s.sp(10.0 * 6.0)).align(Align::End);
         let e = base.layout(b).child(field.mr(6.0));
         let e = e.child(round(
-            "list-remove-symbolic",
+            "value-decrease-symbolic",
             "Decrease",
             -step,
             value <= range.0,
         ));
         let e = e.child(round(
-            "list-add-symbolic",
+            "value-increase-symbolic",
             "Increase",
             step,
             value >= range.1,
@@ -673,6 +673,7 @@ pub struct EntryRow<A> {
     text: String,
     secret: bool,
     on_apply: Callback<A, String>,
+    suffixes: Vec<Box<dyn Widget<A>>>,
 }
 common!(EntryRow);
 
@@ -684,8 +685,15 @@ impl<A: App> EntryRow<A> {
             base,
             text: String::new(),
             secret: false,
+            suffixes: Vec::new(),
             on_apply: Rc::new(|_, _, _| {}),
         }
+    }
+
+    /// Adds a widget at the end.
+    pub fn suffix(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.suffixes.push(Box::new(widget));
+        self
     }
 
     /// Hides what is typed (`AdwPasswordEntryRow`).
@@ -732,8 +740,24 @@ impl<A: App> Row<A> for EntryRow<A> {
         };
         let field = if self.secret { field.secure() } else { field };
         let labels = col().grow(1.0).shrink().min_w(0.0).gap(3.0).child(title);
-        let e = row().w_full().items_center().min_h(54.0).px(14.0).py(8.0);
-        let e = e.child(labels.child(field.w_full()));
+        let e = row()
+            .w_full()
+            .items_center()
+            .gap(6.0)
+            .min_h(54.0)
+            .px(14.0)
+            .py(8.0);
+        let mut e = e.child(labels.child(field.w_full()));
+        if !b.ui.edits.contains_key(&info.key) {
+            e = e.child(row().size(24.0, 24.0).center().child(symbolic(
+                "document-edit-symbolic",
+                16.0,
+                s.fg,
+            )));
+        }
+        for suffix in self.suffixes {
+            e = e.child(suffix.build(b));
+        }
         let e = self.base.named(e.role("group"));
         if self.base.enabled { e } else { e.opacity(0.5) }
     }

@@ -1,4 +1,4 @@
-use rune::{Align, El, col, el, row, text};
+use rune::{Align, Color, El, col, el, row, text};
 
 use crate::app::{Action, App, Build, Event};
 use crate::button::Button;
@@ -277,15 +277,22 @@ impl<A: App> Page<A> {
 
 pub(crate) fn banner<A: App>(b: &Build<'_, A>, message: String, button: Option<Button<A>>) -> El {
     let s = b.style;
-    let label = text(message).font(s.heading()).align(Align::Center).wrap();
+    // Centered if that leaves room for the button, going by the usual width of a letter.
+    let wide = message.chars().count() as f32 * 7.6 * s.prefs.text_scale;
+    let align = match button {
+        Some(_) if b.pane - wide < 340.0 => Align::Start,
+        _ => Align::Center,
+    };
+    let label = text(message).font(s.heading()).align(align).wrap();
     let label = label.grow(1.0).shrink().min_w(0.0);
     let bar = row().key("banner").role("status").w_full().items_center();
     let bar = bar
         .gap(12.0)
-        .px(12.0)
+        .pl(12.0)
+        .pr(6.0)
         .py(6.0)
         .min_h(46.0)
-        .fill(s.tint(0.1))
+        .fill(s.window_bg.mix(Color::srgb(0x7d7d83), 0.3))
         .child(label);
     match button {
         Some(button) => bar.child(button.build(b)),
@@ -296,7 +303,11 @@ pub(crate) fn banner<A: App>(b: &Build<'_, A>, message: String, button: Option<B
 impl<A: App> Widget<A> for PreferencesGroup<A> {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let outer = std::mem::replace(&mut b.corners, [CARD_RADIUS; 4]);
-        let key = format!("group-{}", self.title.as_deref().unwrap_or_default());
+        let first = || self.rows.first().map(|r| r.info().key);
+        let key = format!(
+            "group-{}",
+            self.title.clone().or_else(first).unwrap_or_default()
+        );
         let group = (*self).build(key, b);
         b.corners = outer;
         group

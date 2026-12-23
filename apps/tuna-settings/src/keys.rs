@@ -1,0 +1,254 @@
+//! The settings this app reads and writes.
+
+use adw::prelude::Key;
+
+macro_rules! path {
+    () => {
+        None
+    };
+    ($path:literal) => {
+        Some($path)
+    };
+}
+macro_rules! keys {
+    ($($module:ident $schema:literal $(at $path:literal)? { $($name:ident $key:literal)* })*) => {
+        $(pub mod $module {
+            use super::Key;
+            pub const SCHEMA: (&str, Option<&str>) = ($schema, path!($($path)?));
+            $(pub const $name: Key = Key { schema: SCHEMA.0, path: SCHEMA.1, name: $key };)*
+        })*
+
+        /// All of them.
+        #[cfg(test)]
+        pub const ALL: &[Key] = &[$($($module::$name,)*)*];
+
+        /// Their schemas, to follow changes made elsewhere.
+        pub const SCHEMAS: &[(&str, Option<&str>)] = &[$($module::SCHEMA,)*];
+    };
+}
+
+keys! {
+    interface "org.gnome.desktop.interface" {
+        COLOR_SCHEME "color-scheme"
+        ACCENT "accent-color"
+        ANIMATIONS "enable-animations"
+        HOT_CORNERS "enable-hot-corners"
+        TEXT_SCALE "text-scaling-factor"
+        CURSOR_SIZE "cursor-size"
+        LOCATE_POINTER "locate-pointer"
+        OVERLAY_SCROLLING "overlay-scrolling"
+        BATTERY_PERCENTAGE "show-battery-percentage"
+        CLOCK_FORMAT "clock-format"
+        CLOCK_WEEKDAY "clock-show-weekday"
+        CLOCK_DATE "clock-show-date"
+        CLOCK_SECONDS "clock-show-seconds"
+        MIDDLE_CLICK_PASTE "gtk-enable-primary-paste"
+    }
+    mutter "org.gnome.mutter" {
+        EDGE_TILING "edge-tiling"
+        DYNAMIC_WORKSPACES "dynamic-workspaces"
+        PRIMARY_ONLY "workspaces-only-on-primary"
+    }
+    wm_preferences "org.gnome.desktop.wm.preferences" {
+        WORKSPACES "num-workspaces"
+        AUDIBLE_BELL "audible-bell"
+        VISUAL_BELL "visual-bell"
+    }
+    app_switcher "org.gnome.shell.app-switcher" { CURRENT_WORKSPACE "current-workspace-only" }
+    notifications "org.gnome.desktop.notifications" {
+        BANNERS "show-banners"
+        LOCK_SCREEN "show-in-lock-screen"
+    }
+    search_providers "org.gnome.desktop.search-providers" { DISABLE_EXTERNAL "disable-external" }
+    mouse "org.gnome.desktop.peripherals.mouse" {
+        LEFT_HANDED "left-handed"
+        SPEED "speed"
+        ACCELERATION "accel-profile"
+        NATURAL_SCROLL "natural-scroll"
+    }
+    touchpad "org.gnome.desktop.peripherals.touchpad" {
+        SEND_EVENTS "send-events"
+        SPEED "speed"
+        TAP_TO_CLICK "tap-to-click"
+        NATURAL_SCROLL "natural-scroll"
+        TWO_FINGER_SCROLL "two-finger-scrolling-enabled"
+        WHILE_TYPING "disable-while-typing"
+        CLICK_METHOD "click-method"
+    }
+    keyboard "org.gnome.desktop.peripherals.keyboard" {
+        REPEAT "repeat"
+        DELAY "delay"
+        INTERVAL "repeat-interval"
+        NUM_LOCK "remember-numlock-state"
+    }
+    input_sources "org.gnome.desktop.input-sources" { PER_WINDOW "per-window" }
+    power "org.gnome.settings-daemon.plugins.power" {
+        AMBIENT "ambient-enabled"
+        DIM "idle-dim"
+        POWER_BUTTON "power-button-action"
+        SAVER_ON_LOW "power-saver-profile-on-low-battery"
+        AC_TYPE "sleep-inactive-ac-type"
+        AC_TIMEOUT "sleep-inactive-ac-timeout"
+        BATTERY_TYPE "sleep-inactive-battery-type"
+        BATTERY_TIMEOUT "sleep-inactive-battery-timeout"
+    }
+    session "org.gnome.desktop.session" { IDLE_DELAY "idle-delay" }
+    a11y "org.gnome.desktop.a11y" { ALWAYS_SHOW "always-show-universal-access-status" }
+    a11y_apps "org.gnome.desktop.a11y.applications" {
+        SCREEN_READER "screen-reader-enabled"
+        MAGNIFIER "screen-magnifier-enabled"
+        SCREEN_KEYBOARD "screen-keyboard-enabled"
+    }
+    a11y_interface "org.gnome.desktop.a11y.interface" {
+        HIGH_CONTRAST "high-contrast"
+        STATUS_SHAPES "show-status-shapes"
+    }
+    a11y_keyboard "org.gnome.desktop.a11y.keyboard" {
+        BY_KEYBOARD "enable"
+        STICKY "stickykeys-enable"
+        SLOW "slowkeys-enable"
+        SLOW_DELAY "slowkeys-delay"
+        BOUNCE "bouncekeys-enable"
+        BOUNCE_DELAY "bouncekeys-delay"
+        MOUSE "mousekeys-enable"
+        TOGGLE "togglekeys-enable"
+    }
+    a11y_mouse "org.gnome.desktop.a11y.mouse" {
+        SECONDARY_CLICK "secondary-click-enabled"
+        SECONDARY_DELAY "secondary-click-time"
+        HOVER_CLICK "dwell-click-enabled"
+        HOVER_DELAY "dwell-time"
+    }
+    screensaver "org.gnome.desktop.screensaver" {
+        LOCK "lock-enabled"
+        LOCK_DELAY "lock-delay"
+        LOCK_ON_SUSPEND "ubuntu-lock-on-suspend"
+    }
+    privacy "org.gnome.desktop.privacy" {
+        NO_CAMERA "disable-camera"
+        NO_MICROPHONE "disable-microphone"
+        NO_SOUND "disable-sound-output"
+        RECENT "remember-recent-files"
+        RECENT_AGE "recent-files-max-age"
+        EMPTY_TRASH "remove-old-trash-files"
+        EMPTY_TEMP "remove-old-temp-files"
+        OLD_AGE "old-files-age"
+        USB "usb-protection"
+        TECHNICAL_REPORTS "report-technical-problems"
+    }
+    location "org.gnome.system.location" { ENABLED "enabled" }
+    datetime "org.gnome.desktop.datetime" { AUTOMATIC_ZONE "automatic-timezone" }
+    calendar "org.gnome.desktop.calendar" { WEEK_NUMBERS "show-weekdate" }
+
+    tuna_wm "org.tuna.shell.wm" {
+        LAYOUT "layout-mode"
+        CORNERS "corner-tiling"
+    }
+    strip "org.tuna.shell.strip" {
+        DEFAULT_WIDTH "default-column-width"
+        GAPS "gaps"
+        CENTER "center-focused-column"
+        OPEN_POSITION "open-window-position"
+        KEEP_NAMED "keep-named-workspaces"
+        INSERT_HINT "insert-hint"
+        HOVER_SCROLL "focus-follows-mouse-max-scroll"
+        STRUT_LEFT "strut-left"
+        STRUT_RIGHT "strut-right"
+        STRUT_TOP "strut-top"
+        STRUT_BOTTOM "strut-bottom"
+        INDICATOR "focus-indicator"
+        SELECTION_SIZE "selection-border-size"
+        RING_WIDTH "focus-ring-width"
+        RING_ACTIVE "focus-ring-active-color"
+        RING_INACTIVE "focus-ring-inactive-color"
+        RING_URGENT "focus-ring-urgent-color"
+        PREVIEW "edge-preview-enable"
+        PREVIEW_SCALE "edge-preview-scale"
+        PREVIEW_CLICK "edge-preview-click-enable"
+        PREVIEW_WAIT "edge-preview-timeout-enable"
+        PREVIEW_TIMEOUT "edge-preview-timeout"
+        TOUCHPAD "touchpad-swipe"
+        STRIP_FINGERS "strip-swipe-fingers"
+        WORKSPACE_FINGERS "workspace-swipe-fingers"
+        SENSITIVITY "strip-swipe-sensitivity"
+        FRICTION "strip-swipe-friction"
+        ANIMATION "animation-time"
+    }
+    mosaic "org.tuna.shell.mosaic" { OVERFLOW "overflow" }
+    blur "org.tuna.shell.blur" {
+        ENABLED "enabled"
+        PANEL "panel"
+        PANEL_OPAQUE "panel-opaque-near-windows"
+        DASH "dash"
+        QUICK_SETTINGS "quick-settings"
+        POPUPS "popups"
+        APP_FOLDERS "app-folder"
+        OVERVIEW "overview"
+    }
+    blur_effect "org.tuna.shell.blur-my-shell" at "/org/gnome/shell/extensions/blur-my-shell/" {
+        STRENGTH "sigma"
+        BRIGHTNESS "brightness"
+    }
+    dock "org.tuna.shell.dock" at "/org/gnome/shell/extensions/dash-to-dock/" {
+        ENABLED "enabled"
+        POSITION "dock-position"
+        FIXED "dock-fixed"
+        AUTOHIDE "autohide"
+        INTELLIHIDE "intellihide"
+        INTELLIHIDE_MODE "intellihide-mode"
+        FULLSCREEN "autohide-in-fullscreen"
+        PRESSURE "require-pressure-to-show"
+        ALL_MONITORS "multi-monitor"
+        EXTEND "extend-height"
+        ICON_SIZE "dash-max-icon-size"
+        ICON_FIXED "icon-size-fixed"
+        FAVORITES "show-favorites"
+        RUNNING "show-running"
+        APPS_BUTTON "show-show-apps-button"
+        APPS_FIRST "show-apps-at-top"
+        TRASH "show-trash"
+        MOUNTS "show-mounts"
+        MOUNTS_NETWORK "show-mounts-network"
+        CLICK "click-action"
+        MIDDLE_CLICK "middle-click-action"
+        SCROLL "scroll-action"
+        INDICATOR "running-indicator-style"
+        START_ON_DESKTOP "disable-overview-on-startup"
+    }
+    restore "org.tuna.desktop.session" { APPS "app-restore" }
+    color_filter "org.tuna.shell.color-filter" {
+        ENABLED "enabled"
+        FILTER "filter"
+    }
+    screenshot "org.tuna.shell.screenshot" { GRADIA "gradia-integration" }
+    clipboard "org.tuna.shell.clipboard" {
+        ENABLED "enabled"
+        MAX_ITEMS "max-items"
+        MAX_AGE "max-age"
+        SENSITIVE_AGE "sensitive-max-age"
+    }
+    pointer "org.tuna.shell.pointer" { SHAKE "shake-to-find" }
+    tray "org.tuna.shell.tray" { ENABLED "enabled" }
+    extensions "org.tuna.shell.extensions" { DISABLE_USER "disable-user-extensions" }
+    tuna_search "org.tuna.shell.search" { FUZZY "fuzzy-app-search" }
+    caffeine "org.tuna.shell.caffeine" {
+        TOGGLE "show-toggle"
+        RESTORE "restore-state"
+        INDICATOR "show-indicator"
+        NOTIFY "show-notifications"
+        TIMER "show-timer"
+    }
+    app_menu "org.tuna.shell.app-menu" { STORE_PAGES "flatpak-store-pages" }
+    updates "org.tuna.shell.updates" {
+        ENABLED "enabled"
+        INTERVAL "check-interval"
+    }
+    brightness "org.tuna.shell.brightness" { FLOOR "floor" }
+    quick_settings "org.tuna.shell.quick-settings" {
+        EDITABLE "editable"
+        AUTO_BRIGHTNESS "auto-brightness"
+    }
+    magnifier "org.tuna.shell.magnifier" { SCROLL_ZOOM "scroll-zoom" }
+    workspaces "org.tuna.shell.workspaces" { EDGE_FEEDBACK "edge-feedback" }
+    top_bar "org.tuna.shell.panel" { BATTERY_GAUGE "battery-gauge" }
+}
