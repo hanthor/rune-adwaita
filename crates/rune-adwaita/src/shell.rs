@@ -52,6 +52,8 @@ const FG: Color = Color::WHITE;
 /// Text over the wallpaper is a little less than white (`$system_fg_color`).
 const OVERVIEW_FG: u32 = 0xfafafb;
 const MENU: u32 = 0x36363a;
+const AMBER: u32 = 0xcd9309;
+const ACCENT: u32 = 0x3584e4;
 const MENU_BORDER: u32 = 0x424247;
 const BUTTON: u32 = 0x48484b;
 const BUTTON_HOVER: u32 = 0x525256;
@@ -1077,6 +1079,12 @@ pub fn modal_buttons(buttons: impl IntoIterator<Item = El>) -> El {
 
 /// A button of [`modal_buttons`].
 pub fn modal_button(key: &str, label: &str) -> El {
+    modal_button_if(true, key, label)
+}
+
+/// A [`modal_button`] that can only be pressed when `enabled`.
+pub fn modal_button_if(enabled: bool, key: &str, label: &str) -> El {
+    let color = tint(if enabled { 1.0 } else { 0.5 });
     let ring = Color::srgb(0x79a0d0);
     pressable(row(), key, label)
         .h(43.0)
@@ -1089,7 +1097,8 @@ pub fn modal_button(key: &str, label: &str) -> El {
         // Together with the fill below it, a tint of the ring.
         .focus_fill(Color::srgb(0x32424a).alpha(0.5))
         .focus_ring(2.0, -2.0, ring)
-        .child(line(label, bold()).a11y_hidden())
+        .disabled(!enabled)
+        .child(line(label, bold()).color(color).a11y_hidden())
 }
 
 /// The box around a dialog's text field, which goes in it.
@@ -1102,6 +1111,66 @@ pub fn modal_entry() -> El {
         .radius(8.0)
         .fill(Color::srgb(0x404045))
         .focus_within_ring(2.0, -2.0, Color::srgb(0x79a0d0).alpha(0.8))
+}
+
+/// What went wrong with an answer in a dialog, or something to know. Empty, it only takes its room.
+pub fn modal_note(content: &str, problem: bool) -> El {
+    let color = if problem { Color::srgb(AMBER) } else { FG };
+    let note = text(content.to_owned())
+        .font(small(400.0))
+        .color(color)
+        .align(Align::Center)
+        .w_full()
+        .wrap()
+        .padding(9.0)
+        .my(4.0)
+        .role("status");
+    match content.is_empty() {
+        true => note.opacity(0.0),
+        false => note.radius(8.0).fill(color.alpha(0.1)),
+    }
+}
+
+/// Whose password a dialog asks for.
+pub fn modal_user(name: &str, administrator: bool) -> El {
+    let color = if administrator {
+        Color::srgb(AMBER)
+    } else {
+        FG
+    };
+    let name = line(name, type_scale(1.182, 400.0)).color(color);
+    col()
+        .w_full()
+        .mt(18.0)
+        .mb(6.0)
+        .gap(8.0)
+        .items_center()
+        .child(avatar(96.0))
+        .child(name)
+}
+
+/// A check box of a dialog.
+pub fn modal_check(key: &str, label: &str, on: bool) -> El {
+    let mark = symbolic("object-select-symbolic", 14.0, FG);
+    let mark = col()
+        .size(20.0, 20.0)
+        .items_center()
+        .justify_center()
+        .radius(6.0)
+        .children(on.then_some(mark));
+    let mark = match on {
+        true => mark.fill(Color::srgb(ACCENT)),
+        false => mark.border(2.0, tint(0.15)),
+    };
+    let label_text = text(label.to_owned()).font(body()).color(FG).wrap();
+    pressable(row(), key, label)
+        .role("checkbox")
+        .checked(on)
+        .gap(4.0)
+        .items_center()
+        .radius(6.0)
+        .child(mark)
+        .child(label_text.a11y_hidden())
 }
 
 /// The menu of a window's title bar, to put [`window_menu_row`]s in.
