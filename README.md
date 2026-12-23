@@ -100,6 +100,8 @@ computer, without Tuna Desktop's own settings, and compares 39 pages at 980×130
 - Thunderbolt: GNOME Settings 51.1 always says it isn't supported; here it works.
 - About: the names of the disk and of the logo's file aren't found the same way.
 - Sharing: GNOME Settings opens with the device's name selected.
+- Titles are paler here, as for a window in the background: the script's screen has no keyboard.
+- Users: GNOME Settings dims what needs an administrator, which the made-up computer can't ask for.
 
 With Tuna Desktop's settings installed, the only other differences are those settings. It covers how
 the pages look when opened, in the light style; dialogs and the pages inside them were compared by
