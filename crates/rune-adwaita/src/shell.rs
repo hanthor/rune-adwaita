@@ -22,8 +22,8 @@
 //! ```
 
 use rune::{
-    Align, Color, Curve, Easing, Edge, El, GridTrack, Pixels, Shadow, Spring, TextStyle,
-    Transition, Vec2, col, el, row, text,
+    Align, Beat, Color, Curve, Easing, Edge, El, GridTrack, Pixels, Sequence, Shadow, Spring,
+    TextStyle, Transition, Vec2, col, el, row, text,
 };
 use rune_headless::Slider;
 
@@ -70,7 +70,8 @@ pub fn tint(amount: f32) -> Color {
 /// 11 points of the interface font, which other sizes are relative to.
 const EM: f32 = 11.0 * 96.0 / 72.0;
 
-fn type_(em: f32, weight: f32) -> TextStyle {
+/// The interface font at `em` times its size of 11 points, spaced as Pango spaces it.
+pub fn type_scale(em: f32, weight: f32) -> TextStyle {
     // How far Adwaita Sans goes above and below its baseline.
     const UP: f32 = 0.96875;
     const DOWN: f32 = 0.2412;
@@ -85,22 +86,22 @@ fn type_(em: f32, weight: f32) -> TextStyle {
 
 /// Ordinary text.
 pub fn body() -> TextStyle {
-    type_(1.0, 400.0)
+    type_scale(1.0, 400.0)
 }
 /// Titles, buttons and the top bar.
 pub fn bold() -> TextStyle {
     TextStyle {
         features: "'tnum' 1",
-        ..type_(1.0, 700.0)
+        ..type_scale(1.0, 700.0)
     }
 }
 /// Subtitles, times and days (9 points).
 pub fn small(weight: f32) -> TextStyle {
-    type_(0.818, weight)
+    type_scale(0.818, weight)
 }
 /// The date and big notes (15 points).
 pub fn large(weight: f32) -> TextStyle {
-    type_(1.364, weight)
+    type_scale(1.364, weight)
 }
 
 /// One line of `style`, cut short with an ellipsis.
@@ -1178,6 +1179,9 @@ pub const DROP: f32 = 0.2;
 /// How long an [`unfolding`] menu takes.
 pub const UNFOLD: f32 = 0.15;
 
+/// How long the pages of a lock screen take to change places: see [`curtain`].
+pub const CURTAIN: f32 = 0.3;
+
 /// Dialogs and the like: they fade.
 pub fn fading(e: El) -> El {
     let quad = Curve::tween(FADE, EASE_OUT_QUAD);
@@ -1202,6 +1206,72 @@ pub fn unfolding(e: El) -> El {
     let top = Vec2::new(0.5, 0.0);
     let from = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
     e.transition(from).transition_motion(quad, quad)
+}
+
+/// The two pages of a lock screen, its clock and its question: each leaves the way it came,
+/// `away` points off and shrinking, while the other takes its place.
+pub fn curtain(e: El, away: f32) -> El {
+    let quad = Curve::tween(CURTAIN, EASE_OUT_QUAD);
+    let from = Transition::scale(0.3).combined(Transition::offset(0.0, away));
+    e.transition(from.combined(Transition::opacity()))
+        .transition_motion(quad, quad)
+}
+
+/// Shakes `e` once more whenever `count` goes up, as GNOME does with the field after a wrong
+/// password. Nothing moves at 0.
+pub fn wiggling(e: El, count: u32) -> El {
+    // The same sequence again would be the one that has ended. These differ too little to be seen.
+    const PLAYS: [&[Beat]; 2] = [&wiggle(6.0), &wiggle(6.001)];
+    match count {
+        0 => e,
+        n => e.sequence(Sequence::new(PLAYS[n as usize % 2]).release()),
+    }
+}
+
+const fn wiggle(by: f32) -> [Beat; 5] {
+    const STEP: f64 = 0.065;
+    [
+        Beat::new(0.0),
+        Beat::new(STEP).translate(-by, 0.0),
+        Beat::new(2.0 * STEP).translate(by, 0.0),
+        Beat::new(3.0 * STEP).translate(-by, 0.0),
+        Beat::new(4.0 * STEP),
+    ]
+}
+
+/// The field for a password: `field` with room at the ends, on glass, and `buttons` after it.
+pub fn glass_entry(field: El, buttons: impl IntoIterator<Item = El>) -> El {
+    row()
+        .h(45.0)
+        .pl(17.0)
+        .pr(8.0)
+        .items_center()
+        .radius(12.0)
+        .fill(tint(0.11))
+        .focus_within_ring(2.0, -2.0, tint(0.2))
+        .child(field.grow(1.0))
+        .children(buttons)
+}
+
+/// How a hidden answer looks in a [`glass_entry`]: Rune's dots are half the size of GNOME's and
+/// further apart.
+pub fn dots() -> TextStyle {
+    TextStyle {
+        size: EM * 2.3,
+        tracking: -5.9,
+        ..body()
+    }
+}
+
+/// Somebody without a picture.
+pub fn avatar(size: f32) -> El {
+    col()
+        .size(size, size)
+        .items_center()
+        .justify_center()
+        .radius(size / 2.0)
+        .fill(tint(0.13))
+        .child(symbolic("avatar-default-symbolic", size * 0.625, FG))
 }
 
 #[cfg(test)]
@@ -1319,5 +1389,24 @@ mod tests {
             rt.find("clock").map(|(x, y)| (x.round(), y)),
             Some((640.0, 16.0))
         );
+    }
+
+    #[test]
+    fn a_field_shakes_for_each_wrong_answer() {
+        let view = |wrong: &u32, _: &mut Cx<u32>| {
+            let part = el().size(40.0, 20.0).key("part");
+            col().child(wiggling(part, *wrong))
+        };
+        let mut rt = Runtime::new(0, view, (100.0, 100.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for wrong in 1..4 {
+            rt.update(|n, _| *n = wrong);
+            rt.frame(0.0);
+            assert!(rt.frame(0.03), "nothing moves the {wrong}. time");
+            for _ in 0..30 {
+                rt.frame(1.0 / 30.0);
+            }
+            assert!(!rt.frame(0.03), "it doesn't stop");
+        }
     }
 }
