@@ -21,6 +21,7 @@ mod proxy;
 mod sharing;
 mod sound;
 mod system;
+mod tuna;
 mod typing;
 mod users;
 mod wallpaper;
@@ -47,6 +48,7 @@ pub struct Tuna {
     sharing: sharing::State,
     sound: sound::State,
     system: system::State,
+    tuna: tuna::State,
     typing: typing::State,
     users: users::State,
     wallpaper: wallpaper::State,
@@ -71,6 +73,7 @@ impl Tuna {
             sharing: sharing::State::default(),
             sound: sound::State::default(),
             system: system::State::default(),
+            tuna: tuna::State::default(),
             typing: typing::State::default(),
             users: users::State::default(),
             wallpaper: wallpaper::State::default(),
@@ -102,6 +105,9 @@ impl Tuna {
             }
             "applications" | "default-apps" | "app-details" | "notifications"
             | "app-notifications" | "search" => apps::enter(self),
+            "extensions" => tuna::enter(self),
+            "blur-apps" | "app-access" | "window-rules" => apps::enter(self),
+            "dock-behavior" => self.bus.follow(&[DISPLAYS]),
             "sound" | "volume-levels" | "sound-menu" => sound::enter(self),
             "display" | "night-light" => self.bus.follow(&[DISPLAYS, NIGHT_LIGHT]),
             "power" => self.bus.follow(&[UPOWER, PROFILES]),
@@ -175,7 +181,7 @@ impl Tuna {
         };
         let (mut titles, mut settings) = (Vec::new(), Vec::new());
         for panel in SECTIONS.iter().copied().flatten() {
-            let icon = panel.parent.and_then(panels::find).unwrap_or(panel).icon;
+            let icon = panels::root(panel).icon;
             if found(panel.title) {
                 titles.push(SidebarItem::new(panel.id, panel.title).icon(icon));
             }
@@ -202,7 +208,7 @@ impl App for Tuna {
     fn view(&self, cx: &ViewCx) -> Window<Self> {
         let sidebar = Sidebar::new("Settings")
             .searchable()
-            .selected(self.panel.parent.unwrap_or(self.panel.id))
+            .selected(panels::root(self.panel).id)
             .on_select(|t: &mut Tuna, id, ev| {
                 t.open(id.split('#').next().unwrap_or_default(), ev);
             });
@@ -707,5 +713,47 @@ mod tests {
         t.click("response-remove");
         let calls: Vec<_> = t.app().bus.calls().into_iter().map(|c| c.method).collect();
         assert_eq!(calls, ["Set", "Remove"]);
+    }
+
+    #[test]
+    fn extensions_are_limited() {
+        let mut t = start("extensions");
+        let s = t.app().settings.clone();
+        if !s.has(extensions::ENABLED) {
+            return println!("not checked: Tuna isn't installed");
+        }
+        t.act(|app, _| tuna::sample(app));
+        t.click("extension-org.example.Clock-enable");
+        assert_eq!(s.strings(extensions::ENABLED), ["org.example.Clock"]);
+        t.click("extension-org.example.Clock");
+        t.click("may-org.example.Clock-send-notification");
+        let taken = || {
+            s.variant(extensions::REVOKED)
+                .expect("a value")
+                .print(false)
+        };
+        assert_eq!(taken(), "{'org.example.Clock': ['send-notification']}");
+        t.click("may-org.example.Clock-send-notification");
+        assert_eq!(taken(), "{}");
+    }
+
+    #[test]
+    fn window_rules_keep_what_they_dont_know() {
+        let mut t = start("window-rules");
+        let s = t.app().settings.clone();
+        if !s.has(strip::RULES) {
+            return println!("not checked: Tuna isn't installed");
+        }
+        let text = "[{'app-id': <'a.b'>, 'later': <true>}, {'title': <'/x/'>}]";
+        let rules = gio::glib::Variant::parse(None, text).expect("rules");
+        assert!(s.set_variant(strip::RULES, &rules));
+        t.act(|_, _| {});
+        assert!(t.reads("a.b") && t.reads("“/x/”"));
+        t.click("rule-remove-1");
+        let left = s.variant(strip::RULES).expect("a value").print(false);
+        assert!(
+            left.contains("'later': <true>") && !left.contains("title"),
+            "{left}"
+        );
     }
 }

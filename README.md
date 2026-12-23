@@ -81,8 +81,8 @@ Every panel of GNOME Settings is made here, except Wacom tablets, mobile broadba
 Thunderbolt. They follow changes other programs make. Settings that aren't installed are hidden.
 
 Not yet: connecting an online account opens GNOME Settings, whose library is registered with the
-providers; VPNs can't be added; and there is no Remote Desktop, screen calibration or firmware
-security.
+providers; VPNs can be imported from a file but not typed in; and there is no Remote Desktop, screen
+calibration or firmware security.
 
 Sound was tried with a real PipeWire and made-up sound cards, and Printers with a real CUPS and
 printers that aren't there. The others were tried with imitations of the system's services, and none
@@ -91,8 +91,9 @@ on real hardware yet:
 
 ## Menus from a panel
 
-Rune can't yet open popup menus from a layer-shell surface, such as a desktop's top bar.
-`patches/rune-layer-popups.patch` adds that, with tests and an example. Nothing here needs it. To
+Rune can't yet open real popups (`xdg_popup`) from a layer-shell surface, such as a desktop's top
+bar; a menu there has to be a second layer surface with another behind it that catches clicks.
+`patches/rune-layer-popups.patch` adds real ones, with tests and an example. Nothing here needs it. To
 use it, apply it to a checkout of Rune:
 
 ```sh

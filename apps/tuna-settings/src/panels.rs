@@ -7,7 +7,7 @@ use rune::{El, col, el, row};
 use crate::keys::*;
 use crate::{
     Tuna, apps, battery, bluetooth, color, displays, network, online, printers, proxy, sharing,
-    system, typing, users, wallpaper, wellbeing,
+    system, tuna, typing, users, wallpaper, wellbeing,
 };
 
 /// One panel, or a page inside one.
@@ -104,6 +104,13 @@ pub const SECTIONS: &[&[Panel]] = &[
         page("power", "Power", "battery-good-symbolic", power_page),
         page("windows", "Multitasking", "focus-windows-symbolic", windows),
         sub("windows", "scrolling", "Scrolling Layout", scrolling),
+        sub(
+            "scrolling",
+            "window-rules",
+            "Window Rules",
+            tuna::window_rules,
+        ),
+        sub("scrolling", "animations", "Animations", tuna::animations),
         page(
             "appearance",
             "Appearance",
@@ -115,6 +122,8 @@ pub const SECTIONS: &[&[Panel]] = &[
         sub("dock", "dock-behavior", "Dock Behavior", dock_behavior),
         sub("appearance", "top-bar", "Top Bar", top_bar_page),
         sub("appearance", "blur", "Blur", blur_page),
+        sub("blur", "blur-popups", "Blurred Menus", tuna::blur_popups),
+        sub("blur", "blur-apps", "Blurred Apps", tuna::blur_apps),
     ],
     &[
         page(
@@ -128,6 +137,12 @@ pub const SECTIONS: &[&[Panel]] = &[
             "default-apps",
             "Default Apps",
             apps::defaults,
+        ),
+        sub(
+            "applications",
+            "extensions",
+            "Extensions",
+            tuna::extensions_page,
         ),
         sub("applications", "app-details", "App Settings", apps::app),
         page(
@@ -216,6 +231,7 @@ pub const SECTIONS: &[&[Panel]] = &[
             "preferences-system-privacy-symbolic",
             privacy_page,
         ),
+        sub("privacy", "app-access", "App Access", tuna::app_access),
         page(
             "system",
             "System",
@@ -235,6 +251,11 @@ pub const SECTIONS: &[&[Panel]] = &[
         sub("system", "about", "About", system::about_page),
     ],
 ];
+
+/// The panel in the sidebar that a page is inside.
+pub fn root(panel: &'static Panel) -> &'static Panel {
+    panel.parent.and_then(find).map_or(panel, root)
+}
 
 /// The panel or inner page called `id`.
 pub fn find(id: &str) -> Option<&'static Panel> {
@@ -357,6 +378,7 @@ fn caffeine_group(t: &Tuna) -> PreferencesGroup<Tuna> {
             ],
         ))
         .row(switch(t, caffeine::TIMER, "Caffeine Countdown"))
+        .row(tuna::caffeine_times(t))
         .row(switch(t, caffeine::NOTIFY, "Caffeine Notifications"))
         .row(switch(t, caffeine::RESTORE, "Keep Caffeine On After Login"))
 }
@@ -501,140 +523,161 @@ fn scrolling(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         ("four", "Four Fingers"),
         ("disabled", "Off"),
     ];
-    page.group(
-        group("Columns")
-            .row(slider(
-                t,
-                strip::DEFAULT_WIDTH,
-                "Width of New Columns",
-                (0.1, 1.0),
-                ("Narrow", "Full Width"),
-            ))
-            .row(spin(t, strip::GAPS, "Gaps", (0.0, 200.0)))
-            .row(combo(
-                t,
-                strip::OPEN_POSITION,
-                "New Windows Open",
-                &[
-                    ("right", "To the Right"),
-                    ("left", "To the Left"),
-                    ("start", "At the Start"),
-                    ("end", "At the End"),
-                    ("below", "Below"),
-                    ("above", "Above"),
-                ],
-            ))
-            .row(combo(
-                t,
-                strip::CENTER,
-                "Center the Focused Column",
-                &[
-                    ("never", "Never"),
-                    ("always", "Always"),
-                    ("on-overflow", "When It Doesn’t Fit"),
-                    ("edge", "At the Edges"),
-                ],
-            ))
-            .row(switch(
-                t,
-                strip::INSERT_HINT,
-                "Show Where a Window Will Land",
-            ))
-            .row(switch(t, strip::KEEP_NAMED, "Keep Named Workspaces")),
-    )
-    .group(
-        group("Focus")
-            .row(combo(
-                t,
-                strip::INDICATOR,
-                "Focus Indicator",
-                &[("paperwm", "Selection"), ("ring", "Ring"), ("none", "None")],
-            ))
-            .row(
-                spin(t, strip::SELECTION_SIZE, "Selection Size", (0.0, 64.0))
-                    .visible(s.string(strip::INDICATOR) == "paperwm"),
-            )
-            .row(spin(t, strip::RING_WIDTH, "Ring Width", (0.0, 64.0)).visible(ring))
-            .row(color(t, strip::RING_ACTIVE, "Ring Color").visible(ring))
-            .row(color(t, strip::RING_INACTIVE, "Ring Color When Inactive").visible(ring))
-            .row(color(t, strip::RING_URGENT, "Ring Color When Urgent").visible(ring))
-            .row(slider(
-                t,
-                strip::HOVER_SCROLL,
-                "Scroll When Focus Follows the Pointer",
-                (0.0, 1.0),
-                ("Never", "Any Distance"),
-            )),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("edge-previews", "Preview Columns at the Screen Edges")
-                .bind_enable(s, strip::PREVIEW)
+    page.group(tuna::scrolling_pages(t))
+        .group(
+            group("Columns")
                 .row(slider(
                     t,
-                    strip::PREVIEW_SCALE,
-                    "Size",
-                    (0.05, 0.5),
-                    ("Small", "Large"),
+                    strip::DEFAULT_WIDTH,
+                    "Width of New Columns",
+                    (0.1, 1.0),
+                    ("Narrow", "Full Width"),
                 ))
-                .row(switch(t, strip::PREVIEW_CLICK, "Click to Go There"))
+                .row(spin(t, strip::GAPS, "Gaps", (0.0, 200.0)))
+                .row(combo(
+                    t,
+                    strip::OPEN_POSITION,
+                    "New Windows Open",
+                    &[
+                        ("right", "To the Right"),
+                        ("left", "To the Left"),
+                        ("start", "At the Start"),
+                        ("end", "At the End"),
+                        ("below", "Below"),
+                        ("above", "Above"),
+                    ],
+                ))
+                .row(combo(
+                    t,
+                    strip::CENTER,
+                    "Center the Focused Column",
+                    &[
+                        ("never", "Never"),
+                        ("always", "Always"),
+                        ("on-overflow", "When It Doesn’t Fit"),
+                        ("edge", "At the Edges"),
+                    ],
+                ))
                 .row(switch(
                     t,
-                    strip::PREVIEW_WAIT,
-                    "Wait at the Edge to Go There",
+                    strip::INSERT_HINT,
+                    "Show Where a Window Will Land",
+                ))
+                .row(tuna::widths(t))
+                .row(switch(t, strip::KEEP_NAMED, "Keep Named Workspaces")),
+        )
+        .group(
+            group("Focus")
+                .row(combo(
+                    t,
+                    strip::INDICATOR,
+                    "Focus Indicator",
+                    &[("paperwm", "Selection"), ("ring", "Ring"), ("none", "None")],
                 ))
                 .row(
-                    spin(t, strip::PREVIEW_TIMEOUT, "Wait", (0.0, 10000.0))
-                        .step(100.0, 0)
-                        .subtitle("Milliseconds"),
-                ),
-        ),
-    )
-    .group(
-        group("Gestures")
-            .row(combo(
-                t,
-                strip::TOUCHPAD,
-                "Swipes Work Like",
-                &[("niri", "Niri"), ("gnome", "GNOME")],
-            ))
-            .row(combo(t, strip::STRIP_FINGERS, "Scroll the Strip", fingers))
-            .row(combo(
-                t,
-                strip::WORKSPACE_FINGERS,
-                "Switch Workspaces",
-                fingers,
-            ))
-            .row(slider(
-                t,
-                strip::SENSITIVITY,
-                "Sensitivity",
-                (0.1, 10.0),
-                ("Low", "High"),
-            ))
-            .row(slider(
-                t,
-                strip::FRICTION,
-                "Friction",
-                (0.1, 10.0),
-                ("Low", "High"),
-            )),
-    )
-    .group(
-        group("Reserved Space")
-            .description("Pixels kept free around the strip")
-            .row(spin(t, strip::STRUT_LEFT, "Left", (0.0, 1024.0)))
-            .row(spin(t, strip::STRUT_RIGHT, "Right", (0.0, 1024.0)))
-            .row(spin(t, strip::STRUT_TOP, "Top", (0.0, 1024.0)))
-            .row(spin(t, strip::STRUT_BOTTOM, "Bottom", (0.0, 1024.0))),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            spin(t, strip::ANIMATION, "Animation Length", (0.0, 10.0))
-                .step(0.05, 2)
-                .subtitle("Seconds"),
-        ),
-    )
+                    spin(t, strip::SELECTION_SIZE, "Selection Size", (0.0, 64.0))
+                        .visible(s.string(strip::INDICATOR) == "paperwm"),
+                )
+                .row(
+                    spin(
+                        t,
+                        strip::SELECTION_RADIUS,
+                        "Selection Roundness",
+                        (-1.0, 64.0),
+                    )
+                    .subtitle("−1 follows the window")
+                    .visible(s.string(strip::INDICATOR) == "paperwm"),
+                )
+                .row(spin(t, strip::RING_WIDTH, "Ring Width", (0.0, 64.0)).visible(ring))
+                .row(color(t, strip::RING_ACTIVE, "Ring Color").visible(ring))
+                .row(color(t, strip::RING_INACTIVE, "Ring Color When Inactive").visible(ring))
+                .row(color(t, strip::RING_URGENT, "Ring Color When Urgent").visible(ring))
+                .row(tuna::gradient(t, strip::GRADIENT_ACTIVE, "Ring Gradient").visible(ring))
+                .row(
+                    tuna::gradient(t, strip::GRADIENT_INACTIVE, "Ring Gradient When Inactive")
+                        .visible(ring),
+                )
+                .row(
+                    tuna::gradient(t, strip::GRADIENT_URGENT, "Ring Gradient When Urgent")
+                        .visible(ring),
+                )
+                .row(slider(
+                    t,
+                    strip::HOVER_SCROLL,
+                    "Scroll When Focus Follows the Pointer",
+                    (0.0, 1.0),
+                    ("Never", "Any Distance"),
+                )),
+        )
+        .group(
+            PreferencesGroup::new().row(
+                ExpanderRow::new("edge-previews", "Preview Columns at the Screen Edges")
+                    .bind_enable(s, strip::PREVIEW)
+                    .row(slider(
+                        t,
+                        strip::PREVIEW_SCALE,
+                        "Size",
+                        (0.05, 0.5),
+                        ("Small", "Large"),
+                    ))
+                    .row(switch(t, strip::PREVIEW_CLICK, "Click to Go There"))
+                    .row(switch(
+                        t,
+                        strip::PREVIEW_WAIT,
+                        "Wait at the Edge to Go There",
+                    ))
+                    .row(
+                        spin(t, strip::PREVIEW_TIMEOUT, "Wait", (0.0, 10000.0))
+                            .step(100.0, 0)
+                            .subtitle("Milliseconds"),
+                    ),
+            ),
+        )
+        .group(
+            group("Gestures")
+                .row(combo(
+                    t,
+                    strip::TOUCHPAD,
+                    "Swipes Work Like",
+                    &[("niri", "Niri"), ("gnome", "GNOME")],
+                ))
+                .row(combo(t, strip::STRIP_FINGERS, "Scroll the Strip", fingers))
+                .row(combo(
+                    t,
+                    strip::WORKSPACE_FINGERS,
+                    "Switch Workspaces",
+                    fingers,
+                ))
+                .row(slider(
+                    t,
+                    strip::SENSITIVITY,
+                    "Sensitivity",
+                    (0.1, 10.0),
+                    ("Low", "High"),
+                ))
+                .row(slider(
+                    t,
+                    strip::FRICTION,
+                    "Friction",
+                    (0.1, 10.0),
+                    ("Low", "High"),
+                )),
+        )
+        .group(
+            group("Reserved Space")
+                .description("Pixels kept free around the strip")
+                .row(spin(t, strip::STRUT_LEFT, "Left", (0.0, 1024.0)))
+                .row(spin(t, strip::STRUT_RIGHT, "Right", (0.0, 1024.0)))
+                .row(spin(t, strip::STRUT_TOP, "Top", (0.0, 1024.0)))
+                .row(spin(t, strip::STRUT_BOTTOM, "Bottom", (0.0, 1024.0))),
+        )
+        .group(
+            PreferencesGroup::new().row(
+                spin(t, strip::ANIMATION, "Animation Length", (0.0, 10.0))
+                    .step(0.05, 2)
+                    .subtitle("Seconds"),
+            ),
+        )
 }
 
 /// An entry for a CSS-style hex colour. Anything else is refused.
@@ -729,6 +772,10 @@ fn dock(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             .row(switch(t, dock::TRASH, "Trash"))
             .row(switch(t, dock::MOUNTS, "Volumes and Devices"))
             .row(
+                switch(t, dock::MOUNTS_MOUNTED, "Only Mounted Volumes")
+                    .visible(t.settings.bool(dock::MOUNTS)),
+            )
+            .row(
                 switch(t, dock::MOUNTS_NETWORK, "Network Volumes")
                     .visible(t.settings.bool(dock::MOUNTS)),
             ),
@@ -757,6 +804,7 @@ fn dock_behavior(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         ),
         ("quit", "Quit"),
     ];
+    let [timing, place] = tuna::dock_details(t);
     page.group(
         group("Hiding")
             .row(
@@ -797,6 +845,13 @@ fn dock_behavior(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         group("Actions")
             .row(combo(t, dock::CLICK, "Click", clicks))
             .row(combo(t, dock::MIDDLE_CLICK, "Middle Click", clicks))
+            .row(combo(t, dock::SHIFT_CLICK, "Shift and Click", clicks))
+            .row(combo(
+                t,
+                dock::SHIFT_MIDDLE_CLICK,
+                "Shift and Middle Click",
+                clicks,
+            ))
             .row(combo(
                 t,
                 dock::SCROLL,
@@ -808,6 +863,8 @@ fn dock_behavior(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 ],
             )),
     )
+    .group(timing)
+    .group(place)
     .group(
         PreferencesGroup::new().row(
             switch(t, dock::START_ON_DESKTOP, "Start on the Desktop")
@@ -850,8 +907,16 @@ fn blur_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 .row(part(blur::DASH, "Dash and Dock"))
                 .row(part(blur::QUICK_SETTINGS, "Quick Settings"))
                 .row(part(blur::POPUPS, "Menus and Notifications"))
+                .row(open("blur-popups").subtitle("Choose which ones").visible(
+                    on && t.settings.bool(blur::POPUPS) && t.settings.has(blur_popup::MENUS),
+                ))
                 .row(part(blur::APP_FOLDERS, "App Folders"))
-                .row(part(blur::OVERVIEW, "Overview")),
+                .row(part(blur::OVERVIEW, "Overview"))
+                .row(
+                    open("blur-apps")
+                        .subtitle("Blur behind see-through windows")
+                        .visible(on && t.settings.has(blur_app::ENABLED)),
+                ),
         )
 }
 
@@ -1230,6 +1295,7 @@ fn keyboard_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     )
     .group(typing::sources(t))
     .group(typing::special(t))
+    .group(tuna::dictation_group(t))
     .group(
         group("Typing")
             .row(
@@ -1538,6 +1604,13 @@ fn privacy_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                     )
                     .subtitle("Minutes"),
                 ),
+        ),
+    )
+    .group(
+        PreferencesGroup::new().row(
+            open("app-access")
+                .subtitle("Apps that see windows or the clipboard history")
+                .visible(s.has(launcher::WINDOWS_YES)),
         ),
     )
     .group(group("Diagnostics").row(switch(

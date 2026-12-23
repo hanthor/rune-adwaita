@@ -567,8 +567,55 @@ pub fn network(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     } else {
         vpn
     };
-    page.group(vpn.rows(vpns.iter().map(|c| connection_row(t, c, "/", ""))))
-        .group(proxy)
+    let import =
+        ButtonRow::new("vpn-import", "Import From File…").on_activated(|_: &mut Tuna, ev| {
+            let kinds: &[(&str, &[&str])] = &[("VPN Configurations", &["conf", "ovpn", "pcf"])];
+            ev.open_file("Import VPN", kinds, |t: &mut Tuna, file, _| {
+                t.bus.background(
+                    move || import_vpn(&file),
+                    |_, done, ev| match done {
+                        Ok(()) => ev.toast("VPN added"),
+                        Err(why) => ev.toast(why),
+                    },
+                );
+            });
+        });
+    page.group(
+        vpn.rows(vpns.iter().map(|c| connection_row(t, c, "/", "")))
+            .row(import),
+    )
+    .group(proxy)
+}
+
+/// Which of NetworkManager's plugins a VPN's file is for.
+fn vpn_kind(extension: &str, text: &str) -> Option<&'static str> {
+    let line = |start: &str| text.lines().any(|l| l.trim_start().starts_with(start));
+    match extension.to_lowercase().as_str() {
+        "pcf" => Some("vpnc"),
+        "ovpn" => Some("openvpn"),
+        _ if line("[Interface]") => Some("wireguard"),
+        _ if line("remote ") => Some("openvpn"),
+        _ => None,
+    }
+}
+
+/// Has NetworkManager's own tool read a VPN's file, as its plugins know the formats.
+fn import_vpn(file: &std::path::Path) -> Result<(), String> {
+    let text = std::fs::read(file).map_err(|_| "Couldn’t read the file")?;
+    let extension = file.extension().unwrap_or_default().to_string_lossy();
+    let kind = vpn_kind(&extension, &String::from_utf8_lossy(&text));
+    let kind = kind.ok_or("This isn’t a VPN configuration Settings knows")?;
+    let done = std::process::Command::new("nmcli")
+        .args(["connection", "import", "type", kind, "file"])
+        .arg(file)
+        .output()
+        .map_err(|_| "Importing needs nmcli, which isn’t installed")?;
+    if done.status.success() {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&done.stderr);
+    let why = why.trim().trim_start_matches("Error: ");
+    Err(format!("Couldn’t add the VPN: {why}"))
 }
 
 /// A saved connection with its switch and options.
@@ -1313,6 +1360,23 @@ pub fn sample(bus: &mut Bus) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vpn_files() {
+        assert_eq!(vpn_kind("conf", "# x\n[Interface]\n"), Some("wireguard"));
+        assert_eq!(vpn_kind("conf", "client\nremote a 1\n"), Some("openvpn"));
+        assert_eq!(vpn_kind("OVPN", ""), Some("openvpn"));
+        assert_eq!(vpn_kind("conf", "a = b"), None);
+    }
+
+    /// Needs a NetworkManager that may be changed: `VPN_FILE=FILE`.
+    #[test]
+    fn imports_with_a_real_networkmanager() {
+        match std::env::var_os("VPN_FILE") {
+            Some(file) => import_vpn(file.as_ref()).expect("imported"),
+            None => println!("not checked: VPN_FILE isn't set"),
+        }
+    }
 
     #[test]
     fn same_names_are_one_network() {

@@ -140,6 +140,16 @@ impl Settings {
         self.open(key).is_some_and(|s| s.is_writable(key.name))
     }
 
+    /// The value as it is, for types that have no function here.
+    pub fn variant(&self, key: Key) -> Option<Variant> {
+        self.value(key)
+    }
+
+    /// Stores any value; false if the key is missing, locked, or can't hold it.
+    pub fn set_variant(&self, key: Key, value: &Variant) -> bool {
+        self.set(key, value)
+    }
+
     fn value(&self, key: Key) -> Option<Variant> {
         Some(self.open(key)?.value(key.name))
     }

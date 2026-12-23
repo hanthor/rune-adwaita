@@ -424,7 +424,15 @@ impl Tuna {
         self.apps.apps.iter().find(|a| a.id == self.apps.open)
     }
 
-    fn app_name(&self, id: &str) -> String {
+    /// Every app's id and name.
+    pub fn app_names(&self) -> impl Iterator<Item = (String, String)> {
+        self.apps
+            .apps
+            .iter()
+            .map(|a| (a.id.clone(), a.name.clone()))
+    }
+
+    pub fn app_name(&self, id: &str) -> String {
         let app = self.apps.apps.iter().find(|a| a.id == id);
         app.map_or_else(|| id.to_owned(), |a| a.name.clone())
     }
@@ -486,8 +494,9 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             )
             .row(switch(t, screenshot::GRADIA, "Edit Screenshots in Gradia"))
             .row(
-                SwitchRow::new(id(extensions::DISABLE_USER), "User Extensions")
-                    .bind_inverted(&t.settings, extensions::DISABLE_USER),
+                crate::panels::open("extensions")
+                    .subtitle("Small programs that add to the shell")
+                    .visible(t.settings.has(extensions::ENABLED)),
             ),
     )
     .group(
@@ -573,7 +582,13 @@ pub fn defaults(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 }),
         )
     });
-    page.group(PreferencesGroup::new().rows(kinds)).group(
+    page.group(
+        PreferencesGroup::new()
+            .rows(kinds)
+            .row(crate::tuna::store(t))
+            .row(crate::tuna::agent(t)),
+    )
+    .group(
         group("Removable Media")
             .row(
                 SwitchRow::new(id(media::NEVER), "Automatic Launch")

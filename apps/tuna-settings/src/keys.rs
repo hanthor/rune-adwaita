@@ -253,6 +253,18 @@ keys! {
         SENSITIVITY "strip-swipe-sensitivity"
         FRICTION "strip-swipe-friction"
         ANIMATION "animation-time"
+        WIDTHS "preset-column-widths"
+        RULES "window-rules"
+        SELECTION_RADIUS "selection-border-radius"
+        GRADIENT_ACTIVE "focus-ring-active-gradient"
+        GRADIENT_INACTIVE "focus-ring-inactive-gradient"
+        GRADIENT_URGENT "focus-ring-urgent-gradient"
+        SWITCH_ANIMATION "workspace-switch-animation"
+        VIEW_ANIMATION "view-movement-animation"
+        MOVE_ANIMATION "window-movement-animation"
+        RESIZE_ANIMATION "window-resize-animation"
+        OPEN_ANIMATION "window-open-animation"
+        CLOSE_ANIMATION "window-close-animation"
     }
     mosaic "org.tuna.shell.mosaic" { OVERFLOW "overflow" }
     blur "org.tuna.shell.blur" {
@@ -294,6 +306,14 @@ keys! {
         SCROLL "scroll-action"
         INDICATOR "running-indicator-style"
         START_ON_DESKTOP "disable-overview-on-startup"
+        PUSH "pressure-threshold"
+        SHOW_DELAY "show-delay"
+        HIDE_DELAY "hide-delay"
+        LENGTH "height-fraction"
+        MONITOR "preferred-monitor-by-connector"
+        MOUNTS_MOUNTED "show-mounts-only-mounted"
+        SHIFT_CLICK "shift-click-action"
+        SHIFT_MIDDLE_CLICK "shift-middle-click-action"
     }
     restore "org.tuna.desktop.session" { APPS "app-restore" }
     color_filter "org.tuna.shell.color-filter" {
@@ -309,7 +329,42 @@ keys! {
     }
     pointer "org.tuna.shell.pointer" { SHAKE "shake-to-find" }
     tray "org.tuna.shell.tray" { ENABLED "enabled" }
-    extensions "org.tuna.shell.extensions" { DISABLE_USER "disable-user-extensions" }
+    extensions "org.tuna.shell.extensions" {
+        DISABLE_USER "disable-user-extensions"
+        ENABLED "enabled-extensions"
+        REVOKED "revoked-capabilities"
+    }
+    tuna_shell "org.tuna.shell" { AGENT "default-agent" }
+    dictation "org.tuna.dictation" {
+        SERVER "endpoint"
+        MODEL "model"
+        REMOTE "allow-remote"
+    }
+    launcher "org.tuna.shell.launcher" {
+        WINDOWS_YES "list-windows-allowed-clients"
+        WINDOWS_NO "list-windows-denied-clients"
+        CLIPBOARD_YES "clipboard-history-allowed-clients"
+        CLIPBOARD_NO "clipboard-history-denied-clients"
+        APPS "app-ids"
+    }
+    blur_popup "org.tuna.shell.blur-my-shell.popup" at "/org/gnome/shell/extensions/blur-my-shell/popup/" {
+        MENUS "blur-menus"
+        CALENDAR "blur-calendar"
+        NOTIFICATIONS "blur-notifications"
+        OSDS "blur-osds"
+        SWITCHERS "blur-switchers"
+        DIALOGS "blur-dialogs"
+        BEHIND_DIALOGS "blur-behind-dialogs"
+        CANDIDATES "blur-candidates"
+        KEYBOARD "blur-keyboard"
+        SCREENSHOT "blur-screenshot"
+    }
+    blur_app "org.tuna.shell.blur-my-shell.applications" at "/org/gnome/shell/extensions/blur-my-shell/applications/" {
+        ENABLED "blur"
+        ALL "enable-all"
+        ONLY "whitelist"
+        NEVER "blacklist"
+    }
     tuna_search "org.tuna.shell.search" { FUZZY "fuzzy-app-search" }
     caffeine "org.tuna.shell.caffeine" {
         TOGGLE "show-toggle"
@@ -317,8 +372,12 @@ keys! {
         INDICATOR "show-indicator"
         NOTIFY "show-notifications"
         TIMER "show-timer"
+        TIMES "duration-timer-list"
     }
-    app_menu "org.tuna.shell.app-menu" { STORE_PAGES "flatpak-store-pages" }
+    app_menu "org.tuna.shell.app-menu" {
+        STORE_PAGES "flatpak-store-pages"
+        STORE "store-app-id"
+    }
     updates "org.tuna.shell.updates" {
         ENABLED "enabled"
         INTERVAL "check-interval"

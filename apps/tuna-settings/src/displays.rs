@@ -450,6 +450,13 @@ fn current(bus: &Bus) -> Option<Layout> {
     Layout::read(bus.object(DISPLAYS, PATH, INTERFACE)?.raw(ANSWER)?)
 }
 
+/// Every screen's connector and name.
+pub fn connectors(bus: &Bus) -> Vec<(String, String)> {
+    let screens = current(bus).map(|l| l.screens).unwrap_or_default();
+    let one = |s: Screen| (s.spec.0.clone(), format!("{} ({})", s.name, s.spec.0));
+    screens.into_iter().map(one).collect()
+}
+
 /// The layout to show: the edited one while it is based on what is there.
 fn shown(t: &Tuna) -> Option<(Layout, bool)> {
     let now = current(&t.bus)?;

@@ -1610,6 +1610,7 @@ dependencies = [
  "rune-adwaita",
  "serde_json",
  "sha-crypt",
+ "toml",
 ]
 
 [[package]]
