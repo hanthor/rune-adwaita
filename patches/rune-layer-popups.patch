@@ -1,51 +1,17 @@
-From 8e43b146cf314190ed1f94bd1ca499e5d391cd02 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 18:12:49 +0000
-Subject: [PATCH] popup: open native popups from layer-shell overlays
-
-PopupHost::bind_overlay (and PopupHost::for_overlay) makes a Wayland
-overlay's zwlr_layer_surface_v1 the parent of its xdg_popups, so a panel
-can drop menus larger than itself. A menu takes a grab from the press on
-the bar that opened it, closes on a press anywhere else, nests, and
-follows the overlay's fractional scale. Hiding the overlay closes its
-popups first, as the protocol requires.
-
-An overlay publishes its surface, size, scale and last press in a slot
-its popup host reads. Elsewhere than on Wayland, opening still answers
-FallbackInWindow.
-
-The panel_menu example shows it.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017iWXsDcNpyUya4UEzba1Fy
----
- crates/rune-host/src/overlay.rs               |   1 +
- crates/rune-host/src/overlay/handle.rs        |   2 +
- .../rune-host/src/overlay/layer_configure.rs  |   1 +
- crates/rune-host/src/overlay/popup_parent.rs  |  44 +++++
- crates/rune-host/src/platform/layer_shell.rs  |   5 +
- .../src/platform/layer_shell/devices.rs       |  12 ++
- .../src/platform/layer_shell/popup_parent.rs  |  57 +++++++
- .../src/platform/layer_shell/role.rs          |   1 +
- .../src/platform/layer_shell/surface.rs       |   9 +-
- crates/rune-host/src/platform/wayland.rs      |  12 ++
- crates/rune-shell/src/popup/host.rs           |  57 ++++++-
- crates/rune-shell/src/popup/host/backend.rs   |  20 +++
- .../src/popup/host/backend/wayland.rs         | 113 +++++++++++--
- crates/rune-shell/src/popup/host/unix.rs      |  19 +++
- crates/rune-shell/src/popup/wayland/wire.rs   | 109 +++++++++++-
- .../src/popup/wayland/wire/controller.rs      |  80 ++++++++-
- crates/rune/Cargo.toml                        |   4 +
- crates/rune/examples/panel_menu.rs            | 155 ++++++++++++++++++
- .../src/platform/layer_shell/scale_tests.rs   |   9 +
- crates/rune/src/popup/wayland_tests.rs        | 122 +++++++++++++-
- 20 files changed, 797 insertions(+), 35 deletions(-)
- create mode 100644 crates/rune-host/src/overlay/popup_parent.rs
- create mode 100644 crates/rune-host/src/platform/layer_shell/popup_parent.rs
- create mode 100644 crates/rune/examples/panel_menu.rs
-
+diff --git a/Cargo.lock b/Cargo.lock
+index 93c992db..05337c2a 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3205,3 +3205,7 @@ dependencies = [
+  "cc",
+  "pkg-config",
+ ]
++
++[[patch.unused]]
++name = "rune-adwaita"
++version = "0.1.0"
 diff --git a/crates/rune-host/src/overlay.rs b/crates/rune-host/src/overlay.rs
-index 964907c38..0b77e5b8c 100644
+index 964907c3..0b77e5b8 100644
 --- a/crates/rune-host/src/overlay.rs
 +++ b/crates/rune-host/src/overlay.rs
 @@ -148,6 +148,7 @@ mod any_host;
@@ -57,7 +23,7 @@ index 964907c38..0b77e5b8c 100644
  #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
  #[path = "overlay/xwayland.rs"]
 diff --git a/crates/rune-host/src/overlay/handle.rs b/crates/rune-host/src/overlay/handle.rs
-index 5839588f9..90dd7138e 100644
+index 5839588f..90dd7138 100644
 --- a/crates/rune-host/src/overlay/handle.rs
 +++ b/crates/rune-host/src/overlay/handle.rs
 @@ -37,6 +37,8 @@ use super::*;
@@ -70,7 +36,7 @@ index 5839588f9..90dd7138e 100644
      #[doc(hidden)] pub closed: AtomicBool,
  }
 diff --git a/crates/rune-host/src/overlay/layer_configure.rs b/crates/rune-host/src/overlay/layer_configure.rs
-index fa68df310..3f806c9d9 100644
+index fa68df31..3f806c9d 100644
 --- a/crates/rune-host/src/overlay/layer_configure.rs
 +++ b/crates/rune-host/src/overlay/layer_configure.rs
 @@ -399,6 +399,7 @@ impl OverlayCore {
@@ -83,7 +49,7 @@ index fa68df310..3f806c9d9 100644
                      self.surface.made(live);
 diff --git a/crates/rune-host/src/overlay/popup_parent.rs b/crates/rune-host/src/overlay/popup_parent.rs
 new file mode 100644
-index 000000000..56d49def1
+index 00000000..56d49def
 --- /dev/null
 +++ b/crates/rune-host/src/overlay/popup_parent.rs
 @@ -0,0 +1,44 @@
@@ -132,7 +98,7 @@ index 000000000..56d49def1
 +/// configured layer surface exists.
 +#[doc(hidden)] pub type LayerPopupSlot = Arc<Mutex<Option<LayerPopupParent>>>;
 diff --git a/crates/rune-host/src/platform/layer_shell.rs b/crates/rune-host/src/platform/layer_shell.rs
-index c7edffc13..92a762a55 100644
+index c7edffc1..92a762a5 100644
 --- a/crates/rune-host/src/platform/layer_shell.rs
 +++ b/crates/rune-host/src/platform/layer_shell.rs
 @@ -36,6 +36,7 @@ use crate::{OverlayInput, OverlayOptions, OverlayPlacement};
@@ -162,7 +128,7 @@ index c7edffc13..92a762a55 100644
      #[doc(hidden)] pub seen_drain_gen: u64,
      /// Why the surface closed when a fatal display error ended it; `None` for compositor `closed`.
 diff --git a/crates/rune-host/src/platform/layer_shell/devices.rs b/crates/rune-host/src/platform/layer_shell/devices.rs
-index 2e4ece649..5c6ba9509 100644
+index 2e4ece64..5c6ba950 100644
 --- a/crates/rune-host/src/platform/layer_shell/devices.rs
 +++ b/crates/rune-host/src/platform/layer_shell/devices.rs
 @@ -3,8 +3,14 @@
@@ -216,7 +182,7 @@ index 2e4ece649..5c6ba9509 100644
                      self.compose.clear();
 diff --git a/crates/rune-host/src/platform/layer_shell/popup_parent.rs b/crates/rune-host/src/platform/layer_shell/popup_parent.rs
 new file mode 100644
-index 000000000..c398f349b
+index 00000000..c398f349
 --- /dev/null
 +++ b/crates/rune-host/src/platform/layer_shell/popup_parent.rs
 @@ -0,0 +1,57 @@
@@ -278,7 +244,7 @@ index 000000000..c398f349b
 +    }
 +}
 diff --git a/crates/rune-host/src/platform/layer_shell/role.rs b/crates/rune-host/src/platform/layer_shell/role.rs
-index 6d72c5567..7918e1b92 100644
+index 6d72c556..7918e1b9 100644
 --- a/crates/rune-host/src/platform/layer_shell/role.rs
 +++ b/crates/rune-host/src/platform/layer_shell/role.rs
 @@ -227,6 +227,7 @@ impl LayerSurface {
@@ -290,7 +256,7 @@ index 6d72c5567..7918e1b92 100644
              seen_drain_gen,
              close_reason: None,
 diff --git a/crates/rune-host/src/platform/layer_shell/surface.rs b/crates/rune-host/src/platform/layer_shell/surface.rs
-index 2b018c0b8..853a49ade 100644
+index 2b018c0b..853a49ad 100644
 --- a/crates/rune-host/src/platform/layer_shell/surface.rs
 +++ b/crates/rune-host/src/platform/layer_shell/surface.rs
 @@ -128,6 +128,7 @@ impl LayerSurface {
@@ -345,7 +311,7 @@ index 2b018c0b8..853a49ade 100644
          self.state.want_overlay_pointer = false;
          self.state.want_catcher_pointer = false;
 diff --git a/crates/rune-host/src/platform/wayland.rs b/crates/rune-host/src/platform/wayland.rs
-index 7253094d5..b38c97aed 100644
+index 7253094d..b38c97ae 100644
 --- a/crates/rune-host/src/platform/wayland.rs
 +++ b/crates/rune-host/src/platform/wayland.rs
 @@ -34,6 +34,8 @@
@@ -375,18 +341,29 @@ index 7253094d5..b38c97aed 100644
          #[inline(always)]
          #[doc(hidden)] pub fn mark_display_dead(_display_ptr: usize) {}
 diff --git a/crates/rune-shell/src/popup/host.rs b/crates/rune-shell/src/popup/host.rs
-index de672c9e9..8082a0134 100644
+index de672c9e..2c95f096 100644
 --- a/crates/rune-shell/src/popup/host.rs
 +++ b/crates/rune-shell/src/popup/host.rs
-@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
+@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
  use rune_core::fx::FxHashMap;
  
  use crate::WindowHandle;
 +use crate::overlay::OverlayHandle;
  
++#[doc(hidden)] pub mod a11y;
  #[doc(hidden)] pub mod backend;
  #[doc(hidden)] pub mod content;
-@@ -159,7 +160,7 @@ fn is_notification_evictable_first(n: &PopupNotification) -> bool {
+ #[doc(hidden)] pub mod effects;
+@@ -115,6 +117,8 @@ struct PopupEntry {
+     scale_authority: ScaleAuthority,
+     frame_wait: PendingFrameWait,
+     content: Option<Box<PopupContent>>,
++    label: &'static str,
++    a11y: Option<a11y::PopupA11y>,
+ }
+ 
+ impl PopupEntry {
+@@ -159,7 +163,7 @@ fn is_notification_evictable_first(n: &PopupNotification) -> bool {
      )
  }
  
@@ -395,7 +372,24 @@ index de672c9e9..8082a0134 100644
  ///
  /// Enforces the single-dispatcher invariant (`!Send`, `!Sync`): every open, content render,
  /// reposition, event drain, and dismissal runs synchronously on the main event-loop thread,
-@@ -286,6 +287,58 @@ impl PopupHost {
+@@ -182,6 +186,8 @@ pub struct PopupHost {
+     retry: FrameRetryState,
+     clock: PopupClock,
+     pending_parent_focus_restore: bool,
++    /// Wakes the parent for an assistive client; `None` leaves popups off the bus.
++    a11y_wake: Option<crate::Waker>,
+     backend: HostBackend,
+     _not_send_sync: PhantomData<*const ()>,
+ }
+@@ -263,6 +269,7 @@ impl PopupHost {
+             retry: FrameRetryState::Idle,
+             clock: PopupClock::System,
+             pending_parent_focus_restore: false,
++            a11y_wake: None,
+             backend,
+             _not_send_sync: PhantomData,
+         }
+@@ -286,6 +293,60 @@ impl PopupHost {
          self.parent = Some(parent);
      }
  
@@ -421,6 +415,8 @@ index de672c9e9..8082a0134 100644
 +        }
 +        self.serials.invalidate_all();
 +        self.parent = None;
++        let overlay = parent.clone();
++        self.a11y_wake = Some(std::sync::Arc::new(move || overlay.update(|_, _| {})));
 +        self.last_observed_wire_serial = None;
 +        #[cfg(all(
 +            unix,
@@ -454,7 +450,7 @@ index de672c9e9..8082a0134 100644
      /// Installs a custom UI-thread wake callback invoked whenever new backend popup events arrive
      /// during `ControlFlow::Wait`. When unset, the bound [`WindowHandle`] wakes its app directly.
      pub fn set_waker(&mut self, waker: impl Fn() + 'static) {
-@@ -417,6 +470,7 @@ impl PopupHost {
+@@ -417,6 +478,7 @@ impl PopupHost {
          if !spec.placement().is_valid() {
              return PopupOutcome::FallbackInWindow(PopupFallbackReason::InvalidPlacement);
          }
@@ -462,16 +458,104 @@ index de672c9e9..8082a0134 100644
          if self.order.len() >= MAX_POPUPS_PER_HOST {
              return PopupOutcome::FallbackInWindow(PopupFallbackReason::PopupLimitExceeded);
          }
-@@ -643,6 +697,7 @@ impl PopupHost {
+@@ -502,6 +564,8 @@ impl PopupHost {
+                 scale_authority: ScaleAuthority::Parent,
+                 frame_wait: PendingFrameWait::None,
+                 content: None,
++                label: spec.get_label(),
++                a11y: None,
+             },
+         );
+         self.order.push(id);
+@@ -643,9 +707,12 @@ impl PopupHost {
      /// swapchain acquire miss defers before a frame callback is armed,
      /// [`Self::has_pending_frames`] remains `true` so the host loop can schedule a retry turn.
      pub fn poll_events(&mut self) -> Vec<PopupNotification> {
 +        self.sync_overlay_scale();
          let now = self.clock.now();
          let deferred = self.drain_backend_events(now);
++        self.receive_a11y();
          self.flush_dirty_popups(&deferred, now);
++        self.sync_a11y();
+         if !self.has_retryable_frames() {
+             self.reset_frame_retry();
+         }
+diff --git a/crates/rune-shell/src/popup/host/a11y.rs b/crates/rune-shell/src/popup/host/a11y.rs
+new file mode 100644
+index 00000000..511df346
+--- /dev/null
++++ b/crates/rune-shell/src/popup/host/a11y.rs
+@@ -0,0 +1,68 @@
++//! Accessibility for popups: each open one is a window of its own on the accessibility bus.
++
++use crate::a11y_host::Adapter;
++use crate::runtime::{RuntimeCore, Waker};
++use crate::time::Instant;
++
++use super::PopupHost;
++
++/// The adapter of one popup's retained content.
++#[doc(hidden)] pub struct PopupA11y {
++    adapter: Option<Adapter>,
++}
++
++impl PopupA11y {
++    fn new(wake: Waker, core: &mut RuntimeCore) -> Self {
++        core.a11y_deactivate();
++        let mut adapter = Adapter::windowless(wake);
++        // It has no parent window to take the focus from, and assistive clients skip the
++        // contents of a window that isn't active.
++        if let Some(adapter) = adapter.as_mut() {
++            adapter.focus(true);
++        }
++        Self { adapter }
++    }
++}
++
++impl PopupHost {
++    /// Runs what assistive clients asked of the popups, whose presses the next frame handles.
++    #[doc(hidden)] pub fn receive_a11y(&mut self) {
++        let Some(wake) = &self.a11y_wake else { return };
++        let mut queued = false;
++        for entry in self.entries.values_mut().filter(|e| e.state.is_open()) {
++            let Some(content) = entry.content.as_deref_mut() else { continue };
++            let core = content.core_mut();
++            let a11y = entry.a11y.get_or_insert_with(|| PopupA11y::new(wake.clone(), core));
++            if let Some(adapter) = a11y.adapter.as_mut()
++                && adapter.receive_core(core, entry.label)
++            {
++                content.mark_dirty();
++                entry.frame_wait.on_new_work();
++                queued = true;
++            }
++        }
++        if queued {
++            self.reset_frame_retry();
++        }
++    }
++
++    /// Sends what changed in the popups since the last call.
++    #[doc(hidden)] pub fn sync_a11y(&mut self) {
++        for entry in self.entries.values_mut() {
++            if let Some(adapter) = entry.a11y.as_mut().and_then(|a| a.adapter.as_mut())
++                && let Some(content) = entry.content.as_deref_mut()
++            {
++                adapter.sync_core(content.core_mut());
++            }
++        }
++    }
++
++    /// Seconds until a change that was held back has to be sent.
++    #[doc(hidden)] pub fn next_a11y_delay(&self, now: Instant) -> Option<f64> {
++        self.entries
++            .values()
++            .filter_map(|e| e.a11y.as_ref()?.adapter.as_ref()?.sync_deadline())
++            .min()
++            .map(|due| due.saturating_duration_since(now).as_secs_f64())
++    }
++}
 diff --git a/crates/rune-shell/src/popup/host/backend.rs b/crates/rune-shell/src/popup/host/backend.rs
-index e253f55d7..5acb49ef7 100644
+index e253f55d..5acb49ef 100644
 --- a/crates/rune-shell/src/popup/host/backend.rs
 +++ b/crates/rune-shell/src/popup/host/backend.rs
 @@ -3,6 +3,13 @@
@@ -509,7 +593,7 @@ index e253f55d7..5acb49ef7 100644
      /// close) instead of retaining it until rebind or host drop.
      fn release_serial_guard(&mut self);
 diff --git a/crates/rune-shell/src/popup/host/backend/wayland.rs b/crates/rune-shell/src/popup/host/backend/wayland.rs
-index 7ccb03876..3106d30b1 100644
+index 7ccb0387..3106d30b 100644
 --- a/crates/rune-shell/src/popup/host/backend/wayland.rs
 +++ b/crates/rune-shell/src/popup/host/backend/wayland.rs
 @@ -4,16 +4,24 @@ use std::rc::Rc;
@@ -722,8 +806,76 @@ index 7ccb03876..3106d30b1 100644
 +        self.overlay = None;
      }
  }
+diff --git a/crates/rune-shell/src/popup/host/input.rs b/crates/rune-shell/src/popup/host/input.rs
+index b692bfcf..5c4a763f 100644
+--- a/crates/rune-shell/src/popup/host/input.rs
++++ b/crates/rune-shell/src/popup/host/input.rs
+@@ -180,7 +180,7 @@ impl PopupHost {
+ 
+     /// Convenience helper for `AppSpec::poll`: schedules `tx.wake_at(due)` for the earliest
+     /// pending acquire-miss retry deadline ([`Self::next_retry_deadline`]) or popup animation /
+-    /// timed-wake deadline ([`Self::next_motion_delay`]), returning `Some(due)`.
++    /// timed-wake deadline ([`Self::next_motion_delay`]) or held-back accessibility change, returning `Some(due)`.
+     pub fn schedule_retry_wake(&mut self, tx: &mut Tx) -> Option<f64> {
+         let now = tx.clock();
+         let retry_due = self.next_retry_deadline(now);
+@@ -189,6 +189,8 @@ impl PopupHost {
+         } else {
+             None
+         };
++        let a11y_due = self.next_a11y_delay(crate::time::now()).map(|delay| now + delay);
++        let motion_due = motion_due.into_iter().chain(a11y_due).reduce(f64::min);
+         let due = match (retry_due, motion_due) {
+             (Some(a), Some(b)) => Some(a.min(b)),
+             (Some(a), None) => Some(a),
+diff --git a/crates/rune-shell/src/popup/host/input/route.rs b/crates/rune-shell/src/popup/host/input/route.rs
+index 6f47a89a..fc10ddfe 100644
+--- a/crates/rune-shell/src/popup/host/input/route.rs
++++ b/crates/rune-shell/src/popup/host/input/route.rs
+@@ -299,7 +299,8 @@ impl PopupHost {
+         repeat: bool,
+         now: Instant,
+     ) {
+-        if pressed && !repeat {
++        // Forwarded keys have no serial of the compositor's.
++        if pressed && !repeat && serial != 0 {
+             let _ = self.serials.record(seat, serial, PopupInputKind::Keyboard);
+         }
+         let Some((is_open, dismiss_on_escape, has_content)) = self
+@@ -356,4 +357,31 @@ impl PopupHost {
+             self.dismiss(id, PopupDismissReason::Escape);
+         }
+     }
++
++    /// Hands a key the parent heard to popup `id`, as if the popup had the keyboard.
++    ///
++    /// A popup opened without a grab (by an assistive client or a shortcut, which leave no press
++    /// to grab with) gets no keys of its own on Wayland. A parent that has the keyboard, such as
++    /// a panel after `OverlayHandle::request_keys`, passes them on with this. Returns whether
++    /// the popup was open to take it.
++    pub fn forward_key(&mut self, id: PopupId, key: &KeyEvent) -> bool {
++        if !self.entries.get(&id).is_some_and(|e| e.state.is_open()) {
++            return false;
++        }
++        let now = self.clock.now();
++        if let Some(content) = self.entries.get_mut(&id).and_then(|e| e.content.as_deref_mut()) {
++            content.window_focus(true);
++        }
++        let text = match &key.key {
++            Key::Text(text) => Some(text.to_string()),
++            _ => None,
++        };
++        for pressed in [true, false] {
++            self.route_keyboard_key(
++                id, 0, 0, None, Some(key.clone()), text.clone(), Mods::default(), None, key.mods,
++                KeyModifierState::default(), pressed, false, now,
++            );
++        }
++        true
++    }
+ }
 diff --git a/crates/rune-shell/src/popup/host/unix.rs b/crates/rune-shell/src/popup/host/unix.rs
-index 5add86f28..db9bdfc47 100644
+index 5add86f2..db9bdfc4 100644
 --- a/crates/rune-shell/src/popup/host/unix.rs
 +++ b/crates/rune-shell/src/popup/host/unix.rs
 @@ -96,6 +96,25 @@ impl PopupBackend for UnixDesktopBackend {
@@ -752,8 +904,42 @@ index 5add86f28..db9bdfc47 100644
      fn release_serial_guard(&mut self) {
          self.active.as_mut().release_serial_guard();
      }
+diff --git a/crates/rune-shell/src/popup/types.rs b/crates/rune-shell/src/popup/types.rs
+index 1b379cf8..d0a040ca 100644
+--- a/crates/rune-shell/src/popup/types.rs
++++ b/crates/rune-shell/src/popup/types.rs
+@@ -494,6 +494,7 @@ pub struct PopupSpec {
+     native_shadow: bool,
+     shadow_insets: f32,
+     usable_area: Option<PopupAnchorRect>,
++    label: &'static str,
+ }
+ 
+ impl PopupSpec {
+@@ -512,9 +513,21 @@ impl PopupSpec {
+             native_shadow: true,
+             shadow_insets: 0.0,
+             usable_area: None,
++            label: "",
+         }
+     }
+ 
++    /// Names the popup for assistive clients, as a window's title does.
++    pub const fn label(mut self, label: &'static str) -> Self {
++        self.label = label;
++        self
++    }
++
++    /// The name set with [`Self::label`].
++    pub const fn get_label(&self) -> &'static str {
++        self.label
++    }
++
+     /// Creates a nested popup specification anchored to `parent_popup`.
+     pub fn nested(parent_popup: PopupId, placement: PopupPlacement) -> Self {
+         Self::new(placement).parent(PopupParent::Popup(parent_popup))
 diff --git a/crates/rune-shell/src/popup/wayland/wire.rs b/crates/rune-shell/src/popup/wayland/wire.rs
-index 016c1899a..2dbd397e8 100644
+index 016c1899..2dbd397e 100644
 --- a/crates/rune-shell/src/popup/wayland/wire.rs
 +++ b/crates/rune-shell/src/popup/wayland/wire.rs
 @@ -33,6 +33,7 @@ use super::positioner::{ParentGeometry, requires_viewport_scale};
@@ -928,7 +1114,7 @@ index 016c1899a..2dbd397e8 100644
  
  #[doc(hidden)] pub fn commit_configured(
 diff --git a/crates/rune-shell/src/popup/wayland/wire/controller.rs b/crates/rune-shell/src/popup/wayland/wire/controller.rs
-index b5d68d469..13eae2679 100644
+index b5d68d46..13eae267 100644
 --- a/crates/rune-shell/src/popup/wayland/wire/controller.rs
 +++ b/crates/rune-shell/src/popup/wayland/wire/controller.rs
 @@ -13,6 +13,7 @@ use rune_wayland::protocol::wl_compositor::WlCompositor;
@@ -1097,7 +1283,7 @@ index b5d68d469..13eae2679 100644
      /// `gpu_surface` strictly before any pending frame callback or Wayland role/surface proxy).
      fn drain_all_popups(&mut self, dead: bool) {
 diff --git a/crates/rune/Cargo.toml b/crates/rune/Cargo.toml
-index b032eec16..10da7d9b3 100644
+index b032eec1..10da7d9b 100644
 --- a/crates/rune/Cargo.toml
 +++ b/crates/rune/Cargo.toml
 @@ -669,6 +669,10 @@ required-features = ["devtools"]
@@ -1113,7 +1299,7 @@ index b032eec16..10da7d9b3 100644
  required-features = ["desktop-shell"]
 diff --git a/crates/rune/examples/panel_menu.rs b/crates/rune/examples/panel_menu.rs
 new file mode 100644
-index 000000000..6d342f520
+index 00000000..6d342f52
 --- /dev/null
 +++ b/crates/rune/examples/panel_menu.rs
 @@ -0,0 +1,155 @@
@@ -1273,7 +1459,7 @@ index 000000000..6d342f520
 +    app.run();
 +}
 diff --git a/crates/rune/src/platform/layer_shell/scale_tests.rs b/crates/rune/src/platform/layer_shell/scale_tests.rs
-index 913f3c2a1..1ffbf10cf 100644
+index 913f3c2a..1ffbf10c 100644
 --- a/crates/rune/src/platform/layer_shell/scale_tests.rs
 +++ b/crates/rune/src/platform/layer_shell/scale_tests.rs
 @@ -277,6 +277,12 @@ fn fractional_scale_150_and_180_sets_buffer_scale_one_and_viewport_destination_a
@@ -1305,8 +1491,46 @@ index 913f3c2a1..1ffbf10cf 100644
      assert!(bar_frac_weak.upgrade().is_none(), "wp_fractional_scale_v1 ObjectData leaked");
      assert!(bar_vp_weak.upgrade().is_none(), "wp_viewport ObjectData leaked");
      for (name, weak) in &shared_weaks {
+diff --git a/crates/rune/src/popup/host_input_tests.rs b/crates/rune/src/popup/host_input_tests.rs
+index 4f1903c9..70acaad5 100644
+--- a/crates/rune/src/popup/host_input_tests.rs
++++ b/crates/rune/src/popup/host_input_tests.rs
+@@ -981,3 +981,33 @@ fn reposition_rejected_preserves_earlier_in_flight_token_across_reactive_and_pai
+         }
+     )));
+ }
++
++/// A panel's menu that a screen reader opened has no press to grab with, so the panel hears the
++/// keys and passes them on.
++#[test]
++fn forwarded_keys_work_a_popup_without_the_keyboard() {
++    let (mut host, shared) = host_with_mock();
++    let popup = host
++        .open_stateful(
++            &PopupSpec::new(sample_placement()).label("Menu"),
++            |sender| MenuState { selected: 0, swallow_escape: true, sender },
++            menu_view,
++        )
++        .into_handle()
++        .expect("open_stateful");
++    map_popup(&mut host, &shared, popup.id(), PopupAnchorRect::new(0.0, 0.0, 180.0, 120.0), 1);
++
++    let mut press = |key| {
++        let key = crate::KeyEvent { key, mods: Mods::default() };
++        let open = host.forward_key(popup.id(), &key);
++        let _ = host.poll_events();
++        let heard: Vec<String> = host.drain_actions().iter().map(|a| a.id().to_string()).collect();
++        (open, heard)
++    };
++    assert_eq!(press(Key::Down), (true, vec![]));
++    assert_eq!(press(Key::Text(" ".into())), (true, vec!["space".into()]));
++    // The menu uses the first Escape itself; the next one closes it.
++    assert_eq!(press(Key::Escape), (true, vec!["escape-cleared-filter".into()]));
++    assert_eq!(press(Key::Escape), (true, vec![]));
++    assert_eq!(press(Key::Down), (false, vec![]));
++}
 diff --git a/crates/rune/src/popup/wayland_tests.rs b/crates/rune/src/popup/wayland_tests.rs
-index e9c0268e6..585b9d4f1 100644
+index e9c0268e..585b9d4f 100644
 --- a/crates/rune/src/popup/wayland_tests.rs
 +++ b/crates/rune/src/popup/wayland_tests.rs
 @@ -129,13 +129,16 @@ mod wire_tests {
@@ -1487,6 +1711,3 @@ index e9c0268e6..585b9d4f1 100644
      #[test]
      #[allow(unsafe_code)]
      fn xdg_shell_v2_reports_reposition_unsupported() -> std::io::Result<()> {
--- 
-2.43.0
-

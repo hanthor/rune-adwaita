@@ -102,7 +102,8 @@ the GTK shell pixel by pixel. Sizes and colours come from that comparison.
 ## Menus from a panel
 
 Rune can't yet open popup menus from a layer-shell surface, such as a desktop's top bar.
-`patches/rune-layer-popups.patch` adds that, with tests and an example. `adw::shell` works without it, but the
+`patches/rune-layer-popups.patch` adds that, with tests and an example. Such menus are also
+on the accessibility bus, and can be used without a pointer. `adw::shell` works without it, but the
 menus of a real panel need it. To use it, apply it to a checkout of Rune:
 
 ```sh

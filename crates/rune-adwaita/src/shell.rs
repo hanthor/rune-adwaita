@@ -104,7 +104,13 @@ pub fn line(content: impl Into<String>, style: TextStyle) -> El {
 
 /// Something that is pressed: its role and name for screen readers.
 fn pressable(e: El, key: impl Into<String>, label: impl Into<String>) -> El {
-    e.key(key.into()).role("button").label(label.into())
+    let e = e.key(key.into()).role("button").label(label.into());
+    e.focusable(true)
+}
+
+/// Marks what the keyboard is on as GNOME Shell does. Call it in the view of each surface.
+pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
+    cx.focus_ring(3.0, -3.0, Color::srgb(0x79a0d0).alpha(0.8));
 }
 
 // The top bar.
