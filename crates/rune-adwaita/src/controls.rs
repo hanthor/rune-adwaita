@@ -207,9 +207,18 @@ impl<A: App> Scale<A> {
                 .fill(s.dimmed());
             visual = visual.child(place(at, tick));
             if let Some(word) = word {
+                // Under its mark, but no further out than the ends of the row. How wide it is
+                // isn't known yet, so this goes by its letters.
+                let wide = s.sp(7.2) * word.chars().count() as f32;
+                let over = (wide / 2.0 - 14.0).max(0.0);
+                let shift = match at {
+                    a if a <= 0.0 => over,
+                    a if a >= 1.0 => -over,
+                    _ => 0.0,
+                };
                 let word = text(word).font(s.body()).color(s.dimmed());
                 let word = row()
-                    .absolute(-60.0, PAD + BAR + 12.0)
+                    .absolute(shift - 60.0, PAD + BAR + 12.0)
                     .size(120.0, line)
                     .center()
                     .child(word);

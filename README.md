@@ -91,6 +91,20 @@ Remote Desktop's login with a real keyring, but not the sharing itself. The othe
 on real hardware yet:
 `apps/tuna-settings/dev/mock-services.py cargo run -p tuna-settings -- display`.
 
+### Compared with GNOME Settings
+
+`scripts/compare-settings.sh` opens GNOME Settings 51.1 and Tuna Settings in the same made-up
+computer, without Tuna Desktop's own settings, and compares 39 pages at 980×1300, 2x. On average
+0.7% of pixels differ visibly, and at most 1.8%. Most of that is the edges of letters. The rest:
+
+- Thunderbolt: GNOME Settings 51.1 always says it isn't supported; here it works.
+- About: the names of the disk and of the logo's file aren't found the same way.
+- Sharing: GNOME Settings opens with the device's name selected.
+
+With Tuna Desktop's settings installed, the only other differences are those settings. It covers how
+the pages look when opened, in the light style; dialogs and the pages inside them were compared by
+hand, and Mobile Network only with GNOME Settings' source, as it needs a real modem.
+
 ## Menus from a panel
 
 Rune can't yet open real popups (`xdg_popup`) from a layer-shell surface, such as a desktop's top

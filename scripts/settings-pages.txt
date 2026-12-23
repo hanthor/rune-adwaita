@@ -1,0 +1,39 @@
+mouse mouse
+accessibility universal-access
+windows multitasking
+power power
+privacy privacy
+applications applications
+search search
+notifications notifications
+keyboard keyboard
+search-locations search locations
+seeing universal-access seeing
+hearing universal-access hearing
+typing universal-access typing
+pointing universal-access mouse
+zoom universal-access zoom
+screen-lock privacy screenlock
+location privacy location
+cameras privacy camera
+file-history privacy usage
+network network
+bluetooth bluetooth
+display display
+sound sound
+appearance background
+online-accounts online-accounts
+sharing sharing
+wellbeing wellbeing
+color color
+printers printers
+system system
+about system about
+datetime system datetime
+region system region
+users system users
+remote-desktop system remote-desktop
+night-light display night-light
+file-sharing sharing file-sharing
+thunderbolt privacy thunderbolt
+device-security privacy device-security

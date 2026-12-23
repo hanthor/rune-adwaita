@@ -363,8 +363,8 @@ pub fn page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         // It is the system's own service, which only GNOME's helper may set up.
         return page
             .description(
-                "Remotely connect to your user account when it’s not already being used. The \
-                 display resolution can be controlled from the connecting device.",
+                "Remotely connect to your user account when it isn’t being used. The display \
+                 resolution can be set from the remote.",
             )
             .group(
                 PreferencesGroup::new().row(
