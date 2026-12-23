@@ -80,9 +80,49 @@ impl Event<'_> {
         self.ui.set_searching(on);
     }
 
+    /// Asks the user for a file. `filters` name kinds of files by their extensions. `then` runs
+    /// with the one picked, if any was.
+    pub fn open_file<A: App>(
+        &mut self,
+        title: impl Into<String>,
+        filters: &[(&str, &[&str])],
+        then: impl FnOnce(&mut A, std::path::PathBuf, &mut Event<'_>) + 'static,
+    ) {
+        let mut options = rune::FileDialogOptions::new();
+        options.title = title.into();
+        for (name, extensions) in filters {
+            options = options.filter(*name, extensions);
+        }
+        self.tx.open_file(options, picked(then));
+    }
+
+    /// Asks the user for a folder. `then` runs with the one picked, if any was.
+    pub fn open_folder<A: App>(
+        &mut self,
+        title: impl Into<String>,
+        then: impl FnOnce(&mut A, std::path::PathBuf, &mut Event<'_>) + 'static,
+    ) {
+        let mut options = rune::FileDialogOptions::new();
+        options.title = title.into();
+        self.tx.open_folder(options, picked(then));
+    }
+
     /// Closes the window.
     pub fn close(&mut self) {
         self.tx.close_window();
+    }
+}
+
+/// Hands what a file dialog answered to `then`.
+fn picked<A: App>(
+    then: impl FnOnce(&mut A, std::path::PathBuf, &mut Event<'_>) + 'static,
+) -> impl FnOnce(&mut Shell<A>, rune::FileDialogResult, &mut Tx) + 'static {
+    move |s, answer, tx| {
+        s.event(tx, |app, ev| match answer {
+            Ok(Some(path)) => then(app, path, ev),
+            Ok(None) => {}
+            Err(_) => ev.toast("Couldn’t open the file dialog"),
+        });
     }
 }
 

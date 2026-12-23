@@ -1,0 +1,707 @@
+//! Input sources, special keys, and keyboard shortcuts.
+
+use std::collections::BTreeMap;
+
+use adw::prelude::*;
+use rune::Key as Pressed;
+use rune::{KeyEvent, Mods};
+
+use crate::Tuna;
+use crate::keys::{input_sources, media_keys};
+use crate::panels::{group, id};
+use crate::picker::{Item, Picker};
+
+/// What the panels remember between frames.
+#[derive(Default)]
+pub struct State {
+    /// Every layout and input method: kind and id, and its name.
+    known: BTreeMap<(String, String), String>,
+    search: String,
+    editing: Option<Editing>,
+}
+
+#[cfg(test)]
+impl State {
+    pub fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+}
+
+/// The shortcut being changed.
+struct Editing {
+    what: What,
+    /// The new keys, once pressed.
+    keys: Option<String>,
+}
+
+enum What {
+    /// One of the desktop's.
+    Setting(Key, String),
+    /// One the person made: where it is stored, unless it is new.
+    Own {
+        path: Option<String>,
+        name: String,
+        command: String,
+        old: String,
+    },
+}
+
+/// Reads the layouts and input methods there are.
+pub fn enter(t: &mut Tuna) {
+    if t.typing.known.is_empty() {
+        t.bus
+            .background(known, |t, known, _| t.typing.known = known);
+    }
+}
+
+fn known() -> BTreeMap<(String, String), String> {
+    let mut all = BTreeMap::new();
+    for file in ["evdev.xml", "evdev.extras.xml"] {
+        if let Ok(text) = std::fs::read_to_string(format!("/usr/share/X11/xkb/rules/{file}")) {
+            layouts(&text, &mut all);
+        }
+    }
+    for entry in std::fs::read_dir("/usr/share/ibus/component")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if let Ok(text) = std::fs::read_to_string(entry.path()) {
+            methods(&text, &mut all);
+        }
+    }
+    all
+}
+
+fn parse(text: &str) -> Option<roxmltree::Document<'_>> {
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    roxmltree::Document::parse_with_options(text, options).ok()
+}
+
+/// The text of the first child called `name`.
+fn child<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Option<&'a str> {
+    node.children()
+        .find(|c| c.has_tag_name(name))?
+        .text()
+        .map(str::trim)
+}
+
+fn layouts(text: &str, all: &mut BTreeMap<(String, String), String>) {
+    let Some(doc) = parse(text) else { return };
+    let item = |node: roxmltree::Node<'_, '_>| {
+        let item = node.children().find(|c| c.has_tag_name("configItem"))?;
+        Some((
+            child(item, "name")?.to_owned(),
+            child(item, "description")?.to_owned(),
+        ))
+    };
+    for layout in doc.descendants().filter(|n| n.has_tag_name("layout")) {
+        let Some((id, name)) = item(layout) else {
+            continue;
+        };
+        for variant in layout.descendants().filter(|n| n.has_tag_name("variant")) {
+            if let Some((variant, name)) = item(variant) {
+                all.insert(("xkb".into(), format!("{id}+{variant}")), name);
+            }
+        }
+        all.entry(("xkb".into(), id)).or_insert(name);
+    }
+}
+
+fn methods(text: &str, all: &mut BTreeMap<(String, String), String>) {
+    let Some(doc) = parse(text) else { return };
+    for engine in doc.descendants().filter(|n| n.has_tag_name("engine")) {
+        if let Some(id) = child(engine, "name").filter(|id| !id.starts_with("xkb:")) {
+            let name = child(engine, "longname").unwrap_or(id);
+            all.insert(("ibus".into(), id.into()), name.into());
+        }
+    }
+}
+
+fn source_name(t: &Tuna, source: &(String, String)) -> String {
+    t.typing.known.get(source).unwrap_or(&source.1).clone()
+}
+
+/// The part of the Keyboard panel about input sources.
+pub fn sources(t: &Tuna) -> PreferencesGroup<Tuna> {
+    let all = t.settings.pairs(input_sources::SOURCES);
+    let writable = t.settings.is_writable(input_sources::SOURCES);
+    let last = all.len() < 2;
+    let rows = all.iter().enumerate().map(|(i, source)| {
+        let key = |what: &str| format!("source-{what}-{}-{}", source.0, source.1);
+        let change =
+            move |t: &mut Tuna, ev: &mut Event<'_>, f: fn(&mut Vec<(String, String)>, usize)| {
+                let mut all = t.settings.pairs(input_sources::SOURCES);
+                if i < all.len() {
+                    f(&mut all, i);
+                    t.set(ev, |s| s.set_pairs(input_sources::SOURCES, &all));
+                }
+            };
+        let up = Button::icon(key("up"), "go-up-symbolic", "Move Up")
+            .style(ButtonStyle::Flat)
+            .enabled(i > 0 && writable)
+            .on_press(move |t: &mut Tuna, ev| change(t, ev, |all, i| all.swap(i, i - 1)));
+        let remove = Button::icon(key("remove"), "edit-delete-symbolic", "Remove")
+            .style(ButtonStyle::Flat)
+            .enabled(!last && writable)
+            .on_press(move |t: &mut Tuna, ev| {
+                change(t, ev, |all, i| {
+                    all.remove(i);
+                });
+            });
+        ActionRow::new(key("row"), source_name(t, source))
+            .button(up)
+            .button(remove)
+    });
+    let about = if all.is_empty() {
+        "The system’s layout is used."
+    } else {
+        ""
+    };
+    group("Input Sources").description(about).rows(rows).row(
+        ButtonRow::new("source-add", "Add Input Source…")
+            .enabled(writable)
+            .on_activated(|t: &mut Tuna, _| {
+                let used = t.settings.pairs(input_sources::SOURCES);
+                let mut items: Vec<_> = t
+                    .typing
+                    .known
+                    .iter()
+                    .filter(|(source, _)| !used.contains(source))
+                    .map(|((kind, id), name)| Item::new(format!("{kind}:{id}"), name.clone()))
+                    .collect();
+                items.sort_by(|a, b| a.title.cmp(&b.title));
+                t.picker = Some(Picker::new(
+                    "Add Input Source",
+                    items,
+                    "",
+                    |t, picked, ev| {
+                        if let Some((kind, id)) = picked.split_once(':') {
+                            let mut all = t.settings.pairs(input_sources::SOURCES);
+                            all.push((kind.into(), id.into()));
+                            t.set(ev, |s| s.set_pairs(input_sources::SOURCES, &all));
+                        }
+                    },
+                ));
+            }),
+    )
+}
+
+/// The keys that give more characters, stored as layout options with a common beginning.
+pub fn special(t: &Tuna) -> PreferencesGroup<Tuna> {
+    let row = |start: &'static str, title: &str, about: &str, none: &str, keys: &[(&str, &str)]| {
+        let options = t.settings.strings(input_sources::OPTIONS);
+        let now = options
+            .iter()
+            .find(|o| o.starts_with(start))
+            .cloned()
+            .unwrap_or_default();
+        let choices = std::iter::once(Choice::new("", none)).chain(
+            keys.iter()
+                .map(|(id, name)| Choice::new(format!("{start}{id}"), *name)),
+        );
+        ComboRow::new(format!("option-{start}"), title, choices)
+            .subtitle(about)
+            .selected(now)
+            .visible(t.settings.has(input_sources::OPTIONS))
+            .enabled(t.settings.is_writable(input_sources::OPTIONS))
+            .on_select(move |t: &mut Tuna, option, ev| {
+                let mut all = t.settings.strings(input_sources::OPTIONS);
+                all.retain(|o| !o.starts_with(start));
+                if !option.is_empty() {
+                    all.push(option);
+                }
+                t.set(ev, |s| s.set_strings(input_sources::OPTIONS, &all));
+            })
+    };
+    group("Special Character Entry")
+        .row(row(
+            "lv3:",
+            "Alternate Characters Key",
+            "Hold it for the third character printed on a key",
+            "Layout Default",
+            &[
+                ("ralt_alt", "None"),
+                ("lalt_switch", "Left Alt"),
+                ("ralt_switch", "Right Alt"),
+                ("lwin_switch", "Left Super"),
+                ("rwin_switch", "Right Super"),
+                ("menu_switch", "Menu Key"),
+                ("switch", "Right Ctrl"),
+            ],
+        ))
+        .row(row(
+            "compose:",
+            "Compose Key",
+            "Press it, then o and c, to write ©",
+            "Disabled",
+            &[
+                ("ralt", "Right Alt"),
+                ("lwin", "Left Super"),
+                ("rwin", "Right Super"),
+                ("menu", "Menu Key"),
+                ("lctrl", "Left Ctrl"),
+                ("rctrl", "Right Ctrl"),
+                ("caps", "Caps Lock"),
+                ("sclk", "Scroll Lock"),
+                ("prsc", "Print Screen"),
+                ("ins", "Insert"),
+            ],
+        ))
+}
+
+const SCHEMAS: [(&str, &str); 6] = [
+    ("Scrolling Layout", "org.tuna.shell.strip.keybindings"),
+    ("Tuna Shell", "org.tuna.shell.keybindings"),
+    ("Shell", "org.gnome.shell.keybindings"),
+    ("Windows", "org.gnome.desktop.wm.keybindings"),
+    ("Tiling", "org.gnome.mutter.keybindings"),
+    ("Launchers, Media and System", media_keys::SCHEMA.0),
+];
+
+/// The settings that hold shortcuts, in this schema.
+fn bindings(t: &Tuna, schema: &'static str) -> Vec<Key> {
+    let keys = t.settings.keys(schema).into_iter();
+    // Hardware keys are fixed, and one list names other settings.
+    let fixed = |k: &Key| k.name.ends_with("-static") || *k == media_keys::OWN;
+    keys.filter(|k| !fixed(k) && t.settings.kind(*k) == "as")
+        .collect()
+}
+
+fn title(t: &Tuna, key: Key) -> String {
+    let title = t
+        .settings
+        .summary(key)
+        .unwrap_or_else(|| key.name.replace('-', " "));
+    title.trim_end_matches('.').to_owned()
+}
+
+fn assigned(t: &Tuna, key: Key) -> String {
+    t.settings
+        .strings(key)
+        .into_iter()
+        .find(|k| !k.is_empty())
+        .unwrap_or_default()
+}
+
+/// A setting of a shortcut the person made.
+fn own_key(path: &str, name: &'static str) -> Key {
+    Key {
+        schema: "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding",
+        path: Some(crate::keys::kept(path)),
+        name,
+    }
+}
+
+const OWN_PATH: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom";
+
+pub fn shortcuts(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let search = t.typing.search.to_lowercase();
+    let shows = |title: &str, keys: &str| {
+        let text = format!("{title} {keys}").to_lowercase();
+        search.split_whitespace().all(|w| text.contains(w))
+    };
+    let mut page = page.group(
+        PreferencesGroup::new().row(
+            EntryRow::new("shortcut-search", "Search Shortcuts")
+                .text(t.typing.search.clone())
+                .on_change(|t: &mut Tuna, text, _| t.typing.search = text),
+        ),
+    );
+    let own = t.settings.strings(media_keys::OWN);
+    let rows = own.iter().filter_map(|path| {
+        let get = |name| t.settings.string(own_key(path, name));
+        let (name, keys, command) = (get("name"), get("binding"), get("command"));
+        if !shows(&name, &keys) {
+            return None;
+        }
+        let edited = path.clone();
+        let (path, row) = (
+            path.clone(),
+            ActionRow::new(format!("own-{path}"), name.clone()),
+        );
+        let remove = Button::icon(
+            format!("own-remove-{path}"),
+            "edit-delete-symbolic",
+            "Remove",
+        )
+        .style(ButtonStyle::Flat)
+        .on_press(move |t: &mut Tuna, ev| {
+            let mut all = t.settings.strings(media_keys::OWN);
+            all.retain(|p| *p != path);
+            t.set(ev, |s| s.set_strings(media_keys::OWN, &all));
+            for name in ["name", "binding", "command"] {
+                t.settings.reset(own_key(&path, name));
+            }
+        });
+        Some(
+            row.subtitle(command.clone())
+                .shortcut(keys.clone())
+                .button(remove)
+                .on_activated(move |t: &mut Tuna, ev| {
+                    let what = What::Own {
+                        path: Some(edited.clone()),
+                        name: name.clone(),
+                        command: command.clone(),
+                        old: keys.clone(),
+                    };
+                    start(t, what, ev);
+                }),
+        )
+    });
+    if t.settings.has(media_keys::OWN) {
+        page = page.group(group("Your Shortcuts").rows(rows).row(
+            ButtonRow::new("own-add", "Add Shortcut…").on_activated(|t: &mut Tuna, ev| {
+                let what = What::Own {
+                    path: None,
+                    name: String::new(),
+                    command: String::new(),
+                    old: String::new(),
+                };
+                start(t, what, ev);
+            }),
+        ));
+    }
+    for (section, schema) in SCHEMAS {
+        let rows: Vec<_> = bindings(t, schema)
+            .into_iter()
+            .filter_map(|key| {
+                let (title, keys) = (title(t, key), assigned(t, key));
+                if !shows(&title, &keys) {
+                    return None;
+                }
+                let row = ActionRow::new(id(key), title.clone())
+                    .shortcut(keys)
+                    .enabled(t.settings.is_writable(key));
+                let row = if t.settings.is_set(key) {
+                    row.button(
+                        Button::icon(format!("reset-{}", id(key)), "edit-undo-symbolic", "Reset")
+                            .style(ButtonStyle::Flat)
+                            .on_press(move |t: &mut Tuna, _| t.settings.reset(key)),
+                    )
+                } else {
+                    row
+                };
+                Some(row.on_activated(move |t: &mut Tuna, ev| {
+                    start(t, What::Setting(key, title.clone()), ev)
+                }))
+            })
+            .collect();
+        if !rows.is_empty() {
+            page = page.group(group(section).rows(rows));
+        }
+    }
+    page
+}
+
+fn start(t: &mut Tuna, what: What, ev: &mut Event<'_>) {
+    t.typing.editing = Some(Editing { what, keys: None });
+    // Or the desktop acts on the keys instead of passing them on.
+    ev.tx.set_inhibit_shortcuts(true);
+}
+
+fn stop(t: &mut Tuna, ev: &mut Event<'_>) {
+    t.typing.editing = None;
+    ev.tx.set_inhibit_shortcuts(false);
+}
+
+/// Whoever else has these keys: a setting and its title.
+fn taken(t: &Tuna, keys: &str, but: Option<Key>) -> Option<(Key, String)> {
+    let same = |k: &String| normal(k) == normal(keys);
+    let all = SCHEMAS.iter().flat_map(|(_, schema)| bindings(t, schema));
+    let mut all = all.filter(|k| Some(*k) != but);
+    let key = all.find(|k| t.settings.strings(*k).iter().any(same))?;
+    Some((key, title(t, key)))
+}
+
+/// An accelerator in one spelling, to compare it.
+fn normal(keys: &str) -> (Vec<String>, String) {
+    let mut rest = keys;
+    let mut mods = Vec::new();
+    while let Some((name, after)) = rest.strip_prefix('<').and_then(|r| r.split_once('>')) {
+        mods.push(match name.to_lowercase().as_str() {
+            "primary" | "ctrl" | "ctl" => "control".into(),
+            "mod4" => "super".into(),
+            "mod1" => "alt".into(),
+            other => other.to_owned(),
+        });
+        rest = after;
+    }
+    mods.sort();
+    (mods, rest.to_lowercase())
+}
+
+/// Hears keys while a shortcut is being changed.
+pub fn key(t: &mut Tuna, key: &KeyEvent, ev: &mut Event<'_>) -> bool {
+    let base = ev.tx.key_base();
+    let Some(editing) = &mut t.typing.editing else {
+        return false;
+    };
+    let plain = !(key.mods.ctrl || key.mods.alt || key.mods.logo || key.mods.shift);
+    match &key.key {
+        Pressed::Modifier { .. } => {}
+        Pressed::Escape if plain => stop(t, ev),
+        Pressed::Backspace if plain => editing.keys = Some(String::new()),
+        _ => match accelerator(key, base) {
+            Some(keys) => editing.keys = Some(keys),
+            None => ev.toast("Use it with Ctrl, Alt or Super"),
+        },
+    }
+    true
+}
+
+/// A key press as settings write it; none when it is needed for typing.
+fn accelerator(event: &KeyEvent, base: Option<char>) -> Option<String> {
+    let Mods {
+        shift,
+        alt,
+        ctrl,
+        logo,
+        ..
+    } = event.mods;
+    // These do nothing by themselves in most apps, so they may be used alone.
+    let (name, alone) = match &event.key {
+        Pressed::Text(s) => (symbol(base.or_else(|| s.chars().next())?)?, false),
+        Pressed::Command(c) => (symbol(base.unwrap_or(*c))?, false),
+        Pressed::Function(n) => (format!("F{n}"), true),
+        Pressed::PrintScreen => ("Print".into(), true),
+        Pressed::Pause => ("Pause".into(), true),
+        Pressed::ScrollLock => ("Scroll_Lock".into(), true),
+        Pressed::Enter => ("Return".into(), false),
+        Pressed::Backspace => ("BackSpace".into(), false),
+        Pressed::Delete => ("Delete".into(), false),
+        Pressed::Insert => ("Insert".into(), false),
+        Pressed::Left => ("Left".into(), false),
+        Pressed::Right => ("Right".into(), false),
+        Pressed::Up => ("Up".into(), false),
+        Pressed::Down => ("Down".into(), false),
+        Pressed::Home => ("Home".into(), false),
+        Pressed::End => ("End".into(), false),
+        Pressed::PageUp => ("Page_Up".into(), false),
+        Pressed::PageDown => ("Page_Down".into(), false),
+        Pressed::Escape => ("Escape".into(), false),
+        Pressed::Tab => ("Tab".into(), false),
+        Pressed::ContextMenu => ("Menu".into(), false),
+        Pressed::Media(key) => {
+            use rune::MediaKey as M;
+            let name = match key {
+                M::PlayPause | M::Play => "XF86AudioPlay",
+                M::Pause => "XF86AudioPause",
+                M::Next => "XF86AudioNext",
+                M::Previous => "XF86AudioPrev",
+                M::Stop => "XF86AudioStop",
+                M::FastForward => "XF86AudioForward",
+                M::Rewind => "XF86AudioRewind",
+                _ => return None,
+            };
+            (name.into(), true)
+        }
+        _ => return None,
+    };
+    if !(alone || ctrl || alt || logo) {
+        return None;
+    }
+    let mods = [
+        (ctrl, "<Control>"),
+        (shift, "<Shift>"),
+        (alt, "<Alt>"),
+        (logo, "<Super>"),
+    ];
+    let mods: String = mods.iter().filter(|m| m.0).map(|m| m.1).collect();
+    Some(mods + &name)
+}
+
+/// What the keyboard system calls the key of a character.
+fn symbol(c: char) -> Option<String> {
+    let name = match c {
+        ' ' => "space",
+        '-' => "minus",
+        '=' => "equal",
+        '+' => "plus",
+        ',' => "comma",
+        '.' => "period",
+        '/' => "slash",
+        '\\' => "backslash",
+        ';' => "semicolon",
+        '\'' => "apostrophe",
+        '`' => "grave",
+        '[' => "bracketleft",
+        ']' => "bracketright",
+        '<' => "less",
+        '>' => "greater",
+        '#' => "numbersign",
+        '*' => "asterisk",
+        c if c.is_control() => return None,
+        c if c.is_ascii_alphanumeric() => return Some(c.to_ascii_lowercase().into()),
+        c if c.is_ascii() => return None,
+        // Any other character has a name made of its number.
+        c => return Some(format!("U{:04X}", c as u32)),
+    };
+    Some(name.into())
+}
+
+pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
+    let editing = t.typing.editing.as_ref()?;
+    let (heading, old, but) = match &editing.what {
+        What::Setting(key, title) => (title.clone(), assigned(t, *key), Some(*key)),
+        What::Own { path: None, .. } => ("Add Shortcut".into(), String::new(), None),
+        What::Own { old, .. } => ("Change Shortcut".into(), old.clone(), None),
+    };
+    let keys = editing.keys.clone().unwrap_or(old);
+    let other = taken(t, &keys, but).filter(|_| !keys.is_empty() && editing.keys.is_some());
+    let mut groups = Vec::new();
+    let mut ready = editing.keys.is_some();
+    if let What::Own { name, command, .. } = &editing.what {
+        ready = !name.trim().is_empty() && !command.trim().is_empty() && !keys.is_empty();
+        let field =
+            |key: &str, title: &str, text: &str, put: fn(&mut String, &mut String, String)| {
+                EntryRow::new(key, title)
+                    .text(text)
+                    .on_change(move |t: &mut Tuna, text, _| {
+                        if let Some(Editing {
+                            what: What::Own { name, command, .. },
+                            ..
+                        }) = &mut t.typing.editing
+                        {
+                            put(name, command, text);
+                        }
+                    })
+            };
+        groups.push(
+            PreferencesGroup::new()
+                .row(field("own-name", "Name", name, |name, _, text| {
+                    *name = text
+                }))
+                .row(field(
+                    "own-command",
+                    "Command",
+                    command,
+                    |_, command, text| *command = text,
+                )),
+        );
+    }
+    let warning = other
+        .as_ref()
+        .map(|(_, title)| format!("Already used for “{title}”, which will lose it."));
+    groups.push(
+        PreferencesGroup::new()
+            .description(
+                warning.unwrap_or_else(|| "Press the new keys, or Backspace for none.".into()),
+            )
+            .row(ActionRow::new("new-keys", "Keys").shortcut(keys)),
+    );
+    groups.push(
+        PreferencesGroup::new().row(
+            ButtonRow::new("keys-set", "Set")
+                .enabled(ready)
+                .on_activated(|t: &mut Tuna, ev| {
+                    save(t, ev);
+                    stop(t, ev);
+                }),
+        ),
+    );
+    Some(
+        Dialog::preferences(heading, groups)
+            .size(440.0, 0.0)
+            .on_close(stop),
+    )
+}
+
+fn save(t: &mut Tuna, ev: &mut Event<'_>) {
+    let Some(Editing { what, keys }) = t.typing.editing.take() else {
+        return;
+    };
+    let but = match &what {
+        What::Setting(key, _) => Some(*key),
+        What::Own { .. } => None,
+    };
+    if let Some(keys) = keys.as_ref().filter(|k| !k.is_empty())
+        && let Some((other, _)) = taken(t, keys, but)
+    {
+        let mut left = t.settings.strings(other);
+        left.retain(|k| normal(k) != normal(keys));
+        t.set(ev, |s| s.set_strings(other, &left));
+    }
+    match what {
+        What::Setting(key, _) => {
+            let keys: Vec<_> = keys.into_iter().filter(|k| !k.is_empty()).collect();
+            t.set(ev, |s| s.set_strings(key, &keys));
+        }
+        What::Own {
+            path,
+            name,
+            command,
+            old,
+        } => {
+            let mut all = t.settings.strings(media_keys::OWN);
+            let path = path.unwrap_or_else(|| {
+                let mut paths = (0..).map(|n| format!("{OWN_PATH}{n}/"));
+                let path = paths.find(|p| !all.contains(p)).unwrap_or_default();
+                all.push(path.clone());
+                t.typing.search.clear();
+                path
+            });
+            t.set(ev, |s| {
+                s.set_string(own_key(&path, "name"), name.trim())
+                    && s.set_string(own_key(&path, "command"), command.trim())
+                    && s.set_string(own_key(&path, "binding"), &keys.unwrap_or(old))
+                    && s.set_strings(media_keys::OWN, &all)
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(key: Pressed, mods: Mods) -> KeyEvent {
+        KeyEvent { key, mods }
+    }
+
+    #[test]
+    fn accelerators() {
+        let logo = Mods {
+            logo: true,
+            shift: true,
+            ..Default::default()
+        };
+        let write = |key, mods, base| accelerator(&press(key, mods), base);
+        assert_eq!(
+            write(Pressed::Text("!".into()), logo, Some('1')).as_deref(),
+            Some("<Shift><Super>1")
+        );
+        let ctrl = Mods {
+            ctrl: true,
+            cmd: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            write(Pressed::Command('t'), ctrl, None).as_deref(),
+            Some("<Control>t")
+        );
+        assert_eq!(
+            write(Pressed::Text("a".into()), Mods::default(), None),
+            None
+        );
+        assert_eq!(
+            write(Pressed::Function(8), Mods::default(), None).as_deref(),
+            Some("F8")
+        );
+        assert_eq!(normal("<Primary><Shift>T"), normal("<shift><Control>t"));
+    }
+
+    #[test]
+    fn layouts_and_variants() {
+        let mut all = BTreeMap::new();
+        let xml = "<x><layout><configItem><name>us</name><description>English (US)</description></configItem>\
+                   <variantList><variant><configItem><name>intl</name><description>English (intl.)</description>\
+                   </configItem></variant></variantList></layout></x>";
+        layouts(xml, &mut all);
+        let ids: Vec<_> = all.keys().map(|k| k.1.as_str()).collect();
+        assert_eq!(ids, ["us", "us+intl"]);
+    }
+}

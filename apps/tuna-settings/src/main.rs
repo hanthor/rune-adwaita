@@ -8,22 +8,30 @@ mod apps;
 mod battery;
 mod bluetooth;
 mod bus;
+mod color;
 mod displays;
+mod ipp;
 mod keys;
 mod network;
+mod online;
 mod panels;
 mod picker;
+mod printers;
 mod proxy;
+mod sharing;
 mod sound;
 mod system;
+mod typing;
 mod users;
+mod wallpaper;
+mod wellbeing;
 
 use adw::prelude::*;
 use adw::{Accent, Preferences};
 use rune::edit::{Key as Pressed, KeyEvent};
 
 use bus::Bus;
-use panels::{Kind, Panel, SECTIONS};
+use panels::{Panel, SECTIONS};
 
 /// The app.
 pub struct Tuna {
@@ -34,9 +42,15 @@ pub struct Tuna {
     apps: apps::State,
     displays: displays::State,
     network: network::State,
+    online: online::State,
+    printers: printers::State,
+    sharing: sharing::State,
     sound: sound::State,
     system: system::State,
+    typing: typing::State,
     users: users::State,
+    wallpaper: wallpaper::State,
+    wellbeing: wellbeing::State,
     /// The open list to pick from, over any other dialog.
     picker: Option<picker::Picker>,
 }
@@ -52,9 +66,15 @@ impl Tuna {
             apps: apps::State::default(),
             displays: displays::State::default(),
             network: network::State::default(),
+            online: online::State::default(),
+            printers: printers::State::default(),
+            sharing: sharing::State::default(),
             sound: sound::State::default(),
             system: system::State::default(),
+            typing: typing::State::default(),
             users: users::State::default(),
+            wallpaper: wallpaper::State::default(),
+            wellbeing: wellbeing::State::default(),
             picker: None,
         }
     }
@@ -89,6 +109,17 @@ impl Tuna {
                 self.bus.follow(&[LOCALE, ACCOUNTS]);
                 system::refresh(self);
             }
+            "online-accounts" | "online-account" => self.bus.follow(&[GOA]),
+            "sharing" | "file-sharing" | "media-sharing" => {
+                self.bus.follow(&[SHARING, HOSTNAME]);
+                sharing::enter(self);
+            }
+            "color" => self.bus.follow(&[COLORD]),
+            "printers" | "printer" => printers::enter(self),
+            "add-printer" => printers::look(self),
+            "keyboard" => typing::enter(self),
+            "wallpaper" => wallpaper::enter(self),
+            "wellbeing" => wellbeing::enter(self),
             "datetime" => self.bus.follow(&[TIMEDATE]),
             "users" => self.bus.follow(&[ACCOUNTS]),
             "about" => self.bus.follow(&[HOSTNAME]),
@@ -104,6 +135,7 @@ impl Tuna {
         if self.panel.id == "bluetooth" {
             bluetooth::scan(self, false);
         }
+        printers::leave(self);
         sound::leave(self);
     }
 
@@ -130,21 +162,7 @@ impl Tuna {
     }
 
     fn page(&self, panel: &'static Panel) -> Page<Self> {
-        match panel.kind {
-            Kind::Page(build) => build(self, Page::new(panel.title)),
-            Kind::Gnome(about) => {
-                let id = panel.id;
-                let status = StatusPage::new(panel.icon, panel.title)
-                    .description(format!("Tuna Settings doesn’t handle {about} yet."))
-                    .button(
-                        Button::new("open-gnome", "Open GNOME Settings")
-                            .pill()
-                            .style(ButtonStyle::Suggested)
-                            .on_press(move |t: &mut Tuna, ev| t.open_gnome(id, ev)),
-                    );
-                Page::status(panel.title, status)
-            }
-        }
+        (panel.build)(self, Page::new(panel.title))
     }
 
     /// Panels and settings whose words all match, as sidebar items.
@@ -207,11 +225,14 @@ impl App for Tuna {
             .dialog(network::dialog(self))
             .dialog(users::dialog(self))
             .dialog(sound::dialog(self))
+            .dialog(typing::dialog(self))
             .dialog(picker::dialog(self))
             .alert(
                 bluetooth::question(self)
                     .or_else(|| network::question(self))
-                    .or_else(|| users::question(self)),
+                    .or_else(|| users::question(self))
+                    .or_else(|| online::question(self))
+                    .or_else(|| printers::question(self)),
             )
     }
 
@@ -230,6 +251,9 @@ impl App for Tuna {
     }
 
     fn key(&mut self, key: &KeyEvent, ev: &mut Event<'_>) -> bool {
+        if typing::key(self, key, ev) {
+            return true;
+        }
         match (&key.key, self.panel.parent) {
             (Pressed::Command('f'), _) => ev.set_searching(true),
             (Pressed::Command('q' | 'w'), _) => ev.close(),
@@ -283,6 +307,8 @@ mod tests {
         network::sample(&mut bus);
         battery::sample(&mut bus);
         users::sample(&mut bus);
+        color::sample(&mut bus);
+        online::sample(&mut bus);
         bus.put(
             bus::DISPLAYS,
             "/org/gnome/Mutter/DisplayConfig",
@@ -572,5 +598,114 @@ mod tests {
         assert!(t.reads("61 %") && t.reads("2 hours 5 minutes remaining"));
         t.click("mode-power-saver");
         assert_eq!(t.app().bus.calls()[0].method, "Set");
+    }
+
+    #[test]
+    fn shortcuts_are_changed() {
+        let mut t = start("shortcuts");
+        let s = t.app().settings.clone();
+        let close = Key::new("org.gnome.desktop.wm.keybindings", "close");
+        let maximize = Key::new("org.gnome.desktop.wm.keybindings", "maximize");
+        assert!(s.set_strings(close, &["<Alt>F4".into()]));
+        let press = |t: &mut Tester<Tuna>, key: Pressed, mods: rune::Mods| {
+            t.act(move |app, ev| {
+                app.key(&KeyEvent { key, mods }, ev);
+            });
+        };
+        let alt = rune::Mods {
+            alt: true,
+            ..Default::default()
+        };
+        t.click("shortcut-search");
+        t.type_text("maximize window");
+        t.click(&panels::id(maximize));
+        assert!(t.app().typing.is_editing());
+        press(&mut t, Pressed::Function(4), alt);
+        assert!(t.reads("which will lose it"));
+        t.click("keys-set");
+        assert_eq!(s.strings(maximize), ["<Alt>F4"]);
+        assert!(s.strings(close).is_empty());
+        assert!(!t.app().typing.is_editing());
+        // Escape changes nothing.
+        t.click(&panels::id(maximize));
+        press(&mut t, Pressed::Escape, Default::default());
+        assert_eq!(s.strings(maximize), ["<Alt>F4"]);
+        // One of the person's own, which is shown whatever was searched for.
+        t.click("own-add");
+        t.click("own-name");
+        t.type_text("Terminal");
+        t.click("own-command");
+        t.type_text("ptyxis --new-window");
+        press(&mut t, Pressed::Command('t'), alt);
+        t.click("keys-set");
+        let own = s.strings(media_keys::OWN);
+        assert_eq!(own.len(), 1);
+        assert!(t.reads("Terminal") && t.reads("ptyxis --new-window"));
+        t.click(&format!("own-remove-{}", own[0]));
+        assert!(s.strings(media_keys::OWN).is_empty());
+    }
+
+    #[test]
+    fn input_sources_are_added_and_ordered() {
+        let mut t = start("keyboard");
+        let s = t.app().settings.clone();
+        let pair = |id: &str| ("xkb".to_owned(), id.to_owned());
+        assert!(s.set_pairs(input_sources::SOURCES, &[pair("us"), pair("de")]));
+        t.act(|_, _| {});
+        t.click("source-up-xkb-de");
+        assert_eq!(s.pairs(input_sources::SOURCES), [pair("de"), pair("us")]);
+        t.click("source-remove-xkb-us");
+        assert_eq!(s.pairs(input_sources::SOURCES), [pair("de")]);
+    }
+
+    #[test]
+    fn wallpapers_are_chosen() {
+        let mut t = start("wallpaper");
+        let s = t.app().settings.clone();
+        t.act(|app, _| wallpaper::sample(app));
+        t.click("wallpaper-0");
+        assert_eq!(s.string(background::LIGHT), "file:///w/sea.jpg");
+        assert_eq!(s.string(background::COLOR), "#112233");
+        assert_eq!(s.string(screensaver::PICTURE), "file:///w/sea.jpg");
+    }
+
+    #[test]
+    fn printers_are_changed() {
+        let mut t = start("printers");
+        t.act(|app, _| printers::sample(app));
+        assert!(t.reads("Office Printer") && t.reads("Ready · 1 job"));
+        t.click("printer-Office");
+        t.click("printer-default");
+        t.click("job-cancel-7");
+        t.click("printer-remove");
+        t.click("response-remove");
+        let calls: Vec<_> = t.app().bus.calls().into_iter().map(|c| c.method).collect();
+        assert_eq!(
+            calls,
+            ["PrinterSetDefault", "JobCancelPurge", "PrinterDelete"]
+        );
+    }
+
+    #[test]
+    fn color_profiles_are_chosen() {
+        let mut t = start("color");
+        assert!(t.reads("Automatic") && t.reads("Measured"));
+        t.click("color-/d/1-/p/b");
+        t.click("color-add-/d/1");
+        assert!(t.reads("sRGB"));
+        let calls: Vec<_> = t.app().bus.calls().into_iter().map(|c| c.method).collect();
+        assert_eq!(calls, ["MakeProfileDefault"]);
+    }
+
+    #[test]
+    fn online_accounts_are_limited() {
+        let mut t = start("online-accounts");
+        t.click("account-/a/1");
+        assert!(t.reads("me@cloud.example.com"));
+        t.click("account-CalendarDisabled");
+        t.click("account-remove");
+        t.click("response-remove");
+        let calls: Vec<_> = t.app().bus.calls().into_iter().map(|c| c.method).collect();
+        assert_eq!(calls, ["Set", "Remove"]);
     }
 }

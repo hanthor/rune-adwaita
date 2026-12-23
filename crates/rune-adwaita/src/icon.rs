@@ -23,7 +23,12 @@ const CONTEXTS: [&str; 9] = [
 ];
 
 /// Drawn for this library, for systems without an icon theme.
-static FALLBACKS: [Icon; 12] = [
+static FALLBACKS: [Icon; 13] = [
+    // GTK apps get this one from inside libadwaita, so no theme has it.
+    glyph(
+        "adw-external-link-symbolic",
+        r#"<path d="M7 3H3v10h10V9M9.5 2.5h4v4M13 3L7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
     glyph(
         "window-close-symbolic",
         r#"<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,

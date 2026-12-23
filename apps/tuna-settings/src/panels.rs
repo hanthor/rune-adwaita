@@ -5,7 +5,10 @@ use adw::{Accent, Build};
 use rune::{El, col, el, row};
 
 use crate::keys::*;
-use crate::{Tuna, apps, battery, bluetooth, displays, network, proxy, system, users};
+use crate::{
+    Tuna, apps, battery, bluetooth, color, displays, network, online, printers, proxy, sharing,
+    system, typing, users, wallpaper, wellbeing,
+};
 
 /// One panel, or a page inside one.
 pub struct Panel {
@@ -14,14 +17,7 @@ pub struct Panel {
     pub icon: &'static str,
     /// The panel a page is inside.
     pub parent: Option<&'static str>,
-    pub kind: Kind,
-}
-
-pub enum Kind {
-    /// Built here.
-    Page(fn(&Tuna, Page<Tuna>) -> Page<Tuna>),
-    /// Not remade yet: says what it is for, and opens GNOME Settings.
-    Gnome(&'static str),
+    pub build: fn(&Tuna, Page<Tuna>) -> Page<Tuna>,
 }
 
 const fn page(
@@ -35,7 +31,7 @@ const fn page(
         title,
         icon,
         parent: None,
-        kind: Kind::Page(f),
+        build: f,
     }
 }
 
@@ -50,22 +46,7 @@ const fn sub(
         title,
         icon: "",
         parent: Some(parent),
-        kind: Kind::Page(f),
-    }
-}
-
-const fn gnome(
-    id: &'static str,
-    title: &'static str,
-    icon: &'static str,
-    about: &'static str,
-) -> Panel {
-    Panel {
-        id,
-        title,
-        icon,
-        parent: None,
-        kind: Kind::Gnome(about),
+        build: f,
     }
 }
 
@@ -129,6 +110,7 @@ pub const SECTIONS: &[&[Panel]] = &[
             "preferences-desktop-appearance-symbolic",
             appearance,
         ),
+        sub("appearance", "wallpaper", "Wallpaper", wallpaper::panel),
         sub("appearance", "dock", "Dock", dock),
         sub("dock", "dock-behavior", "Dock Behavior", dock_behavior),
         sub("appearance", "top-bar", "Top Bar", top_bar_page),
@@ -167,18 +149,26 @@ pub const SECTIONS: &[&[Panel]] = &[
             "Search Locations",
             apps::locations,
         ),
-        gnome(
+        page(
             "online-accounts",
             "Online Accounts",
             "goa-panel-symbolic",
-            "cloud accounts",
+            online::panel,
         ),
-        gnome(
+        sub(
+            "online-accounts",
+            "online-account",
+            "Account",
+            online::account,
+        ),
+        page(
             "sharing",
             "Sharing",
             "folder-publicshare-symbolic",
-            "file and media sharing",
+            sharing::panel,
         ),
+        sub("sharing", "file-sharing", "File Sharing", sharing::files),
+        sub("sharing", "media-sharing", "Media Sharing", sharing::media),
     ],
     &[
         page(
@@ -193,24 +183,32 @@ pub const SECTIONS: &[&[Panel]] = &[
             "input-keyboard-symbolic",
             keyboard_page,
         ),
-        sub("keyboard", "shortcuts", "Keyboard Shortcuts", shortcuts),
-        gnome(
+        sub(
+            "keyboard",
+            "shortcuts",
+            "Keyboard Shortcuts",
+            typing::shortcuts,
+        ),
+        page(
             "color",
             "Color Management",
             "preferences-color-symbolic",
-            "color profiles",
+            color::panel,
         ),
-        gnome(
-            "printers",
-            "Printers",
-            "printer-symbolic",
-            "printers and print jobs",
-        ),
+        page("printers", "Printers", "printer-symbolic", printers::panel),
+        sub("printers", "printer", "Printer", printers::printer),
+        sub("printers", "add-printer", "Add Printer", printers::add),
         page(
             "accessibility",
             "Accessibility",
             "preferences-desktop-accessibility-symbolic",
             accessibility,
+        ),
+        page(
+            "wellbeing",
+            "Wellbeing",
+            "preferences-system-time-symbolic",
+            wellbeing::panel,
         ),
         page(
             "privacy",
@@ -271,7 +269,7 @@ pub fn slider(
         .ends(ends.0, ends.1)
 }
 
-fn open(id: &'static str) -> NavigationRow<Tuna> {
+pub fn open(id: &'static str) -> NavigationRow<Tuna> {
     let title = find(id).map_or(id, |p| p.title);
     NavigationRow::new(format!("open-{id}"), title)
         .on_activated(move |t: &mut Tuna, ev| t.open(id, ev))
@@ -1009,14 +1007,7 @@ fn appearance(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 )
                 .row(switch(t, interface::ANIMATIONS, "Animations")),
         )
-        .group(
-            PreferencesGroup::new().row(
-                NavigationRow::new("wallpaper", "Wallpaper")
-                    .subtitle("Opens GNOME Settings")
-                    .external()
-                    .on_activated(|t: &mut Tuna, ev| t.open_gnome("background", ev)),
-            ),
-        )
+        .group(PreferencesGroup::new().row(open("wallpaper")))
 }
 
 fn power_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -1235,15 +1226,10 @@ fn mouse_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
 
 fn keyboard_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     page.group(
-        PreferencesGroup::new()
-            .row(open("shortcuts").subtitle("What the keys do"))
-            .row(
-                NavigationRow::new("input-sources", "Input Sources")
-                    .subtitle("Opens GNOME Settings")
-                    .external()
-                    .on_activated(|t: &mut Tuna, ev| t.open_gnome("keyboard", ev)),
-            ),
+        PreferencesGroup::new().row(open("shortcuts").subtitle("See and change what the keys do")),
     )
+    .group(typing::sources(t))
+    .group(typing::special(t))
     .group(
         group("Typing")
             .row(
@@ -1277,39 +1263,6 @@ fn keyboard_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                     )
                     .step(5.0),
                 ),
-        ),
-    )
-}
-
-fn shortcuts(t: &Tuna, mut page: Page<Tuna>) -> Page<Tuna> {
-    let schemas = [
-        ("Scrolling Layout", "org.tuna.shell.strip.keybindings"),
-        ("Tuna Shell", "org.tuna.shell.keybindings"),
-        ("Shell", "org.gnome.shell.keybindings"),
-        ("Windows", "org.gnome.desktop.wm.keybindings"),
-        ("Tiling", "org.gnome.mutter.keybindings"),
-    ];
-    for (title, schema) in schemas {
-        let rows = t.settings.keys(schema).into_iter().filter_map(|key| {
-            let keys = t
-                .settings
-                .strings(key)
-                .into_iter()
-                .find(|k| !k.is_empty())?;
-            let title = t
-                .settings
-                .summary(key)
-                .unwrap_or_else(|| key.name.replace('-', " "));
-            Some(ActionRow::new(id(key), title.trim_end_matches('.')).shortcut(keys))
-        });
-        page = page.group(group(title).rows(rows));
-    }
-    page.group(
-        PreferencesGroup::new().row(
-            NavigationRow::new("change-shortcuts", "Change Shortcuts")
-                .subtitle("Opens GNOME Settings")
-                .external()
-                .on_activated(|t: &mut Tuna, ev| t.open_gnome("keyboard", ev)),
         ),
     )
 }

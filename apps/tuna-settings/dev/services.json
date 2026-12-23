@@ -204,5 +204,51 @@
       }
     },
     "objects": {"/org/freedesktop/impl/portal/PermissionStore": {"org.freedesktop.impl.portal.PermissionStore": {}}}
+  },
+  "org.freedesktop.ColorManager": {
+    "methods": {
+      "org.freedesktop.ColorManager": {
+        "GetDevices": {"out": ["ao"], "answer": [["/org/freedesktop/ColorManager/devices/screen", "/org/freedesktop/ColorManager/devices/camera"]]},
+        "GetProfiles": {"out": ["ao"], "answer": [["/org/freedesktop/ColorManager/profiles/edid", "/org/freedesktop/ColorManager/profiles/measured", "/org/freedesktop/ColorManager/profiles/srgb"]]}
+      },
+      "org.freedesktop.ColorManager.Device": {
+        "SetEnabled": {"in": ["b"]},
+        "AddProfile": {"in": ["s", "o"]},
+        "RemoveProfile": {"in": ["o"]},
+        "MakeProfileDefault": {"in": ["o"]}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/ColorManager": {"org.freedesktop.ColorManager": {"DaemonVersion": ["s", "1.4.7"]}},
+      "/org/freedesktop/ColorManager/devices/screen": {"org.freedesktop.ColorManager.Device": {"Vendor": ["s", "Dell"], "Model": ["s", "U2720Q"], "Kind": ["s", "display"], "Colorspace": ["s", "rgb"], "Enabled": ["b", true], "Profiles": ["ao", ["/org/freedesktop/ColorManager/profiles/measured", "/org/freedesktop/ColorManager/profiles/edid"]]}},
+      "/org/freedesktop/ColorManager/devices/camera": {"org.freedesktop.ColorManager.Device": {"Vendor": ["s", "Logitech"], "Model": ["s", "C920"], "Kind": ["s", "webcam"], "Colorspace": ["s", "rgb"], "Enabled": ["b", false], "Profiles": ["ao", []]}},
+      "/org/freedesktop/ColorManager/profiles/edid": {"org.freedesktop.ColorManager.Profile": {"Title": ["s", "Automatic - U2720Q"], "Kind": ["s", "display-device"], "Colorspace": ["s", "rgb"]}},
+      "/org/freedesktop/ColorManager/profiles/measured": {"org.freedesktop.ColorManager.Profile": {"Title": ["s", "U2720Q, measured in May"], "Kind": ["s", "display-device"], "Colorspace": ["s", "rgb"]}},
+      "/org/freedesktop/ColorManager/profiles/srgb": {"org.freedesktop.ColorManager.Profile": {"Title": ["s", "sRGB"], "Kind": ["s", "colorspace-conversion"], "Colorspace": ["s", "rgb"]}}
+    }
+  },
+  "org.gnome.OnlineAccounts": {
+    "root": "/org/gnome/OnlineAccounts",
+    "methods": {"org.gnome.OnlineAccounts.Account": {"Remove": {}}},
+    "objects": {
+      "/org/gnome/OnlineAccounts/Accounts/account_1": {
+        "org.gnome.OnlineAccounts.Account": {"ProviderName": ["s", "Nextcloud"], "PresentationIdentity": ["s", "me@cloud.example.com"], "AttentionNeeded": ["b", false], "IsLocked": ["b", false], "CalendarDisabled": ["b", false], "ContactsDisabled": ["b", false], "FilesDisabled": ["b", true]},
+        "org.gnome.OnlineAccounts.Calendar": {}, "org.gnome.OnlineAccounts.Contacts": {}, "org.gnome.OnlineAccounts.Files": {}
+      },
+      "/org/gnome/OnlineAccounts/Accounts/account_2": {
+        "org.gnome.OnlineAccounts.Account": {"ProviderName": ["s", "Google"], "PresentationIdentity": ["s", "me@example.com"], "AttentionNeeded": ["b", true], "IsLocked": ["b", false], "MailDisabled": ["b", false]},
+        "org.gnome.OnlineAccounts.Mail": {}
+      }
+    }
+  },
+  "org.gnome.SettingsDaemon.Sharing": {
+    "methods": {
+      "org.gnome.SettingsDaemon.Sharing": {
+        "EnableService": {"in": ["s"]},
+        "DisableService": {"in": ["s", "s"]},
+        "ListNetworks": {"in": ["s"], "out": ["a(sss)"], "answer": [[["work", "Work", "802-11-wireless"]]]}
+      }
+    },
+    "objects": {"/org/gnome/SettingsDaemon/Sharing": {"org.gnome.SettingsDaemon.Sharing": {"SharingStatus": ["u", 3], "CurrentNetwork": ["s", "home"], "CurrentNetworkName": ["s", "Home"]}}}
   }
 }

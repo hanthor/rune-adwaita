@@ -77,15 +77,16 @@ It covers the first screen of each page, not hovering, animations or dialogs.
 Tuna Desktop's own settings inside the ones they belong to: the dock, top bar and blur in
 Appearance, window layouts in Multitasking, Caffeine in Power, and so on.
 
-Made here: Wi-Fi, Network, Proxy, Bluetooth, Displays, Night Light, Sound, Power, Multitasking,
-Appearance, Apps, Notifications, Search, Mouse & Touchpad, Keyboard, Accessibility, Privacy & Security
-and System, with languages, date and time, users, updates, Secure Shell and About. They follow
-changes other programs make. Settings that aren't installed are hidden.
+Every panel of GNOME Settings is made here, except Wacom tablets, mobile broadband and
+Thunderbolt. They follow changes other programs make. Settings that aren't installed are hidden.
 
-Not yet: Online Accounts, Sharing, Color and Printers, which open GNOME Settings, as do
-parts of a few others. VPNs can't be added. Sound was
-tried with a real PipeWire and made-up sound cards, the others with imitations of the system's
-services; none on real hardware yet:
+Not yet: connecting an online account opens GNOME Settings, whose library is registered with the
+providers; VPNs can't be added; and there is no Remote Desktop, screen calibration or firmware
+security.
+
+Sound was tried with a real PipeWire and made-up sound cards, and Printers with a real CUPS and
+printers that aren't there. The others were tried with imitations of the system's services, and none
+on real hardware yet:
 `apps/tuna-settings/dev/mock-services.py cargo run -p tuna-settings -- display`.
 
 ## Menus from a panel

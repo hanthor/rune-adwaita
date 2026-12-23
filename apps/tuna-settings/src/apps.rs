@@ -1,7 +1,6 @@
 //! Installed apps: what they may do, what they open, and whether they notify and give search
 //! results.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -396,16 +395,13 @@ fn fixed(metadata: &str) -> Vec<(&'static str, &'static str)> {
 
 /// A notification setting of one app.
 fn app_key(app: &str, name: &'static str) -> Key {
-    thread_local!(static PATHS: RefCell<HashMap<String, &'static str>> = RefCell::default());
-    let path = PATHS.with_borrow_mut(|paths| {
-        // Keys hold static strings; there are only as many as apps.
-        *paths.entry(munged(app)).or_insert_with_key(|app| {
-            format!("/org/gnome/desktop/notifications/application/{app}/").leak()
-        })
-    });
+    let path = format!(
+        "/org/gnome/desktop/notifications/application/{}/",
+        munged(app)
+    );
     Key {
         schema: NOTIFIES,
-        path: Some(path),
+        path: Some(crate::keys::kept(&path)),
         name,
     }
 }

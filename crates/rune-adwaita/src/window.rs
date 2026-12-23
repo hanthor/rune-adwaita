@@ -557,7 +557,34 @@ fn toast<A: App>(b: &Build<'_, A>, message: &str) -> El {
         pill.max_w(b.width - 48.0)
             .box_shadow(shadow(2.0, 8.0, 2.0, Color::BLACK.alpha(0.13)));
     let lane = row()
-        .pin(None, Some(0.0), Some(24.0), Some(0.0))
+        .pin(Some(0.0), None, Some(0.0), Some(24.0))
         .justify_center();
     lane.child(pill.child(label.shrink()).child(close))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+    use crate::testing::Tester;
+
+    struct Demo;
+
+    impl App for Demo {
+        fn view(&self, _: &ViewCx) -> Window<Self> {
+            let row = ComboRow::new("paper", "Paper", [("a4", "A4"), ("a5", "A5")]);
+            let group = PreferencesGroup::new().row(row.selected("a4"));
+            Window::new(Page::new("Demo").group(group))
+        }
+    }
+
+    /// A toast is a pill near the bottom, not a bar along a side.
+    #[test]
+    fn toasts_are_at_the_bottom() {
+        let mut t = Tester::new(Demo, (600.0, 400.0));
+        t.act(|_, ev| ev.toast("Saved"));
+        let (x, y) = t.runtime().find("toast").expect("a toast");
+        assert_eq!((x.round(), y), (300.0, 400.0 - 24.0 - 23.0));
+        t.click("toast-close");
+        assert!(!t.has("toast"));
+    }
 }

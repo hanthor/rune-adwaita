@@ -148,6 +148,40 @@ pub const ACCOUNTS: Service = Service {
     ),
 };
 
+/// Devices and profiles, from colord.
+pub const COLORD: Service = Service {
+    name: "org.freedesktop.ColorManager",
+    side: Side::System,
+    objects: Objects::Listed(
+        "/org/freedesktop/ColorManager",
+        "org.freedesktop.ColorManager",
+        &[
+            ("GetDevices", "org.freedesktop.ColorManager.Device"),
+            ("GetProfiles", "org.freedesktop.ColorManager.Profile"),
+        ],
+    ),
+};
+pub const GOA: Service = Service {
+    name: "org.gnome.OnlineAccounts",
+    side: Side::Session,
+    objects: Objects::Managed("/org/gnome/OnlineAccounts"),
+};
+/// Which services are shared on which networks, from gnome-settings-daemon.
+pub const SHARING: Service = Service {
+    name: "org.gnome.SettingsDaemon.Sharing",
+    side: Side::Session,
+    objects: Objects::One(
+        "/org/gnome/SettingsDaemon/Sharing",
+        "org.gnome.SettingsDaemon.Sharing",
+    ),
+};
+/// Changes CUPS's printers, with the user's permission. It is only called.
+pub const CUPS: Service = Service {
+    name: "org.opensuse.CupsPkHelper.Mechanism",
+    side: Side::System,
+    objects: Objects::Idle("/", "org.opensuse.CupsPkHelper.Mechanism"),
+};
+
 const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 /// Not a real interface: NetworkManager only tells what is in a saved connection when asked, so
 /// the answer is kept here, as `section.key`.

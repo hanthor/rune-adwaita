@@ -1,6 +1,21 @@
 //! The settings this app reads and writes.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
+
 use adw::prelude::Key;
+
+/// Keeps a path, as keys hold static strings; there are only as many as apps and shortcuts.
+pub fn kept(path: &str) -> &'static str {
+    thread_local!(static PATHS: RefCell<HashSet<&'static str>> = RefCell::default());
+    PATHS.with_borrow_mut(|paths| {
+        paths.get(path).copied().unwrap_or_else(|| {
+            let path: &'static str = path.to_owned().leak();
+            paths.insert(path);
+            path
+        })
+    })
+}
 
 macro_rules! path {
     () => {
@@ -111,7 +126,34 @@ keys! {
         INTERVAL "repeat-interval"
         NUM_LOCK "remember-numlock-state"
     }
-    input_sources "org.gnome.desktop.input-sources" { PER_WINDOW "per-window" }
+    input_sources "org.gnome.desktop.input-sources" {
+        PER_WINDOW "per-window"
+        SOURCES "sources"
+        OPTIONS "xkb-options"
+    }
+    file_sharing "org.gnome.desktop.file-sharing" { PASSWORD "require-password" }
+    media_keys "org.gnome.settings-daemon.plugins.media-keys" { OWN "custom-keybindings" }
+    background "org.gnome.desktop.background" {
+        LIGHT "picture-uri"
+        DARK "picture-uri-dark"
+        STYLE "picture-options"
+        SHADING "color-shading-type"
+        COLOR "primary-color"
+        COLOR_2 "secondary-color"
+    }
+    screen_time "org.gnome.desktop.screen-time-limits" {
+        HISTORY "history-enabled"
+        LIMITED "daily-limit-enabled"
+        LIMIT "daily-limit-seconds"
+        GRAY "grayscale"
+    }
+    breaks "org.gnome.desktop.break-reminders" { SELECTED "selected-breaks" }
+    eyesight "org.gnome.desktop.break-reminders.eyesight" { SOUND "play-sound" }
+    movement "org.gnome.desktop.break-reminders.movement" {
+        SOUND "play-sound"
+        EVERY "interval-seconds"
+        LASTS "duration-seconds"
+    }
     power "org.gnome.settings-daemon.plugins.power" {
         AMBIENT "ambient-enabled"
         DIM "idle-dim"
@@ -150,6 +192,7 @@ keys! {
         HOVER_DELAY "dwell-time"
     }
     screensaver "org.gnome.desktop.screensaver" {
+        PICTURE "picture-uri"
         LOCK "lock-enabled"
         LOCK_DELAY "lock-delay"
         LOCK_ON_SUSPEND "ubuntu-lock-on-suspend"

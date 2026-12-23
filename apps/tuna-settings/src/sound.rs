@@ -128,6 +128,9 @@ impl Volume {
     }
 }
 
+/// A way a sound card can be used: its index, name, and whether it is in use.
+type Profile = (u64, String, bool);
+
 impl Graph {
     /// Takes what `pw-dump` says has changed.
     fn apply(&mut self, batch: Vec<Value>) {
@@ -335,7 +338,7 @@ impl Graph {
     }
 
     /// The ways the device of a node can be used: number, name, and whether it is in use.
-    fn profiles(&self, node: u64) -> Option<(u64, Vec<(u64, String, bool)>)> {
+    fn profiles(&self, node: u64) -> Option<(u64, Vec<Profile>)> {
         let (device, _) = self.device(node)?;
         let now = self
             .params(device, "Profile")

@@ -199,6 +199,23 @@ impl Settings {
         self.set(key, &value.to_variant())
     }
 
+    /// A list of pairs of strings, in order; empty when it is missing.
+    pub fn pairs(&self, key: Key) -> Vec<(String, String)> {
+        self.value(key).and_then(|v| v.get()).unwrap_or_default()
+    }
+
+    /// Stores a list of pairs of strings.
+    pub fn set_pairs(&self, key: Key, value: &[(String, String)]) -> bool {
+        self.set(key, &value.to_variant())
+    }
+
+    /// The GVariant type of the key, e.g. `as`; empty when it is missing.
+    pub fn kind(&self, key: Key) -> String {
+        self.value(key)
+            .map(|v| v.type_().as_str().to_owned())
+            .unwrap_or_default()
+    }
+
     /// A key of any number type; 0 when it is missing.
     pub fn number(&self, key: Key) -> f64 {
         self.value(key).and_then(|v| number(&v)).unwrap_or(0.0)

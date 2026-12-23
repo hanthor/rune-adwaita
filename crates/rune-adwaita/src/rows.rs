@@ -716,6 +716,7 @@ pub struct EntryRow<A> {
     base: Base,
     text: String,
     secret: bool,
+    autofocus: bool,
     on_change: Option<Callback<A, String>>,
     on_apply: Callback<A, String>,
     suffixes: Vec<Box<dyn Widget<A>>>,
@@ -730,6 +731,7 @@ impl<A: App> EntryRow<A> {
             base,
             text: String::new(),
             secret: false,
+            autofocus: false,
             on_change: None,
             suffixes: Vec::new(),
             on_apply: Rc::new(|_, _, _| {}),
@@ -757,6 +759,12 @@ impl<A: App> EntryRow<A> {
     /// Runs `f` with the text after every change, e.g. to enable a dialog's button.
     pub fn on_change(mut self, f: impl Fn(&mut A, String, &mut Event<'_>) + 'static) -> Self {
         self.on_change = Some(Rc::new(f));
+        self
+    }
+
+    /// Takes the keyboard when it appears, for the first thing to fill in.
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
         self
     }
 
@@ -797,6 +805,11 @@ impl<A: App> Row<A> for EntryRow<A> {
             text(before).font(s.body())
         };
         let field = if self.secret { field.secure() } else { field };
+        let field = if self.autofocus && self.base.enabled {
+            field.autofocus()
+        } else {
+            field
+        };
         let labels = col().grow(1.0).shrink().min_w(0.0).gap(3.0).child(title);
         let e = row()
             .w_full()

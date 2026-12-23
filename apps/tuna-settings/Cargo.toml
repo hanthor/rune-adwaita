@@ -9,6 +9,8 @@ rust-version.workspace = true
 [dependencies]
 adw = { package = "rune-adwaita", path = "../../crates/rune-adwaita" }
 gio = "0.21"
+roxmltree = "0.21"
 serde_json = "1"
 sha-crypt = "0.5"
-rune = { workspace = true }
+# GNOME’s wallpapers are JPEG XL.
+rune = { workspace = true, features = ["jxl"] }
