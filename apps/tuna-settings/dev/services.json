@@ -1,0 +1,82 @@
+{
+  "org.bluez": {
+    "root": "/",
+    "methods": {
+      "org.bluez.Adapter1": {
+        "StartDiscovery": {"then": [["self", "org.bluez.Adapter1", {"Discovering": ["b", true]}]]},
+        "StopDiscovery": {"then": [["self", "org.bluez.Adapter1", {"Discovering": ["b", false]}]]},
+        "RemoveDevice": {"in": ["o"]}
+      },
+      "org.bluez.AgentManager1": {"RegisterAgent": {"in": ["o", "s"]}},
+      "org.bluez.Device1": {
+        "Pair": {"delay": 1500, "then": [["self", "org.bluez.Device1", {"Paired": ["b", true]}]]},
+        "Connect": {"delay": 1000, "then": [["self", "org.bluez.Device1", {"Connected": ["b", true]}]]},
+        "Disconnect": {"delay": 300, "then": [["self", "org.bluez.Device1", {"Connected": ["b", false]}]]}
+      }
+    },
+    "objects": {
+      "/org/bluez": {"org.bluez.AgentManager1": {}},
+      "/org/bluez/hci0": {
+        "org.bluez.Adapter1": {"Alias": ["s", "tuna"], "Powered": ["b", true], "Discovering": ["b", false], "Discoverable": ["b", false]}
+      },
+      "/org/bluez/hci0/dev_1": {
+        "org.bluez.Device1": {"Alias": ["s", "MX Master 3"], "Icon": ["s", "input-mouse"], "Paired": ["b", true], "Trusted": ["b", true], "Connected": ["b", true], "Address": ["s", "02:00:00:00:00:01"]},
+        "org.bluez.Battery1": {"Percentage": ["y", 80]}
+      },
+      "/org/bluez/hci0/dev_2": {
+        "org.bluez.Device1": {"Alias": ["s", "Headphones"], "Name": ["s", "Headphones"], "Icon": ["s", "audio-headphones"], "Paired": ["b", false], "Connected": ["b", false], "Address": ["s", "02:00:00:00:00:02"]}
+      },
+      "/org/bluez/hci0/dev_3": {
+        "org.bluez.Device1": {"Alias": ["s", "Phone"], "Icon": ["s", "phone"], "Paired": ["b", true], "Connected": ["b", false], "Address": ["s", "02:00:00:00:00:03"]}
+      }
+    }
+  },
+  "org.gnome.SettingsDaemon.Rfkill": {
+    "objects": {
+      "/org/gnome/SettingsDaemon/Rfkill": {
+        "org.gnome.SettingsDaemon.Rfkill": {"AirplaneMode": ["b", false], "HardwareAirplaneMode": ["b", false], "BluetoothAirplaneMode": ["b", false], "BluetoothHasAirplaneMode": ["b", true], "BluetoothHardwareAirplaneMode": ["b", false]}
+      }
+    }
+  },
+  "org.freedesktop.NetworkManager": {
+    "root": "/org/freedesktop",
+    "methods": {
+      "org.freedesktop.NetworkManager": {
+        "ActivateConnection": {"in": ["o", "o", "o"], "out": ["o"], "answer": ["/a/1"]},
+        "AddAndActivateConnection": {"in": ["a{sa{sv}}", "o", "o"], "out": ["o", "o"], "answer": ["/s/1", "/a/1"]},
+        "DeactivateConnection": {"in": ["o"]}
+      },
+      "org.freedesktop.NetworkManager.Device.Wireless": {"RequestScan": {"in": ["a{sv}"]}},
+      "org.freedesktop.NetworkManager.Settings.Connection": {
+        "GetSettings": {"out": ["a{sa{sv}}"], "answer": [{
+          "connection": {"id": ["s", "Home"], "type": ["s", "802-11-wireless"], "timestamp": ["t", 1700000000]},
+          "802-11-wireless": {"ssid": ["ay", "Home"], "mode": ["s", "infrastructure"]},
+          "ipv4": {"method": ["s", "auto"]},
+          "ipv6": {"method": ["s", "auto"]}
+        }]},
+        "Update": {"in": ["a{sa{sv}}"]},
+        "Delete": {}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/NetworkManager": {
+        "org.freedesktop.NetworkManager": {"WirelessEnabled": ["b", true], "WirelessHardwareEnabled": ["b", true]}
+      },
+      "/d/1": {
+        "org.freedesktop.NetworkManager.Device": {"DeviceType": ["u", 2], "State": ["u", 100], "Interface": ["s", "wlan0"], "HwAddress": ["s", "02:00:00:00:01:00"], "ActiveConnection": ["o", "/a/1"], "Ip4Config": ["o", "/i/1"], "Managed": ["b", true]},
+        "org.freedesktop.NetworkManager.Device.Wireless": {"AccessPoints": ["ao", ["/ap/1", "/ap/2", "/ap/3", "/ap/4"]], "ActiveAccessPoint": ["o", "/ap/1"], "WirelessCapabilities": ["u", 64], "Bitrate": ["u", 866700]}
+      },
+      "/d/2": {
+        "org.freedesktop.NetworkManager.Device": {"DeviceType": ["u", 1], "State": ["u", 20], "Interface": ["s", "eth0"], "Managed": ["b", true], "AvailableConnections": ["ao", []]},
+        "org.freedesktop.NetworkManager.Device.Wired": {"Speed": ["u", 0]}
+      },
+      "/i/1": {"org.freedesktop.NetworkManager.IP4Config": {"AddressData": ["aa{sv}", [{"address": ["s", "192.168.1.20"], "prefix": ["u", 24]}]], "Gateway": ["s", "192.168.1.1"], "NameserverData": ["aa{sv}", [{"address": ["s", "192.168.1.1"]}]]}},
+      "/a/1": {"org.freedesktop.NetworkManager.Connection.Active": {"Connection": ["o", "/s/1"], "State": ["u", 2], "Devices": ["ao", ["/d/1"]]}},
+      "/s/1": {"org.freedesktop.NetworkManager.Settings.Connection": {"Unsaved": ["b", false]}},
+      "/ap/1": {"org.freedesktop.NetworkManager.AccessPoint": {"Ssid": ["ay", "Home"], "Strength": ["y", 86], "RsnFlags": ["u", 256], "Frequency": ["u", 5180]}},
+      "/ap/2": {"org.freedesktop.NetworkManager.AccessPoint": {"Ssid": ["ay", "Library"], "Strength": ["y", 64], "RsnFlags": ["u", 512], "Frequency": ["u", 2412]}},
+      "/ap/3": {"org.freedesktop.NetworkManager.AccessPoint": {"Ssid": ["ay", "Café"], "Strength": ["y", 45], "Frequency": ["u", 2437]}},
+      "/ap/4": {"org.freedesktop.NetworkManager.AccessPoint": {"Ssid": ["ay", "Neighbours"], "Strength": ["y", 22], "RsnFlags": ["u", 1024], "Frequency": ["u", 5200]}}
+    }
+  }
+}

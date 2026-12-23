@@ -3,31 +3,63 @@
 //! `tuna-settings [PANEL]` opens a panel, e.g. `tuna-settings dock`.
 
 mod about;
+mod agent;
+mod bluetooth;
+mod bus;
 mod keys;
+mod network;
 mod panels;
+mod proxy;
 
 use adw::prelude::*;
 use adw::{Accent, Preferences};
 use rune::edit::{Key as Pressed, KeyEvent};
 
+use bus::Bus;
 use panels::{Kind, Panel, SECTIONS};
 
 /// The app.
 pub struct Tuna {
     settings: Settings,
+    bus: Bus,
     panel: &'static Panel,
+    bluetooth: bluetooth::State,
+    network: network::State,
 }
 
 impl Tuna {
-    fn new(settings: Settings, panel: Option<&str>) -> Self {
+    fn new(settings: Settings, bus: Bus, panel: Option<&str>) -> Self {
         let panel = panel.and_then(panels::find).unwrap_or(&SECTIONS[1][0]);
-        Self { settings, panel }
+        Self {
+            settings,
+            bus,
+            panel,
+            bluetooth: bluetooth::State::default(),
+            network: network::State::default(),
+        }
     }
 
     fn open(&mut self, id: &str, ev: &mut Event<'_>) {
         if let Some(panel) = panels::find(id) {
+            self.leave();
             self.panel = panel;
+            self.enter();
             ev.show_content(true);
+        }
+    }
+
+    /// Starts what a panel only needs while it is open.
+    fn enter(&self) {
+        match self.panel.id {
+            "wifi" => network::scan(self),
+            "bluetooth" => bluetooth::scan(self, true),
+            _ => {}
+        }
+    }
+
+    fn leave(&self) {
+        if self.panel.id == "bluetooth" {
+            bluetooth::scan(self, false);
         }
     }
 
@@ -125,7 +157,10 @@ impl App for Tuna {
             Some(parent) => page.back(move |t: &mut Tuna, ev| t.open(parent, ev)),
             None => page,
         };
-        Window::new(page).sidebar(sidebar)
+        Window::new(page)
+            .sidebar(sidebar)
+            .dialog(bluetooth::dialog(self).or_else(|| network::dialog(self)))
+            .alert(bluetooth::question(self).or_else(|| network::question(self)))
     }
 
     fn preferences(&self, system: Preferences) -> Preferences {
@@ -158,6 +193,7 @@ impl App for Tuna {
     }
 
     fn closing(&mut self) {
+        self.leave();
         self.settings.sync();
     }
 }
@@ -175,8 +211,8 @@ fn main() {
         .size(980.0, 640.0)
         .run(move |handle| {
             let settings = Settings::system();
-            settings.watch(handle, keys::SCHEMAS.iter().copied());
-            Tuna::new(settings, first.as_deref())
+            settings.watch(handle.clone(), keys::SCHEMAS.iter().copied());
+            Tuna::new(settings, Bus::system(handle), first.as_deref())
         });
 }
 
@@ -188,7 +224,14 @@ mod tests {
     use crate::keys::*;
 
     fn start(panel: &str) -> Tester<Tuna> {
-        Tester::new(Tuna::new(Settings::memory(), Some(panel)), (980.0, 640.0))
+        let mut bus = Bus::fake();
+        bluetooth::sample(&mut bus);
+        network::sample(&mut bus);
+        // Tall enough that nothing has to be scrolled to.
+        Tester::new(
+            Tuna::new(Settings::memory(), bus, Some(panel)),
+            (980.0, 1400.0),
+        )
     }
 
     #[test]
@@ -275,7 +318,7 @@ mod tests {
         assert!(ids("natural").is_empty());
         assert_eq!(ids("mouse")[0], "mouse");
         assert!(ids("POINTER speed").contains(&format!("mouse#{}", panels::id(mouse::SPEED))));
-        assert!(ids("wifi").is_empty() && ids("wi-fi") == ["wifi"]);
+        assert!(ids("wifi").is_empty() && ids("wi-fi")[0] == "wifi");
     }
 
     #[test]
@@ -285,5 +328,81 @@ mod tests {
         assert_eq!(t.app().panel.id, "shortcuts");
         t.click("back");
         assert_eq!(t.app().panel.id, "keyboard");
+    }
+
+    #[test]
+    fn bluetooth_devices() {
+        let mut t = start("bluetooth");
+        assert!(t.reads("Mouse") && t.reads("Buds") && !t.reads("CC-DD"));
+        t.click("/org/bluez/hci0/dev_2");
+        let methods: Vec<_> = t.app().bus.calls().iter().map(|c| c.method).collect();
+        assert_eq!(methods, ["RegisterAgent", "Pair"]);
+        t.act(|t, _| t.bluetooth.ask = Some(agent::Ask::Pin(String::new())));
+        t.click("pair-pin");
+        t.type_text("0000");
+        t.click("pair-yes");
+        assert!(t.app().bluetooth.ask.is_none());
+
+        t.click("/org/bluez/hci0/dev_1");
+        t.click("device-forget");
+        t.click("response-forget");
+        let calls = t.app().bus.calls();
+        assert_eq!(calls.last().map(|c| c.method), Some("RemoveDevice"));
+    }
+
+    #[test]
+    fn wifi_joins() {
+        let mut t = start("wifi");
+        assert!(t.reads("Connected"));
+        // Open: no questions.
+        t.click("ap-Café-None");
+        let calls = t.app().bus.calls();
+        assert_eq!(
+            calls.last().map(|c| c.method),
+            Some("AddAndActivateConnection")
+        );
+        t.click("ap-Office-WPA/WPA2");
+        t.click("join-password");
+        t.type_text("correct horse");
+        t.click("join-connect");
+        let calls = t.app().bus.calls();
+        let args = calls[0].args.as_ref().expect("arguments").print(false);
+        assert!(
+            args.contains("'psk': <'correct horse'>") && args.contains("'/ap/4'"),
+            "{args}"
+        );
+        assert!(!t.has("join-connect"));
+    }
+
+    #[test]
+    fn addresses_are_saved() {
+        let mut t = start("wifi");
+        t.click("options-Home");
+        t.act(|t, _| t.network.manual("10.0.0.2/24"));
+        t.click("edit-save");
+        let calls = t.app().bus.calls();
+        let args = calls[0].args.as_ref().expect("arguments").print(false);
+        // What wasn't edited is still there.
+        assert!(
+            args.contains("'method': <'manual'>") && args.contains("'ssid'"),
+            "{args}"
+        );
+        t.click("options-Home");
+        t.click("edit-forget");
+        t.click("response-yes");
+        assert_eq!(t.app().bus.calls()[0].method, "Delete");
+    }
+
+    #[test]
+    fn network_switches() {
+        let mut t = start("network");
+        assert!(t.reads("Work"));
+        t.click("switch-/s/3");
+        assert_eq!(t.app().bus.calls()[0].method, "ActivateConnection");
+        t.click("open-proxy");
+        if t.app().settings.has(crate::keys::proxy::MODE) {
+            t.click("proxy-on");
+            assert_eq!(t.app().settings.string(crate::keys::proxy::MODE), "auto");
+        }
     }
 }

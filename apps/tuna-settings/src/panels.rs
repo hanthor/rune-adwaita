@@ -5,7 +5,7 @@ use adw::{Accent, Build};
 use rune::{El, col, el, row};
 
 use crate::keys::*;
-use crate::{Tuna, about};
+use crate::{Tuna, about, bluetooth, network, proxy};
 
 /// One panel, or a page inside one.
 pub struct Panel {
@@ -72,23 +72,20 @@ const fn gnome(
 /// The panels, in the sidebar's sections.
 pub const SECTIONS: &[&[Panel]] = &[
     &[
-        gnome(
-            "wifi",
-            "Wi-Fi",
-            "network-wireless-symbolic",
-            "wireless networks",
-        ),
-        gnome(
+        page("wifi", "Wi-Fi", "network-wireless-symbolic", network::wifi),
+        sub("wifi", "wifi-saved", "Saved Networks", network::wifi_saved),
+        page(
             "network",
             "Network",
             "network-wired-symbolic",
-            "wired networks, VPNs and proxies",
+            network::network,
         ),
-        gnome(
+        sub("network", "proxy", "Proxy", proxy::page),
+        page(
             "bluetooth",
             "Bluetooth",
             "bluetooth-active-symbolic",
-            "nearby devices",
+            bluetooth::panel,
         ),
     ],
     &[

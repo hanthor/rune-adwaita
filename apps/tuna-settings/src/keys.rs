@@ -54,6 +54,11 @@ keys! {
         AUDIBLE_BELL "audible-bell"
         VISUAL_BELL "visual-bell"
     }
+    proxy "org.gnome.system.proxy" { MODE "mode" URL "autoconfig-url" IGNORE "ignore-hosts" }
+    proxy_http "org.gnome.system.proxy.http" { HOST "host" PORT "port" }
+    proxy_https "org.gnome.system.proxy.https" { HOST "host" PORT "port" }
+    proxy_ftp "org.gnome.system.proxy.ftp" { HOST "host" PORT "port" }
+    proxy_socks "org.gnome.system.proxy.socks" { HOST "host" PORT "port" }
     app_switcher "org.gnome.shell.app-switcher" { CURRENT_WORKSPACE "current-workspace-only" }
     notifications "org.gnome.desktop.notifications" {
         BANNERS "show-banners"

@@ -700,7 +700,9 @@ impl<A: App> Widget<A> for Entry<A> {
         let s = b.style;
         let f = self.on_apply;
         let field = if self.enabled {
-            let field = entry(b, &self.key, &self.text, move |app, t, ev| f(app, t, ev));
+            let field = entry(b, &self.key, &self.text, None, move |app, t, ev| {
+                f(app, t, ev)
+            });
             field
                 .label(self.label)
                 .placeholder(self.placeholder, s.dimmed())

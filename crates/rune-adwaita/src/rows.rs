@@ -133,9 +133,9 @@ impl Base {
 macro_rules! common {
     ($T:ident) => {
         impl<A: App> $T<A> {
-            /// Dimmed text under the title.
+            /// Dimmed text under the title. Empty text takes no room.
             pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
-                self.base.info.subtitle = Some(subtitle.into());
+                self.base.info.subtitle = Some(subtitle.into()).filter(|s| !s.is_empty());
                 self
             }
 
@@ -513,7 +513,7 @@ impl<A: App> Row<A> for SpinRow<A> {
         };
         let field: El = if base.enabled {
             let (typed_set, step_set) = (set.clone(), set.clone());
-            entry(b, &key, &shown, move |app, typed, ev| {
+            entry(b, &key, &shown, None, move |app, typed, ev| {
                 match typed.trim().replace(',', ".").parse::<f64>() {
                     Ok(to) if to.is_finite() => typed_set(app, to, ev),
                     _ => {}
@@ -549,6 +549,7 @@ pub(crate) fn entry<A: App>(
     b: &Build<'_, A>,
     key: &str,
     shown: &str,
+    typed: Option<Callback<A, String>>,
     commit: impl Fn(&mut A, String, &mut Event<'_>) + 'static,
 ) -> El {
     let field = format!("{key}-entry");
@@ -564,7 +565,18 @@ pub(crate) fn entry<A: App>(
     });
     let blur = commit.clone();
     let (key, shown) = (key.to_owned(), shown.to_owned());
-    text_input(edit, b.style.numeric())
+    let changed = key.clone();
+    let input = text_input(edit, b.style.numeric());
+    let input = match typed {
+        Some(f) => input.on_input_change(move |shell: &mut Shell<A>, tx| {
+            if let Some(edit) = shell.ui.edits.get(&changed) {
+                let text = edit.text.clone();
+                shell.event(tx, |app, ev| f(app, text, ev));
+            }
+        }),
+        None => input,
+    };
+    input
         .key(field)
         .single_line()
         .color(b.style.fg)
@@ -672,6 +684,7 @@ pub struct EntryRow<A> {
     base: Base,
     text: String,
     secret: bool,
+    on_change: Option<Callback<A, String>>,
     on_apply: Callback<A, String>,
     suffixes: Vec<Box<dyn Widget<A>>>,
 }
@@ -685,6 +698,7 @@ impl<A: App> EntryRow<A> {
             base,
             text: String::new(),
             secret: false,
+            on_change: None,
             suffixes: Vec::new(),
             on_apply: Rc::new(|_, _, _| {}),
         }
@@ -705,6 +719,12 @@ impl<A: App> EntryRow<A> {
     /// The text to edit.
     pub fn text(mut self, text: impl Into<String>) -> Self {
         self.text = text.into();
+        self
+    }
+
+    /// Runs `f` with the text after every change, e.g. to enable a dialog's button.
+    pub fn on_change(mut self, f: impl Fn(&mut A, String, &mut Event<'_>) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
         self
     }
 
@@ -729,11 +749,17 @@ impl<A: App> Row<A> for EntryRow<A> {
             .a11y_hidden();
         let field = if self.base.enabled {
             let shown = before.clone();
-            entry(b, &info.key, &shown, move |app, typed, ev| {
-                if typed != before {
-                    f(app, typed, ev);
-                }
-            })
+            entry(
+                b,
+                &info.key,
+                &shown,
+                self.on_change,
+                move |app, typed, ev| {
+                    if typed != before {
+                        f(app, typed, ev);
+                    }
+                },
+            )
             .label(info.title.clone())
         } else {
             text(before).font(s.body())
@@ -747,13 +773,19 @@ impl<A: App> Row<A> for EntryRow<A> {
             .min_h(54.0)
             .px(14.0)
             .py(8.0);
-        let mut e = e.child(labels.child(field.w_full()));
+        let mut e = e.child(
+            labels
+                .key(format!("{}-text", info.key))
+                .child(field.w_full()),
+        );
         if !b.ui.edits.contains_key(&info.key) {
-            e = e.child(row().size(24.0, 24.0).center().child(symbolic(
-                "document-edit-symbolic",
-                16.0,
-                s.fg,
-            )));
+            e = e.child(
+                row()
+                    .key(format!("{}-pencil", info.key))
+                    .size(24.0, 24.0)
+                    .center()
+                    .child(symbolic("document-edit-symbolic", 16.0, s.fg)),
+            );
         }
         for suffix in self.suffixes {
             e = e.child(suffix.build(b));

@@ -41,9 +41,9 @@ impl<A: App> PreferencesGroup<A> {
         self
     }
 
-    /// Dimmed text under the title.
+    /// Dimmed text under the title. Empty text takes no room.
     pub fn description(mut self, description: impl Into<String>) -> Self {
-        self.description = Some(description.into());
+        self.description = Some(description.into()).filter(|d| !d.is_empty());
         self
     }
 
