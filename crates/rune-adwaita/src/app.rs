@@ -1,7 +1,6 @@
 //! The app trait, its runtime state, and the context handlers get.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::marker::PhantomData;
 use std::rc::Rc;
 
 use rune::edit::KeyEvent;
@@ -139,11 +138,20 @@ pub struct Shell<A> {
 impl<A: App> Shell<A> {
     /// Wraps `app`, for a headless `rune::Runtime` in tests (see [`view`](Self::view)).
     pub fn new(app: A) -> Self {
-        Self { app, ui: UiState::default() }
+        Self {
+            app,
+            ui: UiState::default(),
+        }
     }
 
     pub(crate) fn event(&mut self, tx: &mut Tx, f: impl FnOnce(&mut A, &mut Event<'_>)) {
-        f(&mut self.app, &mut Event { ui: &mut self.ui, tx });
+        f(
+            &mut self.app,
+            &mut Event {
+                ui: &mut self.ui,
+                tx,
+            },
+        );
     }
 
     /// Runs `f` as a handler would, for scenes and tests.
@@ -160,18 +168,25 @@ impl<A: App> Shell<A> {
         cx.titlebar_height(HEADER_HEIGHT);
         let (width, height) = cx.window_size();
         let search = self.ui.search_text().to_owned();
-        let view = ViewCx { style, width, height, search };
+        let view = ViewCx {
+            style,
+            width,
+            height,
+            search,
+        };
         let window = self.app.view(&view);
         let mut build = Build {
             style,
             ui: &self.ui,
             overlays: Vec::new(),
             width,
+            height,
             pane: width,
             maximized: cx.is_maximized() || cx.is_full_screen(),
             focused: cx.window_focused(),
+            edges: (true, true),
+            back: None,
             corners: [0.0; 4],
-            _app: PhantomData,
         };
         window.build(&mut build)
     }
@@ -194,13 +209,17 @@ pub struct Build<'a, A> {
     /// Popovers and dialogs, drawn over the window in order.
     pub overlays: Vec<El>,
     pub(crate) width: f32,
+    pub(crate) height: f32,
     /// Width of the pane a page is in.
     pub(crate) pane: f32,
     pub(crate) maximized: bool,
     pub(crate) focused: bool,
+    /// Whether a header bar here touches the window's start and end, where the buttons go.
+    pub(crate) edges: (bool, bool),
+    /// What a header bar's back button does.
+    pub(crate) back: Option<Action<A>>,
     /// Corner radii (from the top left, clockwise) of the row being built, for its highlight.
     pub corners: [f32; 4],
-    _app: PhantomData<fn(&mut A)>,
 }
 
 impl<A: App> Build<'_, A> {
@@ -243,7 +262,12 @@ pub struct Application<A: App> {
 impl<A: App> Application<A> {
     /// An app with a reverse-DNS `id` matching its desktop file, and a window title.
     pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { id: id.into(), title: title.into(), size: (800.0, 600.0), scenes: &[] }
+        Self {
+            id: id.into(),
+            title: title.into(),
+            size: (800.0, 600.0),
+            scenes: &[],
+        }
     }
 
     /// The window's first size, in points.

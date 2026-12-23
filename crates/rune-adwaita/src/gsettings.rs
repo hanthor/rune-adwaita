@@ -37,12 +37,20 @@ pub struct Key {
 impl Key {
     /// A key of a schema with a fixed path.
     pub const fn new(schema: &'static str, name: &'static str) -> Self {
-        Self { schema, path: None, name }
+        Self {
+            schema,
+            path: None,
+            name,
+        }
     }
 
     /// A key of a relocatable schema stored at `path`.
     pub const fn at(schema: &'static str, path: &'static str, name: &'static str) -> Self {
-        Self { schema, path: Some(path), name }
+        Self {
+            schema,
+            path: Some(path),
+            name,
+        }
     }
 }
 
@@ -60,13 +68,19 @@ pub struct Settings(Rc<Inner>);
 impl Settings {
     /// The user's settings.
     pub fn system() -> Self {
-        Self(Rc::new(Inner { backend: None, open: RefCell::default() }))
+        Self(Rc::new(Inner {
+            backend: None,
+            open: RefCell::default(),
+        }))
     }
 
     /// Settings that start at their defaults and are never saved, for tests and screenshots.
     pub fn memory() -> Self {
         let backend = Some(gio::memory_settings_backend_new());
-        Self(Rc::new(Inner { backend, open: RefCell::default() }))
+        Self(Rc::new(Inner {
+            backend,
+            open: RefCell::default(),
+        }))
     }
 
     fn open(&self, key: Key) -> Option<gio::Settings> {
@@ -79,10 +93,17 @@ impl Settings {
                 (Some(fixed), Some(path)) if fixed != path => return None,
                 _ => {}
             }
-            Some(gio::Settings::new_full(&schema, self.0.backend.as_ref(), key.path))
+            Some(gio::Settings::new_full(
+                &schema,
+                self.0.backend.as_ref(),
+                key.path,
+            ))
         });
         let settings = settings.clone()?;
-        settings.settings_schema()?.has_key(key.name).then_some(settings)
+        settings
+            .settings_schema()?
+            .has_key(key.name)
+            .then_some(settings)
     }
 
     /// Whether the key is installed.
@@ -101,8 +122,12 @@ impl Settings {
 
     /// Stores `value`; false if the key is missing, locked, or can't hold it.
     fn set(&self, key: Key, value: &Variant) -> bool {
-        let Some(settings) = self.open(key) else { return false };
-        let Some(schema) = settings.settings_schema() else { return false };
+        let Some(settings) = self.open(key) else {
+            return false;
+        };
+        let Some(schema) = settings.settings_schema() else {
+            return false;
+        };
         let slot = schema.key(key.name);
         // GIO treats a value of the wrong type or range as a programming error and aborts.
         slot.value_type() == value.type_()
@@ -147,7 +172,9 @@ impl Settings {
 
     /// Stores a number as the key's own type.
     pub fn set_number(&self, key: Key, value: f64) -> bool {
-        let Some(now) = self.value(key) else { return false };
+        let Some(now) = self.value(key) else {
+            return false;
+        };
         // `as` saturates, and the range check in `set` has the last word.
         let whole = value.round();
         let value = match now.type_().as_str() {
@@ -170,7 +197,10 @@ impl Settings {
         if kind != "range" {
             return None;
         }
-        Some((number(&detail.child_value(0))?, number(&detail.child_value(1))?))
+        Some((
+            number(&detail.child_value(0))?,
+            number(&detail.child_value(1))?,
+        ))
     }
 
     /// The values the schema allows, for an enum or a string with choices.
@@ -183,17 +213,25 @@ impl Settings {
 
     fn schema_range(&self, key: Key) -> Option<(String, Variant)> {
         let range = self.open(key)?.settings_schema()?.key(key.name).range();
-        Some((range.child_value(0).get()?, range.child_value(1).as_variant()?))
+        Some((
+            range.child_value(0).get()?,
+            range.child_value(1).as_variant()?,
+        ))
     }
 
     /// The one-line summary in the schema.
     pub fn summary(&self, key: Key) -> Option<String> {
-        self.open(key)?.settings_schema()?.key(key.name).summary().map(Into::into)
+        self.open(key)?
+            .settings_schema()?
+            .key(key.name)
+            .summary()
+            .map(Into::into)
     }
 
     /// Whether the user has set the key.
     pub fn is_set(&self, key: Key) -> bool {
-        self.open(key).is_some_and(|s| s.user_value(key.name).is_some())
+        self.open(key)
+            .is_some_and(|s| s.user_value(key.name).is_some())
     }
 
     /// Goes back to the default.
@@ -219,27 +257,32 @@ impl Settings {
         let run = move || {
             let context = glib::MainContext::new();
             let _ = context.with_thread_default(|| {
-                let watched: Vec<_> = schemas.into_iter().filter_map(|(id, path)| {
-                    let schema = lookup(id)?;
-                    if schema.path().is_none() && path.is_none() {
-                        return None;
-                    }
-                    let none = None::<&gio::SettingsBackend>;
-                    let settings = gio::Settings::new_full(&schema, none, path);
-                    let handle = handle.clone();
-                    settings.connect_changed(None, move |_, _| handle.update(|_, _| {}));
-                    // GSettings only reports keys that were read after connecting.
-                    for key in schema.list_keys() {
-                        settings.value(&key);
-                    }
-                    Some(settings)
-                }).collect();
+                let watched: Vec<_> = schemas
+                    .into_iter()
+                    .filter_map(|(id, path)| {
+                        let schema = lookup(id)?;
+                        if schema.path().is_none() && path.is_none() {
+                            return None;
+                        }
+                        let none = None::<&gio::SettingsBackend>;
+                        let settings = gio::Settings::new_full(&schema, none, path);
+                        let handle = handle.clone();
+                        settings.connect_changed(None, move |_, _| handle.update(|_, _| {}));
+                        // GSettings only reports keys that were read after connecting.
+                        for key in schema.list_keys() {
+                            settings.value(&key);
+                        }
+                        Some(settings)
+                    })
+                    .collect();
                 glib::MainLoop::new(Some(&context), false).run();
                 drop(watched);
             });
         };
         // Without the thread the app still works, but doesn't follow outside changes live.
-        let _ = std::thread::Builder::new().name("gsettings".into()).spawn(run);
+        let _ = std::thread::Builder::new()
+            .name("gsettings".into())
+            .spawn(run);
     }
 
     /// Lets GSettings update what it has cached. Call it from [`App::poll`].
@@ -305,7 +348,9 @@ impl<A: App> ExpanderRow<A> {
         let to = settings.clone();
         self.visible(settings.has(key))
             .enabled(settings.is_writable(key))
-            .enable_switch(settings.bool(key), move |_, on, ev| report(to.set_bool(key, on), ev))
+            .enable_switch(settings.bool(key), move |_, on, ev| {
+                report(to.set_bool(key, on), ev)
+            })
     }
 }
 

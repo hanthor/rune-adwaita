@@ -4,10 +4,11 @@ use rune::{Color, El, Shadow, TextEdit, col, el, row, text, text_input};
 
 use crate::app::{App, Build, Callback, Event, Shell, UiState};
 use crate::button::Button;
-use crate::dialog::AlertDialog;
+use crate::dialog::{AlertDialog, Dialog};
 use crate::icon::symbolic;
 use crate::page::Page;
-use crate::style::{BUTTON_RADIUS, COLLAPSE_WIDTH, HEADER_HEIGHT, MENU_RADIUS, shadow};
+use crate::style::{BUTTON_RADIUS, COLLAPSE_WIDTH, HEADER_HEIGHT, MENU_RADIUS, Style, shadow};
+use crate::widgets::Widget;
 
 /// A row of a [`Sidebar`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,7 +22,12 @@ pub struct SidebarItem {
 impl SidebarItem {
     /// An item that reads `title` and selects `id`.
     pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { id: id.into(), title: title.into(), subtitle: None, icon: None }
+        Self {
+            id: id.into(),
+            title: title.into(),
+            subtitle: None,
+            icon: None,
+        }
     }
 
     /// A symbolic icon before the title.
@@ -43,6 +49,7 @@ pub struct Sidebar<A> {
     sections: Vec<Vec<SidebarItem>>,
     selected: Option<String>,
     searchable: bool,
+    header_end: Vec<Box<dyn Widget<A>>>,
     empty: String,
     on_select: Callback<A, String>,
 }
@@ -55,9 +62,16 @@ impl<A: App> Sidebar<A> {
             sections: Vec::new(),
             selected: None,
             searchable: false,
+            header_end: Vec::new(),
             empty: "No Results Found".into(),
             on_select: Rc::new(|_, _, _| {}),
         }
+    }
+
+    /// Adds a widget to the end of the header bar, usually the main menu.
+    pub fn header_end(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.header_end.push(Box::new(widget));
+        self
     }
 
     /// Adds items, set apart from the ones before by a line.
@@ -88,17 +102,22 @@ impl<A: App> Sidebar<A> {
     fn build(self, b: &mut Build<'_, A>) -> El {
         let s = b.style;
         let searching = b.ui.searching;
-        let mut start = Vec::new();
+        let mut bar = HeaderBar::new(self.title.clone());
         if self.searchable {
-            let find = Button::icon("search-toggle", "edit-find-symbolic", "Search")
-                .on_press(|_: &mut A, ev| {
+            let find = Button::icon("search-toggle", "edit-find-symbolic", "Search").on_press(
+                |_: &mut A, ev| {
                     let on = !ev.ui.searching;
                     ev.set_searching(on);
-                });
-            start.push(find);
+                },
+            );
+            bar = bar.start(find);
+        }
+        for w in self.header_end {
+            bar.end.push(w);
         }
         let last = b.width < COLLAPSE_WIDTH;
-        let mut pane = col().h_full().child(header(b, &self.title, start, Vec::new(), true, last));
+        b.edges = (true, last);
+        let mut pane = col().h_full().child(Box::new(bar).build(b));
         if searching {
             pane = pane.child(search_bar(b));
         }
@@ -120,10 +139,24 @@ impl<A: App> Sidebar<A> {
         if empty {
             let icon = symbolic("edit-find-symbolic", 64.0, s.dimmed());
             let label = text(self.empty).font(s.heading()).color(s.dimmed());
-            items = col().w_full().center().gap(18.0).py(48.0).child(icon).child(label);
+            items = col()
+                .w_full()
+                .center()
+                .gap(18.0)
+                .py(48.0)
+                .child(icon)
+                .child(label);
         }
         let scroll = rune::ScrollSpec::default();
-        pane.child(col().w_full().grow(1.0).shrink().min_h(0.0).scroll(scroll).child(items))
+        pane.child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .scroll(scroll)
+                .child(items),
+        )
     }
 }
 
@@ -134,22 +167,47 @@ fn nav_row<A: App>(
     f: Callback<A, String>,
 ) -> El {
     let s = b.style;
-    let title = text(item.title.clone()).font(s.body()).truncate().a11y_hidden();
+    let title = text(item.title.clone())
+        .font(s.body())
+        .truncate()
+        .a11y_hidden();
     let mut labels = col().grow(1.0).shrink().min_w(0.0).py(6.0).child(title);
     if let Some(subtitle) = &item.subtitle {
-        let subtitle = text(subtitle.clone()).font(s.smaller()).color(s.dimmed()).truncate();
+        let subtitle = text(subtitle.clone())
+            .font(s.smaller())
+            .color(s.dimmed())
+            .truncate();
         labels = labels.child(subtitle.a11y_hidden());
     }
-    let mut e = row().key(format!("nav-{}", item.id)).items_center().gap(12.0);
+    let mut e = row()
+        .key(format!("nav-{}", item.id))
+        .items_center()
+        .gap(12.0);
     if let Some(icon) = &item.icon {
         e = e.child(symbolic(icon, 16.0, s.fg));
     }
     let id = item.id;
-    let (fill, hover, press) =
-        if selected { (0.1, 0.13, 0.19) } else { (0.0, 0.07, 0.16) };
-    let mut e = e.child(labels).min_h(40.0).mx(6.0).mb(2.0).px(12.0).radius(MENU_RADIUS);
-    e = e.fill(s.tint(fill)).hover(s.tint(hover)).press(s.tint(press));
-    e = e.role("option").label(item.title).a11y_selected(selected).focusable(true);
+    let (fill, hover, press) = if selected {
+        (0.1, 0.13, 0.19)
+    } else {
+        (0.0, 0.07, 0.16)
+    };
+    let mut e = e
+        .child(labels)
+        .min_h(40.0)
+        .mx(6.0)
+        .mb(2.0)
+        .px(12.0)
+        .radius(MENU_RADIUS);
+    e = e
+        .fill(s.tint(fill))
+        .hover(s.tint(hover))
+        .press(s.tint(press));
+    e = e
+        .role("option")
+        .label(item.title)
+        .a11y_selected(selected)
+        .focusable(true);
     if let Some(subtitle) = item.subtitle {
         e = e.description(subtitle);
     }
@@ -172,50 +230,154 @@ fn search_bar<A: App>(b: &Build<'_, A>) -> El {
         .autofocus()
         .grow(1.0)
         .shrink()
-        .on_edit(|shell: &mut Shell<A>| {
-            shell.ui.edits.entry(UiState::SEARCH.into()).or_default()
-        })
+        .on_edit(|shell: &mut Shell<A>| shell.ui.edits.entry(UiState::SEARCH.into()).or_default())
         .on_escape(|shell: &mut Shell<A>, _| shell.ui.set_searching(false));
     let icon = symbolic("edit-find-symbolic", 16.0, s.dimmed());
-    let e = row().items_center().gap(6.0).min_h(34.0).px(9.0).radius(BUTTON_RADIUS);
-    el().w_full().px(6.0).pb(6.0).child(e.w_full().fill(s.tint(0.1)).child(icon).child(field))
+    let e = row()
+        .items_center()
+        .gap(6.0)
+        .min_h(34.0)
+        .px(9.0)
+        .radius(BUTTON_RADIUS);
+    el().w_full()
+        .px(6.0)
+        .pb(6.0)
+        .child(e.w_full().fill(s.tint(0.1)).child(icon).child(field))
 }
 
-/// A header bar. `first` and `last` say whether it touches the window's sides, where the window
-/// buttons go.
-fn header<A: App>(
-    b: &Build<'_, A>,
-    title: &str,
-    start: Vec<Button<A>>,
-    end: Vec<Button<A>>,
-    first: bool,
-    last: bool,
-) -> El {
-    let at_start = b.style.prefs.buttons.at_start;
-    let mut left = row().items_center().gap(6.0);
-    let mut right = row().items_center().gap(6.0);
-    if first && at_start {
-        left = left.children(window_buttons(b));
+/// The bar at the top of a window or pane, with the window buttons (`AdwHeaderBar`).
+///
+/// A [`Page`] has one already.
+pub struct HeaderBar<A> {
+    title: String,
+    subtitle: Option<String>,
+    title_widget: Option<Box<dyn Widget<A>>>,
+    start: Vec<Box<dyn Widget<A>>>,
+    end: Vec<Box<dyn Widget<A>>>,
+    pub(crate) buttons: bool,
+}
+
+impl<A: App> HeaderBar<A> {
+    /// A header bar with a title.
+    pub fn new(title: impl Into<String>) -> Self {
+        let title = title.into();
+        let (start, end) = (Vec::new(), Vec::new());
+        Self {
+            title,
+            subtitle: None,
+            title_widget: None,
+            start,
+            end,
+            buttons: true,
+        }
     }
-    left = left.children(start.into_iter().map(|w| w.build(b)));
-    right = right.children(end.into_iter().map(|w| w.build(b)));
-    if last && !at_start {
-        right = right.children(window_buttons(b));
+
+    /// Smaller text under the title (`AdwWindowTitle`).
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
     }
-    let title = text(title.to_owned()).font(b.style.heading()).truncate().role("heading");
-    // Centred in the bar whatever is beside it.
-    let title = row().absolute(0.0, 0.0).w_full().h_full().center().px(48.0).child(title);
-    let bar = row().w_full().h(HEADER_HEIGHT).items_center().px(6.0).window_drag();
-    let dim = if b.focused { 1.0 } else { 0.5 };
-    bar.child(title.opacity(dim)).child(left).child(el().grow(1.0)).child(right)
+
+    /// Shows `widget` in place of the title.
+    pub fn title_widget(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.title_widget = Some(Box::new(widget));
+        self
+    }
+
+    /// Adds a widget at the start.
+    pub fn start(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.start.push(Box::new(widget));
+        self
+    }
+
+    /// Adds a widget at the end.
+    pub fn end(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.end.push(Box::new(widget));
+        self
+    }
+}
+
+impl<A: App> Widget<A> for HeaderBar<A> {
+    fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        let s = b.style;
+        let at_start = s.prefs.buttons.at_start;
+        let (first, last) = if self.buttons {
+            b.edges
+        } else {
+            (false, false)
+        };
+        let mut left = row().items_center().gap(6.0);
+        let mut right = row().items_center().gap(6.0);
+        if first && at_start {
+            left = left.children(window_buttons(b));
+        }
+        if let Some(f) = b.back.take() {
+            let back = Button::icon("back", "go-previous-symbolic", "Back");
+            left = left.child(back.on_press(move |app, ev| f(app, ev)).build(b));
+        }
+        for w in self.start {
+            left = left.child(w.build(b));
+        }
+        for w in self.end {
+            right = right.child(w.build(b));
+        }
+        if last && !at_start {
+            right = right.children(window_buttons(b));
+        }
+        let title = match self.title_widget {
+            Some(w) => w.build(b),
+            None => window_title(&s, self.title, self.subtitle),
+        };
+        // Centred in the bar whatever is beside it.
+        let title = row()
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .center()
+            .px(48.0)
+            .child(title);
+        let bar = row()
+            .w_full()
+            .h(HEADER_HEIGHT)
+            .items_center()
+            .px(6.0)
+            .window_drag();
+        let dim = if b.focused { 1.0 } else { 0.5 };
+        bar.child(title.opacity(dim))
+            .child(left)
+            .child(el().grow(1.0))
+            .child(right)
+    }
+}
+
+pub(crate) fn window_title(s: &Style, title: String, subtitle: Option<String>) -> El {
+    let title = text(title).font(s.heading()).truncate().role("heading");
+    match subtitle.filter(|t| !t.is_empty()) {
+        Some(subtitle) => {
+            let subtitle = text(subtitle)
+                .font(s.smaller())
+                .color(s.dimmed())
+                .truncate();
+            col().items_center().child(title).child(subtitle)
+        }
+        None => title,
+    }
 }
 
 fn window_buttons<A: App>(b: &Build<'_, A>) -> Vec<El> {
     let (s, layout) = (b.style, b.style.prefs.buttons);
     let button = |key: &str, icon: &str, label: &str| {
-        let circle = row().size(24.0, 24.0).radius(12.0).center().fill(s.tint(0.1));
+        let circle = row()
+            .size(24.0, 24.0)
+            .radius(12.0)
+            .center()
+            .fill(s.tint(0.1));
         let circle = circle.child(symbolic(icon, 16.0, s.fg));
-        let e = row().key(key.to_owned()).size(34.0, 34.0).radius(17.0).center();
+        let e = row()
+            .key(key.to_owned())
+            .size(34.0, 34.0)
+            .radius(17.0)
+            .center();
         let e = e.hover(s.tint(0.05)).press(s.tint(0.15)).focusable(true);
         e.role("button").label(label.to_owned()).child(circle)
     };
@@ -249,14 +411,30 @@ fn window_buttons<A: App>(b: &Build<'_, A>) -> Vec<El> {
 /// with a back button on the content.
 pub struct Window<A> {
     page: Page<A>,
+    custom: Option<Box<dyn Widget<A>>>,
     sidebar: Option<Sidebar<A>>,
     dialog: Option<AlertDialog<A>>,
+    dialogs: Vec<Dialog<A>>,
 }
 
 impl<A: App> Window<A> {
     /// A window showing `page`.
     pub fn new(page: Page<A>) -> Self {
-        Self { page, sidebar: None, dialog: None }
+        Self {
+            page,
+            custom: None,
+            sidebar: None,
+            dialog: None,
+            dialogs: Vec::new(),
+        }
+    }
+
+    /// A window that `content` fills completely; it must draw its own [`HeaderBar`].
+    pub fn custom(content: impl Widget<A> + 'static) -> Self {
+        Self {
+            custom: Some(Box::new(content)),
+            ..Self::new(Page::new(""))
+        }
     }
 
     /// Adds navigation.
@@ -265,8 +443,14 @@ impl<A: App> Window<A> {
         self
     }
 
-    /// Shows a dialog over everything while it is `Some`.
-    pub fn dialog(mut self, dialog: Option<AlertDialog<A>>) -> Self {
+    /// Shows a dialog while it is `Some`. A later one goes on top.
+    pub fn dialog(mut self, dialog: Option<impl Into<Dialog<A>>>) -> Self {
+        self.dialogs.extend(dialog.map(Into::into));
+        self
+    }
+
+    /// Asks a question over everything while it is `Some`.
+    pub fn alert(mut self, dialog: Option<AlertDialog<A>>) -> Self {
         self.dialog = dialog;
         self
     }
@@ -286,22 +470,32 @@ impl<A: App> Window<A> {
                 pane.w_full().fill(s.window_bg)
             } else {
                 let edge = [0.0, 1.0, 0.0, 0.0];
-                pane.w(width).fill(s.sidebar_bg).border_sides(edge, s.sidebar_border)
+                pane.w(width)
+                    .fill(s.sidebar_bg)
+                    .border_sides(edge, s.sidebar_border)
             });
         }
-        if show_content {
-            let mut start = Vec::new();
-            if let Some(f) = self.page.back.take() {
-                let back = Button::icon("back", "go-previous-symbolic", "Back");
-                start.push(back.on_press(move |app, ev| f(app, ev)));
-            } else if narrow {
-                let back = Button::icon("back", "go-previous-symbolic", "Back");
-                start.push(back.on_press(|_: &mut A, ev| ev.show_content(false)));
-            }
-            let end = std::mem::take(&mut self.page.header);
-            let bar = header(b, &self.page.title, start, end, !show_sidebar, true);
+        if let Some(custom) = self.custom.take() {
+            let content = col().w_full().h_full();
+            panes = panes.child(content.child(custom.build(b)));
+        } else if show_content {
+            b.back = match self.page.back.take() {
+                None if narrow => Some(Rc::new(|_, ev| ev.show_content(false))),
+                back => back,
+            };
+            b.edges = (!show_sidebar, true);
+            let bar = HeaderBar {
+                title_widget: self.page.title_widget.take(),
+                start: std::mem::take(&mut self.page.header_start),
+                end: std::mem::take(&mut self.page.header_end),
+                ..HeaderBar::new(self.page.title.clone())
+            };
+            let bar = Box::new(bar).build(b);
             let content = col().grow(1.0).shrink().min_w(0.0).h_full().child(bar);
             panes = panes.child(content.child(self.page.build(b)));
+        }
+        for dialog in self.dialogs {
+            dialog.build(b);
         }
         if let Some(message) = b.ui.toasts.front() {
             b.overlays.push(toast(b, message));
@@ -312,22 +506,53 @@ impl<A: App> Window<A> {
         let root = el().w_full().h_full().fill(s.window_bg).child(panes);
         let root = root.children(std::mem::take(&mut b.overlays));
         // The hairline libadwaita draws inside dark windows.
-        let inset = |c| Shadow { inset: true, ..shadow(0.0, 0.0, 1.0, c) };
-        if s.prefs.dark { root.box_shadow(inset(Color::WHITE.alpha(0.07))) } else { root }
+        let inset = |c| Shadow {
+            inset: true,
+            ..shadow(0.0, 0.0, 1.0, c)
+        };
+        if s.prefs.dark {
+            root.box_shadow(inset(Color::WHITE.alpha(0.07)))
+        } else {
+            root
+        }
     }
 }
 
 fn toast<A: App>(b: &Build<'_, A>, message: &str) -> El {
     let s = b.style;
-    let close = row().key("toast-close").size(34.0, 34.0).radius(17.0).center();
-    let close = close.hover(Color::WHITE.alpha(0.07)).press(Color::WHITE.alpha(0.16));
+    let close = row()
+        .key("toast-close")
+        .size(34.0, 34.0)
+        .radius(17.0)
+        .center();
+    let close = close
+        .hover(Color::WHITE.alpha(0.07))
+        .press(Color::WHITE.alpha(0.16));
     let close = close.role("button").label("Dismiss").focusable(true);
     let close = close.child(symbolic("window-close-symbolic", 16.0, Color::WHITE));
-    let close = close.on_press(|shell: &mut Shell<A>, tx: &mut rune::Tx| shell.ui.dismiss_toast(tx));
-    let label = text(message.to_owned()).font(s.heading()).color(Color::WHITE).truncate();
-    let pill = row().key("toast").role("status").live_region(rune::LiveRegion::Polite).items_center();
-    let pill = pill.gap(6.0).pl(17.0).pr(6.0).py(6.0).radius(999.0).fill(s.toast_bg);
-    let pill = pill.max_w(b.width - 48.0).box_shadow(shadow(2.0, 8.0, 2.0, Color::BLACK.alpha(0.13)));
-    let lane = row().pin(None, Some(0.0), Some(24.0), Some(0.0)).justify_center();
+    let close =
+        close.on_press(|shell: &mut Shell<A>, tx: &mut rune::Tx| shell.ui.dismiss_toast(tx));
+    let label = text(message.to_owned())
+        .font(s.heading())
+        .color(Color::WHITE)
+        .truncate();
+    let pill = row()
+        .key("toast")
+        .role("status")
+        .live_region(rune::LiveRegion::Polite)
+        .items_center();
+    let pill = pill
+        .gap(6.0)
+        .pl(17.0)
+        .pr(6.0)
+        .py(6.0)
+        .radius(999.0)
+        .fill(s.toast_bg);
+    let pill =
+        pill.max_w(b.width - 48.0)
+            .box_shadow(shadow(2.0, 8.0, 2.0, Color::BLACK.alpha(0.13)));
+    let lane = row()
+        .pin(None, Some(0.0), Some(24.0), Some(0.0))
+        .justify_center();
     lane.child(pill.child(label.shrink()).child(close))
 }

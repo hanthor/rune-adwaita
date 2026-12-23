@@ -1,6 +1,7 @@
 //! Colours, type and metrics, from libadwaita 1.10's stylesheet
 //! (`src/stylesheet/_colors.scss`, `_common.scss` and `widgets/`).
 
+use crate::widgets::LabelStyle;
 use rune::{Color, Cx, El, Shadow, TextStyle};
 
 /// GNOME's interface font is 11 pt, which is 14⅔ px at 96 dpi.
@@ -26,7 +27,11 @@ pub fn clamped(pane: f32) -> f32 {
     let span = 3.0 * (PAGE_CLAMP - TIGHTEN);
     let progress = ((pane - TIGHTEN) / span).clamp(0.0, 1.0);
     let eased = 1.0 - (1.0 - progress).powi(3);
-    if pane <= TIGHTEN { pane } else { TIGHTEN + (PAGE_CLAMP - TIGHTEN) * eased }
+    if pane <= TIGHTEN {
+        pane
+    } else {
+        TIGHTEN + (PAGE_CLAMP - TIGHTEN) * eased
+    }
 }
 
 /// Below this width a split view shows one pane at a time, as GNOME Settings does.
@@ -129,7 +134,12 @@ pub struct ButtonLayout {
 
 impl Default for ButtonLayout {
     fn default() -> Self {
-        Self { minimize: false, maximize: false, close: true, at_start: false }
+        Self {
+            minimize: false,
+            maximize: false,
+            close: true,
+            at_start: false,
+        }
     }
 }
 
@@ -251,12 +261,17 @@ impl Style {
 
     /// Lines between rows.
     pub fn separator(&self) -> Color {
-        if self.prefs.high_contrast { self.border() } else { self.card_shade }
+        if self.prefs.high_contrast {
+            self.border()
+        } else {
+            self.card_shade
+        }
     }
 
     /// Focus outline.
     pub fn focus(&self) -> Color {
-        self.accent.alpha(if self.prefs.high_contrast { 0.8 } else { 0.5 })
+        self.accent
+            .alpha(if self.prefs.high_contrast { 0.8 } else { 0.5 })
     }
 
     /// The fill of a switch, slider or progress trough.
@@ -271,7 +286,10 @@ impl Style {
 
     fn type_(&self, scale: f32, weight: f32, line: f32) -> TextStyle {
         let size = BASE * scale * self.prefs.text_scale;
-        TextStyle { line_height: (size * line).round(), ..TextStyle::new(size, weight) }
+        TextStyle {
+            line_height: (size * line).round(),
+            ..TextStyle::new(size, weight)
+        }
     }
 
     /// Ordinary text.
@@ -296,13 +314,39 @@ impl Style {
     }
     /// Numbers that line up.
     pub fn numeric(&self) -> TextStyle {
-        TextStyle { features: "'tnum' 1", ..self.body() }
+        TextStyle {
+            features: "'tnum' 1",
+            ..self.body()
+        }
+    }
+
+    /// Any of the standard text styles.
+    pub fn label(&self, style: LabelStyle) -> TextStyle {
+        match style {
+            LabelStyle::Body => self.body(),
+            LabelStyle::Title1 => self.title_1(),
+            LabelStyle::Title2 => self.title_2(),
+            LabelStyle::Title3 => self.type_(1.36, 700.0, 1.22),
+            LabelStyle::Title4 => self.type_(1.18, 700.0, 1.22),
+            LabelStyle::Heading => self.heading(),
+            LabelStyle::Caption => self.type_(0.82, 400.0, 1.25),
+            LabelStyle::CaptionHeading => self.type_(0.82, 700.0, 1.25),
+            LabelStyle::Numeric => self.numeric(),
+            LabelStyle::Monospace => TextStyle {
+                family: rune::Family::Mono,
+                ..self.body()
+            },
+        }
     }
 
     /// `.card`: surface, outline and elevation.
     pub fn card(&self, e: El) -> El {
         let ink = |a: f32| Color::srgb(0x000006).alpha(a);
-        let ring = if self.prefs.high_contrast { self.border() } else { ink(0.03) };
+        let ring = if self.prefs.high_contrast {
+            self.border()
+        } else {
+            ink(0.03)
+        };
         e.radius(CARD_RADIUS)
             .fill(self.card_bg)
             .box_shadow(shadow(0.0, 0.0, 1.0, ring))
@@ -313,7 +357,11 @@ impl Style {
 
     /// A popover's surface.
     pub fn popover(&self, e: El) -> El {
-        let ring = if self.prefs.high_contrast { self.border() } else { Color::BLACK.alpha(0.05) };
+        let ring = if self.prefs.high_contrast {
+            self.border()
+        } else {
+            Color::BLACK.alpha(0.05)
+        };
         e.radius(POPOVER_RADIUS)
             .fill(self.popover_bg)
             .box_shadow(shadow(0.0, 0.0, 1.0, ring))
@@ -323,7 +371,14 @@ impl Style {
 }
 
 pub(crate) fn shadow(y: f32, blur: f32, spread: f32, color: Color) -> Shadow {
-    Shadow { x: 0.0, y, blur, spread, color, inset: false }
+    Shadow {
+        x: 0.0,
+        y,
+        blur,
+        spread,
+        color,
+        inset: false,
+    }
 }
 
 /// `oklab(from c min(l, 0.5) a b)`, or `max(l, 0.85)` on dark.
@@ -338,7 +393,10 @@ mod tests {
 
     #[test]
     fn button_layouts() {
-        assert_eq!(ButtonLayout::parse("appmenu:close"), ButtonLayout::default());
+        assert_eq!(
+            ButtonLayout::parse("appmenu:close"),
+            ButtonLayout::default()
+        );
         let all = ButtonLayout::parse("appmenu:minimize,maximize,close");
         assert!(all.minimize && all.maximize && all.close && !all.at_start);
         assert!(ButtonLayout::parse("close,minimize:").at_start);

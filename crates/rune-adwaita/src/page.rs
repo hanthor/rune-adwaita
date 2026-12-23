@@ -5,19 +5,27 @@ use crate::button::Button;
 use crate::rows::{Row, RowInfo};
 use crate::status::StatusPage;
 use crate::style::{CARD_RADIUS, clamped};
+use crate::widgets::Widget;
 use std::rc::Rc;
 
 /// A titled card of rows (`AdwPreferencesGroup`).
 pub struct PreferencesGroup<A> {
     title: Option<String>,
     description: Option<String>,
-    suffix: Option<Button<A>>,
+    suffix: Option<Box<dyn Widget<A>>>,
+    extra: Vec<Box<dyn Widget<A>>>,
     rows: Vec<Box<dyn Row<A>>>,
 }
 
 impl<A: App> Default for PreferencesGroup<A> {
     fn default() -> Self {
-        Self { title: None, description: None, suffix: None, rows: Vec::new() }
+        Self {
+            title: None,
+            description: None,
+            suffix: None,
+            extra: Vec::new(),
+            rows: Vec::new(),
+        }
     }
 }
 
@@ -39,9 +47,15 @@ impl<A: App> PreferencesGroup<A> {
         self
     }
 
-    /// A button beside the title.
-    pub fn suffix(mut self, button: Button<A>) -> Self {
-        self.suffix = Some(button);
+    /// Adds a widget under the card.
+    pub fn widget(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.extra.push(Box::new(widget));
+        self
+    }
+
+    /// A widget beside the title, usually a button.
+    pub fn suffix(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.suffix = Some(Box::new(widget));
         self
     }
 
@@ -53,12 +67,14 @@ impl<A: App> PreferencesGroup<A> {
 
     /// Adds several rows of one kind.
     pub fn rows<R: Row<A> + 'static>(mut self, rows: impl IntoIterator<Item = R>) -> Self {
-        self.rows.extend(rows.into_iter().map(|r| Box::new(r) as Box<dyn Row<A>>));
+        self.rows
+            .extend(rows.into_iter().map(|r| Box::new(r) as Box<dyn Row<A>>));
         self
     }
 
     fn visible(&self) -> bool {
         self.rows.iter().any(|r| r.info().visible)
+            || !self.extra.is_empty()
             || (self.rows.is_empty() && self.description.is_some())
     }
 
@@ -74,15 +90,17 @@ impl<A: App> PreferencesGroup<A> {
                 labels = labels.child(text(description).font(s.body()).color(s.dimmed()).wrap());
             }
             let mut header = row().w_full().items_center().gap(6.0).child(labels);
-            if let Some(button) = self.suffix {
-                header = header.child(button.build(b));
+            if let Some(suffix) = self.suffix {
+                header = header.child(suffix.build(b));
             }
             group = group.child(header);
         }
-        match list(self.rows, b) {
-            Some(rows) => group.child(s.card(rows.w_full())),
-            None => group,
+        if let Some(rows) = list(self.rows, b) {
+            group = group.child(s.card(rows.w_full()));
         }
+        self.extra
+            .into_iter()
+            .fold(group, |group, w| group.child(w.build(b)))
     }
 }
 
@@ -95,7 +113,12 @@ pub(crate) fn list<A: App>(rows: Vec<Box<dyn Row<A>>>, b: &mut Build<'_, A>) -> 
         let [tl, tr, br, bl] = outer;
         let (top, bottom) = (i == 0, i == last);
         let pick = |on: bool, r: f32| if on { r } else { 0.0 };
-        b.corners = [pick(top, tl), pick(top, tr), pick(bottom, br), pick(bottom, bl)];
+        b.corners = [
+            pick(top, tl),
+            pick(top, tr),
+            pick(bottom, br),
+            pick(bottom, bl),
+        ];
         if !top {
             list = list.child(el().w_full().h(1.0).fill(b.style.separator()));
         }
@@ -108,13 +131,17 @@ pub(crate) fn list<A: App>(rows: Vec<Box<dyn Row<A>>>, b: &mut Build<'_, A>) -> 
 enum Body<A> {
     Groups(Vec<PreferencesGroup<A>>),
     Status(StatusPage<A>),
+    Content(Box<dyn Widget<A>>),
 }
 
 /// One screen of content under a header bar: groups of rows, or a [`StatusPage`].
 pub struct Page<A> {
     pub(crate) title: String,
     pub(crate) back: Option<Action<A>>,
-    pub(crate) header: Vec<Button<A>>,
+    pub(crate) header_start: Vec<Box<dyn Widget<A>>>,
+    pub(crate) header_end: Vec<Box<dyn Widget<A>>>,
+    pub(crate) title_widget: Option<Box<dyn Widget<A>>>,
+    bottom: Option<Box<dyn Widget<A>>>,
     banner: Option<(String, Option<Button<A>>)>,
     body: Body<A>,
 }
@@ -125,7 +152,10 @@ impl<A: App> Page<A> {
         Self {
             title: title.into(),
             back: None,
-            header: Vec::new(),
+            header_start: Vec::new(),
+            header_end: Vec::new(),
+            title_widget: None,
+            bottom: None,
             banner: None,
             body: Body::Groups(Vec::new()),
         }
@@ -133,7 +163,10 @@ impl<A: App> Page<A> {
 
     /// A page showing one message instead of groups.
     pub fn status(title: impl Into<String>, status: StatusPage<A>) -> Self {
-        Self { body: Body::Status(status), ..Self::new(title) }
+        Self {
+            body: Body::Status(status),
+            ..Self::new(title)
+        }
     }
 
     /// Adds a group.
@@ -150,9 +183,35 @@ impl<A: App> Page<A> {
         self
     }
 
-    /// Adds a button to the end of the header bar.
-    pub fn header_button(mut self, button: Button<A>) -> Self {
-        self.header.push(button);
+    /// A page with any widget as its content, which scrolls when it is too tall.
+    pub fn content(title: impl Into<String>, content: impl Widget<A> + 'static) -> Self {
+        Self {
+            body: Body::Content(Box::new(content)),
+            ..Self::new(title)
+        }
+    }
+
+    /// Adds a widget to the start of the header bar.
+    pub fn header_start(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.header_start.push(Box::new(widget));
+        self
+    }
+
+    /// Adds a widget to the end of the header bar.
+    pub fn header_end(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.header_end.push(Box::new(widget));
+        self
+    }
+
+    /// Shows `widget`, usually a [`crate::ViewSwitcher`], in place of the title.
+    pub fn title_widget(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.title_widget = Some(Box::new(widget));
+        self
+    }
+
+    /// Shows a bar at the bottom that doesn't scroll.
+    pub fn bottom_bar(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.bottom = Some(Box::new(widget));
         self
     }
 
@@ -164,11 +223,15 @@ impl<A: App> Page<A> {
 
     /// Every visible row with the title of its group, e.g. to search a settings app.
     pub fn index(&self) -> Vec<(Option<String>, RowInfo)> {
-        let Body::Groups(groups) = &self.body else { return Vec::new() };
+        let Body::Groups(groups) = &self.body else {
+            return Vec::new();
+        };
         let rows = |g: &PreferencesGroup<A>| {
             let title = g.title.clone();
             let infos = g.rows.iter().flat_map(|r| {
-                std::iter::once(r.info()).chain(r.nested()).filter(|i| i.visible)
+                std::iter::once(r.info())
+                    .chain(r.nested())
+                    .filter(|i| i.visible)
             });
             infos.map(|i| (title.clone(), i)).collect::<Vec<_>>()
         };
@@ -177,17 +240,9 @@ impl<A: App> Page<A> {
 
     /// The page below its header bar.
     pub(crate) fn build(self, b: &mut Build<'_, A>) -> El {
-        let s = b.style;
         let mut page = col().w_full().grow(1.0).shrink().min_h(0.0);
         if let Some((message, button)) = self.banner {
-            let label = text(message).font(s.heading()).align(Align::Center).wrap();
-            let label = label.grow(1.0).shrink().min_w(0.0);
-            let mut bar = row().key("banner").role("status").w_full().items_center();
-            bar = bar.gap(12.0).px(12.0).py(6.0).min_h(46.0).fill(s.tint(0.1)).child(label);
-            if let Some(button) = button {
-                bar = bar.child(button.build(b));
-            }
-            page = page.child(bar);
+            page = page.child(banner(b, message, button));
         }
         // Keyed by title so each page has its own scroll position.
         let scroll = col()
@@ -197,7 +252,9 @@ impl<A: App> Page<A> {
             .shrink()
             .min_h(0.0)
             .scroll(rune::ScrollSpec::default());
-        page.child(match self.body {
+        let bottom = self.bottom.map(|w| w.build(b));
+        let page = page.child(match self.body {
+            Body::Content(content) => scroll.child(content.build(b)),
             Body::Status(status) => scroll.child(status.build(b)),
             Body::Groups(groups) => {
                 let mut content = col().w(clamped(b.pane)).self_center().gap(24.0);
@@ -210,6 +267,38 @@ impl<A: App> Page<A> {
                 }
                 scroll.child(content)
             }
-        })
+        });
+        match bottom {
+            Some(bar) => page.child(bar),
+            None => page,
+        }
+    }
+}
+
+pub(crate) fn banner<A: App>(b: &Build<'_, A>, message: String, button: Option<Button<A>>) -> El {
+    let s = b.style;
+    let label = text(message).font(s.heading()).align(Align::Center).wrap();
+    let label = label.grow(1.0).shrink().min_w(0.0);
+    let bar = row().key("banner").role("status").w_full().items_center();
+    let bar = bar
+        .gap(12.0)
+        .px(12.0)
+        .py(6.0)
+        .min_h(46.0)
+        .fill(s.tint(0.1))
+        .child(label);
+    match button {
+        Some(button) => bar.child(button.build(b)),
+        None => bar,
+    }
+}
+
+impl<A: App> Widget<A> for PreferencesGroup<A> {
+    fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        let outer = std::mem::replace(&mut b.corners, [CARD_RADIUS; 4]);
+        let key = format!("group-{}", self.title.as_deref().unwrap_or_default());
+        let group = (*self).build(key, b);
+        b.corners = outer;
+        group
     }
 }

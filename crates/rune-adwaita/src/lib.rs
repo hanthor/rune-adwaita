@@ -46,12 +46,16 @@ mod page;
 mod rows;
 mod status;
 pub mod style;
+pub mod testing;
+#[cfg(feature = "blueprint")]
+pub mod ui;
+mod widgets;
 mod window;
 
 pub use app::{App, Application, Build, Event, Handle, Shell, ViewCx};
 pub use button::{Button, ButtonStyle};
 pub use controls::{Choice, ToggleGroup};
-pub use dialog::{AlertDialog, ResponseStyle};
+pub use dialog::{AboutDialog, AlertDialog, Dialog, ResponseStyle, ShortcutsDialog};
 pub use page::{Page, PreferencesGroup};
 pub use rows::{
     ActionRow, ButtonRow, ComboRow, EntryRow, ExpanderRow, NavigationRow, RadioRow, Row, RowInfo,
@@ -60,16 +64,24 @@ pub use rows::{
 pub use rune;
 pub use status::StatusPage;
 pub use style::{Accent, ButtonLayout, Preferences, Style};
-pub use window::{Sidebar, SidebarItem, Window};
+pub use widgets::{
+    Avatar, Carousel, CheckButton, Clamp, Container, Entry, Image, Label, LabelStyle, Menu,
+    MenuButton, ProgressBar, Raw, Separator, ShortcutLabel, Slider, Spinner, SplitButton, Switch,
+    TabBar, View, ViewSwitcher, Widget, hbox, vbox, wrap_box,
+};
+pub use window::{HeaderBar, Sidebar, SidebarItem, Window};
 
 /// Everything an app usually needs.
 pub mod prelude {
     #[cfg(feature = "gsettings")]
     pub use crate::gsettings::{Key, Settings};
     pub use crate::{
-        ActionRow, AlertDialog, App, Application, Button, ButtonRow, ButtonStyle, Choice, ComboRow,
-        EntryRow, Event, ExpanderRow, Handle, NavigationRow, Page, PreferencesGroup, RadioRow,
-        ResponseStyle, Row, Sidebar, SidebarItem, SliderRow, SpinRow, StatusPage, SwitchRow,
-        ToggleGroup, ViewCx, Window,
+        AboutDialog, ActionRow, AlertDialog, App, Application, Avatar, Button, ButtonRow,
+        ButtonStyle, Carousel, CheckButton, Choice, Clamp, ComboRow, Container, Dialog, Entry,
+        EntryRow, Event, ExpanderRow, Handle, HeaderBar, Image, Label, LabelStyle, Menu,
+        MenuButton, NavigationRow, Page, PreferencesGroup, ProgressBar, RadioRow, ResponseStyle,
+        Row, Separator, ShortcutLabel, ShortcutsDialog, Sidebar, SidebarItem, Slider, SliderRow,
+        SpinRow, Spinner, SplitButton, StatusPage, Switch, SwitchRow, TabBar, ToggleGroup, View,
+        ViewCx, ViewSwitcher, Widget, Window, hbox, vbox, wrap_box,
     };
 }

@@ -15,7 +15,12 @@ pub struct StatusPage<A> {
 impl<A: App> StatusPage<A> {
     /// A status page with a symbolic icon.
     pub fn new(icon: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { icon: icon.into(), title: title.into(), description: None, button: None }
+        Self {
+            icon: icon.into(),
+            title: title.into(),
+            description: None,
+            button: None,
+        }
     }
 
     /// Text under the title.
@@ -38,12 +43,26 @@ impl<A: App> StatusPage<A> {
         if let Some(description) = self.description {
             labels = labels.child(line(description).font(s.body()));
         }
-        let page = col().w_full().max_w(424.0).self_center().grow(1.0).center().gap(36.0);
+        let page = col()
+            .w_full()
+            .max_w(424.0)
+            .self_center()
+            .grow(1.0)
+            .center()
+            .gap(36.0);
         let page = page.px(12.0).py(36.0);
-        let page = page.child(symbolic(&self.icon, 128.0, s.dimmed())).child(labels);
+        let page = page
+            .child(symbolic(&self.icon, 128.0, s.dimmed()))
+            .child(labels);
         match self.button {
             Some(button) => page.child(button.build(b)),
             None => page,
         }
+    }
+}
+
+impl<A: App> crate::Widget<A> for StatusPage<A> {
+    fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        (*self).build(b)
     }
 }

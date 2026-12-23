@@ -16,12 +16,24 @@ pub struct Choice {
     pub id: String,
     /// What people read.
     pub label: String,
+    /// A symbolic icon to show instead of the label, in a [`ToggleGroup`].
+    pub icon: Option<String>,
 }
 
 impl Choice {
     /// An option with an id and a label.
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
-        Self { id: id.into(), label: label.into() }
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+        }
+    }
+
+    /// Shows a symbolic icon instead of the label, which becomes its tooltip.
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 }
 
@@ -40,16 +52,37 @@ pub(crate) fn switch(on: bool, s: &Style) -> El {
         .radius(10.0)
         .fill(Color::WHITE)
         .box_shadow(shadow(2.0, 4.0, 0.0, Color::BLACK.alpha(0.2)));
-    let e = row().key("switch").size(46.0, 26.0).px(3.0).py(3.0).radius(13.0).fill(track).a11y_hidden();
-    let e = if s.prefs.high_contrast { e.border(1.0, s.border()) } else { e };
-    if on { e.justify_end().child(knob) } else { e.child(knob) }
+    let e = row()
+        .key("switch")
+        .size(46.0, 26.0)
+        .px(3.0)
+        .py(3.0)
+        .radius(13.0)
+        .fill(track)
+        .a11y_hidden();
+    let e = if s.prefs.high_contrast {
+        e.border(1.0, s.border())
+    } else {
+        e
+    };
+    if on {
+        e.justify_end().child(knob)
+    } else {
+        e.child(knob)
+    }
 }
 
 /// The look of a radio button.
 pub(crate) fn radio(on: bool, s: &Style) -> El {
-    let e = row().key("radio").size(20.0, 20.0).radius(10.0).center().a11y_hidden();
+    let e = row()
+        .key("radio")
+        .size(20.0, 20.0)
+        .radius(10.0)
+        .center()
+        .a11y_hidden();
     if on {
-        e.fill(s.accent_bg).child(el().size(8.0, 8.0).radius(4.0).fill(s.accent_fg))
+        e.fill(s.accent_bg)
+            .child(el().size(8.0, 8.0).radius(4.0).fill(s.accent_fg))
     } else {
         e.border(2.0, s.trough())
     }
@@ -83,7 +116,11 @@ impl<A: App> Scale<A> {
         let at = ((self.value - self.range.0) / (self.range.1 - self.range.0)).clamp(0.0, 1.0);
         let at = if at.is_finite() { at as f32 } else { 0.0 };
         let bar = |key| {
-            let e = el().key(key).h(BAR).mt((HEIGHT - BAR) / 2.0).radius(BAR / 2.0);
+            let e = el()
+                .key(key)
+                .h(BAR)
+                .mt((HEIGHT - BAR) / 2.0)
+                .radius(BAR / 2.0);
             e.a11y_hidden()
         };
         let visual = el()
@@ -95,7 +132,12 @@ impl<A: App> Scale<A> {
                 GridTrack::new(0.0, (1.0 - at) * 2.0),
             ])
             .child(bar("trough").grid_place(0, 3, 0, 1).fill(s.trough()))
-            .child(bar("fill").grid_place(0, 2, 0, 1).mr(KNOB.0 / 2.0).fill(s.accent_bg))
+            .child(
+                bar("fill")
+                    .grid_place(0, 2, 0, 1)
+                    .mr(KNOB.0 / 2.0)
+                    .fill(s.accent_bg),
+            )
             .child(
                 el().key("knob")
                     .grid_place(1, 1, 0, 1)
@@ -113,6 +155,7 @@ impl<A: App> Scale<A> {
 }
 
 /// A drop-down: `trigger` opens a popover listing `choices`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn popup<A: App>(
     b: &mut Build<'_, A>,
     key: &str,
@@ -127,7 +170,11 @@ pub(crate) fn popup<A: App>(
     let toggle = key.to_owned();
     let select = Select::new(key)
         .label(label)
-        .options(choices.into_iter().map(|c| SelectOption::new(c.id, c.label)))
+        .options(
+            choices
+                .into_iter()
+                .map(|c| SelectOption::new(c.id, c.label)),
+        )
         .current(current)
         .open(b.ui.popup.as_deref() == Some(key))
         .disabled(!enabled)
@@ -145,10 +192,20 @@ pub(crate) fn popup<A: App>(
                 .min_h(32.0)
                 .px(12.0)
                 .radius(MENU_RADIUS)
-                .fill(if o.highlighted { s.tint(0.07) } else { Color::TRANSPARENT })
+                .fill(if o.highlighted {
+                    s.tint(0.07)
+                } else {
+                    Color::TRANSPARENT
+                })
                 .hover(s.tint(0.07))
                 .press(s.tint(0.16))
-                .child(text(o.label.to_owned()).font(s.body()).color(s.fg).grow(1.0).a11y_hidden())
+                .child(
+                    text(o.label.to_owned())
+                        .font(s.body())
+                        .color(s.fg)
+                        .grow(1.0)
+                        .a11y_hidden(),
+                )
                 .child(symbolic("object-select-symbolic", 16.0, check))
         })
         .on_toggle_tx(move |shell: &mut Shell<A>, _| {
@@ -162,7 +219,11 @@ pub(crate) fn popup<A: App>(
             shell.event(tx, |app, ev| on_select(app, id, ev));
         });
     select.build_with(&mut b.overlays, |rows| {
-        col().min_h(0.0).shrink().scroll(rune::ScrollSpec::default()).child(rows)
+        col()
+            .min_h(0.0)
+            .shrink()
+            .scroll(rune::ScrollSpec::default())
+            .child(rows)
     })
 }
 
@@ -215,23 +276,51 @@ impl<A: App> ToggleGroup<A> {
         let s = b.style;
         let on_select = self.on_select;
         let selected = self.active.as_deref();
-        let selected = self.choices.iter().position(|c| Some(c.id.as_str()) == selected);
-        let track = row().px(3.0).py(3.0).gap(3.0).radius(BUTTON_RADIUS).fill(s.tint(0.1));
-        let track = if s.prefs.high_contrast { track.border(1.0, s.border()) } else { track };
+        let selected = self
+            .choices
+            .iter()
+            .position(|c| Some(c.id.as_str()) == selected);
+        let icons: Vec<_> = self.choices.iter().map(|c| c.icon.clone()).collect();
+        let track = row()
+            .px(3.0)
+            .py(3.0)
+            .gap(3.0)
+            .radius(BUTTON_RADIUS)
+            .fill(s.tint(0.1));
+        let track = if s.prefs.high_contrast {
+            track.border(1.0, s.border())
+        } else {
+            track
+        };
         Segmented::new(self.key)
             .label(self.label)
             .selected_opt(selected)
             .disabled(!self.enabled)
             .container(track)
-            .items(self.choices.into_iter().map(|c| SegmentedItem::new(c.id, c.label)))
+            .items(
+                self.choices
+                    .into_iter()
+                    .map(|c| SegmentedItem::new(c.id, c.label)),
+            )
             .render_item(move |o| {
-                let e = row().center().min_h(28.0).px(14.0).radius(BUTTON_RADIUS - 3.0);
+                let e = row()
+                    .center()
+                    .min_h(28.0)
+                    .px(14.0)
+                    .radius(BUTTON_RADIUS - 3.0);
                 let e = if o.selected {
-                    e.fill(s.active_toggle_bg)
-                        .box_shadow(shadow(1.0, 3.0, 1.0, Color::BLACK.alpha(0.1)))
+                    e.fill(s.active_toggle_bg).box_shadow(shadow(
+                        1.0,
+                        3.0,
+                        1.0,
+                        Color::BLACK.alpha(0.1),
+                    ))
                 } else {
                     e.hover(s.tint(0.07)).press(s.tint(0.16))
                 };
+                if let Some(Some(icon)) = icons.get(o.index) {
+                    return e.child(symbolic(icon, 16.0, s.fg)).help(o.label.to_owned());
+                }
                 let label = text(o.label.to_owned()).font(s.heading()).color(s.fg);
                 e.child(label.align(Align::Center).a11y_hidden())
             })

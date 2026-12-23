@@ -123,11 +123,13 @@ impl Gallery {
                             })
                             .row(SwitchRow::new("bounce", "Bounce").enabled(self.animations)),
                     )
-                    .rows([("dynamic", "Dynamic"), ("fixed", "Fixed")].map(|(id, title)| {
-                        RadioRow::new(id, title)
-                            .active(self.mode == id)
-                            .on_activated(move |a: &mut Self, _| a.mode = id.into())
-                    })),
+                    .rows(
+                        [("dynamic", "Dynamic"), ("fixed", "Fixed")].map(|(id, title)| {
+                            RadioRow::new(id, title)
+                                .active(self.mode == id)
+                                .on_activated(move |a: &mut Self, _| a.mode = id.into())
+                        }),
+                    ),
             )
             .group(
                 PreferencesGroup::new().row(
@@ -141,8 +143,16 @@ impl Gallery {
 
 impl App for Gallery {
     fn preferences(&self, system: Preferences) -> Preferences {
-        let accent = if self.dark { Accent::Teal.color() } else { system.accent };
-        Preferences { dark: system.dark || self.dark, accent, ..system }
+        let accent = if self.dark {
+            Accent::Teal.color()
+        } else {
+            system.accent
+        };
+        Preferences {
+            dark: system.dark || self.dark,
+            accent,
+            ..system
+        }
     }
 
     fn view(&self, _: &ViewCx) -> Window<Self> {
@@ -179,7 +189,7 @@ impl App for Gallery {
             ])
             .selected(&self.page)
             .on_select(|a: &mut Self, id, _| a.page = id);
-        Window::new(page).sidebar(sidebar).dialog(dialog)
+        Window::new(page).sidebar(sidebar).alert(dialog)
     }
 }
 

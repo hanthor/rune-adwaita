@@ -1,0 +1,10 @@
+[package]
+name = "rune-blueprint"
+description = "Reads GTK user interface files: Blueprint (.blp) and GtkBuilder XML (.ui)"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+rust-version.workspace = true
+
+[dependencies]
+roxmltree = "0.21"

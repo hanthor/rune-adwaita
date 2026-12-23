@@ -42,7 +42,14 @@ impl ButtonStyle {
     pub(crate) fn paint(self, e: El, s: &Style) -> (El, Color) {
         let (fill, hover, press, fg) = self.colors(s);
         let e = e.fill(fill).hover(hover).press(press);
-        (if s.prefs.high_contrast { e.border(1.0, s.border()) } else { e }, fg)
+        (
+            if s.prefs.high_contrast {
+                e.border(1.0, s.border())
+            } else {
+                e
+            },
+            fg,
+        )
     }
 }
 
@@ -74,11 +81,7 @@ impl<A: App> Button<A> {
     }
 
     /// A flat icon button. `label` is its tooltip and accessible name.
-    pub fn icon(
-        key: impl Into<String>,
-        icon: impl Into<String>,
-        label: impl Into<String>,
-    ) -> Self {
+    pub fn icon(key: impl Into<String>, icon: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             icon: Some(icon.into()),
             show_label: false,
@@ -111,6 +114,11 @@ impl<A: App> Button<A> {
         self
     }
 
+    #[cfg(feature = "blueprint")]
+    pub(crate) fn set_icon(&mut self, icon: String) {
+        self.icon = Some(icon).filter(|i| !i.is_empty());
+    }
+
     pub(crate) fn build(self, b: &Build<'_, A>) -> El {
         let s = &b.style;
         let (px, py) = match (self.show_label, self.pill) {
@@ -118,21 +126,34 @@ impl<A: App> Button<A> {
             (_, true) => (32.0, 10.0),
             (true, false) => (17.0, 5.0),
         };
-        let e = row().key(self.key).center().gap(6.0).px(px).py(py).min_h(34.0).min_w(34.0);
+        let e = row()
+            .key(self.key)
+            .center()
+            .gap(6.0)
+            .px(px)
+            .py(py)
+            .min_h(34.0)
+            .min_w(34.0);
         let e = e.radius(if self.pill { 999.0 } else { BUTTON_RADIUS });
         let (mut e, fg) = self.style.paint(e, s);
         if let Some(name) = &self.icon {
             e = e.child(symbolic(name, 16.0, fg));
         }
         if self.show_label {
-            e = e.child(text(self.label.clone()).font(s.heading()).color(fg).a11y_hidden());
+            e = e.child(
+                text(self.label.clone())
+                    .font(s.heading())
+                    .color(fg)
+                    .a11y_hidden(),
+            );
         } else {
             e = e.help(self.label.clone());
         }
         let on_press = self.on_press;
         let e = e.role("button").label(self.label).disabled(!self.enabled);
         if self.enabled {
-            e.focusable(true).on_press(b.press(move |app, ev| on_press(app, ev)))
+            e.focusable(true)
+                .on_press(b.press(move |app, ev| on_press(app, ev)))
         } else {
             e.opacity(0.5)
         }

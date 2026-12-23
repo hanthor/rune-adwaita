@@ -10,11 +10,14 @@ rust-version.workspace = true
 name = "adw"
 
 [features]
-default = ["gsettings"]
+default = ["blueprint", "gsettings"]
+# Interfaces from Blueprint and GtkBuilder files.
+blueprint = ["dep:rune-blueprint"]
 # Rows that bind straight to a GSettings key (links GIO).
 gsettings = ["dep:gio"]
 
 [dependencies]
 gio = { version = "0.21", optional = true }
 rune = { workspace = true }
+rune-blueprint = { path = "../rune-blueprint", optional = true }
 rune-headless = { workspace = true }

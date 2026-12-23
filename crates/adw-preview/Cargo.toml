@@ -1,0 +1,10 @@
+[package]
+name = "adw-preview"
+description = "Shows Blueprint and GtkBuilder files with rune-adwaita, and reports what it can't show"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+rust-version.workspace = true
+
+[dependencies]
+adw = { package = "rune-adwaita", path = "../rune-adwaita", default-features = false, features = ["blueprint"] }
