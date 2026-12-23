@@ -19,7 +19,7 @@ macro_rules! pictures {
     };
 }
 pictures! {
-    "active-screen-edges" "edge-scroll" "hot-corner" "push-areas" "push-to-click-anywhere"
+    "active-screen-edges" "edge-scroll" "enter-keyboard-shortcut" "hot-corner" "push-areas" "push-to-click-anywhere"
     "scroll-2finger" "scroll-natural" "scroll-traditional" "tap-to-click" "touch-scroll-natural"
     "touch-scroll-traditional" "workspaces-primary-display" "workspaces-span-displays"
 }
@@ -64,6 +64,19 @@ fn framed(name: &'static str, margin: f32, b: &Build<'_, Tuna>) -> El {
                 .a11y_hidden(),
         ),
         None => frame,
+    }
+}
+
+/// A picture as it is.
+pub struct Plain(pub &'static str);
+
+impl Widget<Tuna> for Plain {
+    fn build(self: Box<Self>, _: &mut Build<'_, Tuna>) -> El {
+        let picture = load(self.0).map(|(pixels, (w, h))| {
+            let e = rune::el().size(w, h);
+            e.pixels_fit(&pixels, SurfaceFit::Fit).a11y_hidden()
+        });
+        row().w_full().center().children(picture)
     }
 }
 
@@ -227,6 +240,77 @@ pub fn info(key: &str, about: &str) -> MenuButton<Tuna> {
         Menu::new(),
     );
     menu.popover(Words(about.to_owned()))
+}
+
+/// Shows that a row can be moved.
+pub struct Handle;
+
+impl Widget<Tuna> for Handle {
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let dots = adw::icon::symbolic("list-drag-handle-symbolic", 16.0, b.style.fg);
+        dots.opacity(0.4)
+    }
+}
+
+/// The system's logo.
+pub struct Logo(pub Option<Pixels>);
+
+impl Widget<Tuna> for Logo {
+    fn build(self: Box<Self>, _: &mut Build<'_, Tuna>) -> El {
+        match &self.0 {
+            Some(logo) => {
+                let logo = rune::el()
+                    .size(192.0, 192.0)
+                    .pixels_fit(logo, SurfaceFit::Fit);
+                row().w_full().center().child(logo.label("System Logo"))
+            }
+            None => row(),
+        }
+    }
+}
+
+/// An icon in the colours its theme gives it.
+pub struct Colorful(pub String, pub f32);
+
+impl Widget<Tuna> for Colorful {
+    fn build(self: Box<Self>, _: &mut Build<'_, Tuna>) -> El {
+        thread_local!(static FOUND: RefCell<HashMap<(String, u32), Option<Pixels>>> = RefCell::default());
+        let Self(name, size) = *self;
+        let e = rune::el().size(size, size).a11y_hidden();
+        let find = |(name, size): &(String, u32)| {
+            let found = rune::image::themed_icon_rgba(&[name.as_str()], None, *size, 2);
+            let (w, h, rgba) = found.ok()??;
+            Some(Pixels::from_rgba(w, h, rgba))
+        };
+        let key = (name, size as u32);
+        let icon = FOUND.with_borrow_mut(|all| {
+            let found = all.entry(key).or_insert_with_key(find);
+            found.clone()
+        });
+        match &icon {
+            Some(icon) => e.pixels_fit(icon, SurfaceFit::Fit),
+            None => e,
+        }
+    }
+}
+
+/// A status page in a card.
+pub struct Tall(pub StatusPage<Tuna>, pub f32);
+
+impl Row<Tuna> for Tall {
+    fn info(&self) -> adw::RowInfo {
+        adw::RowInfo {
+            key: "empty".into(),
+            title: "".into(),
+            subtitle: None,
+            visible: true,
+        }
+    }
+
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let page = Box::new(self.0).build(b);
+        col().w_full().min_h(self.1).my(2.0).child(page)
+    }
 }
 
 /// Says that a list is empty.

@@ -66,8 +66,8 @@ pub use status::StatusPage;
 pub use style::{Accent, ButtonLayout, Preferences, Style};
 pub use widgets::{
     Avatar, Carousel, CheckButton, Clamp, Container, Entry, Image, Label, LabelStyle, Menu,
-    MenuButton, ProgressBar, Raw, Separator, ShortcutLabel, Slider, Spinner, SplitButton, Switch,
-    TabBar, View, ViewSwitcher, Widget, hbox, vbox, wrap_box,
+    MenuButton, Paragraph, ProgressBar, Raw, Separator, ShortcutLabel, Slider, SpinButton, Spinner,
+    SplitButton, Switch, TabBar, View, ViewSwitcher, Widget, hbox, vbox, wrap_box,
 };
 pub use window::{HeaderBar, Sidebar, SidebarItem, Window};
 
@@ -79,9 +79,10 @@ pub mod prelude {
         AboutDialog, ActionRow, AlertDialog, App, Application, Avatar, Button, ButtonRow,
         ButtonStyle, Carousel, CheckButton, Choice, Clamp, ComboRow, Container, Dialog, Entry,
         EntryRow, Event, ExpanderRow, Handle, HeaderBar, Image, Label, LabelStyle, Menu,
-        MenuButton, NavigationRow, Page, PreferencesGroup, ProgressBar, RadioRow, ResponseStyle,
-        Row, Separator, ShortcutLabel, ShortcutsDialog, Sidebar, SidebarItem, Slider, SliderRow,
-        SpinRow, Spinner, SplitButton, StatusPage, Switch, SwitchRow, TabBar, ToggleGroup, View,
-        ViewCx, ViewSwitcher, Widget, Window, hbox, vbox, wrap_box,
+        MenuButton, NavigationRow, Page, Paragraph, PreferencesGroup, ProgressBar, RadioRow,
+        ResponseStyle, Row, Separator, ShortcutLabel, ShortcutsDialog, Sidebar, SidebarItem,
+        Slider, SliderRow, SpinButton, SpinRow, Spinner, SplitButton, StatusPage, Switch,
+        SwitchRow, TabBar, ToggleGroup, View, ViewCx, ViewSwitcher, Widget, Window, hbox, vbox,
+        wrap_box,
     };
 }

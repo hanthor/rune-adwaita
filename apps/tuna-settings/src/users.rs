@@ -1,6 +1,12 @@
 //! The Users panel, on AccountsService.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::SystemTime;
+
+use adw::Build;
 use adw::prelude::*;
+use rune::El;
 
 use crate::Tuna;
 use crate::bus::{ACCOUNTS, Bus, Call, Object};
@@ -77,46 +83,167 @@ fn valid_login(login: &str) -> bool {
         && login.len() < 32
 }
 
+/// Someone's picture, or initials, with a button to change it.
+struct Face {
+    of: String,
+    name: String,
+    file: String,
+    size: f32,
+    edit: bool,
+}
+
+impl Face {
+    fn of(user: &Object<'_>, size: f32, edit: bool) -> Self {
+        Self {
+            of: user.path.to_owned(),
+            name: name(user),
+            file: user.string("IconFile"),
+            size,
+            edit,
+        }
+    }
+}
+
+/// The picture in a file. It is read again when the file changes.
+fn photo(file: &str, size: f32) -> Option<rune::Pixels> {
+    type Known = HashMap<(String, u32), (SystemTime, Option<rune::Pixels>)>;
+    thread_local!(static KNOWN: RefCell<Known> = RefCell::default());
+    let changed = std::fs::metadata(file).ok()?.modified().ok()?;
+    let read = || {
+        let bytes = std::fs::read(file).ok()?;
+        let px = size as u32 * 2;
+        let (w, h, rgba) = rune::raster_rgba_contain(&bytes, px, px, Default::default()).ok()?;
+        Some(rune::Pixels::from_rgba(w, h, rgba))
+    };
+    KNOWN.with_borrow_mut(|known| {
+        let key = (file.to_owned(), size as u32);
+        match known.get(&key) {
+            Some((when, picture)) if *when == changed => picture.clone(),
+            _ => {
+                let picture = read();
+                known.insert(key, (changed, picture.clone()));
+                picture
+            }
+        }
+    })
+}
+
+impl Widget<Tuna> for Face {
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let size = self.size;
+        let face = match photo(&self.file, size) {
+            Some(photo) => rune::el()
+                .size(size, size)
+                .radius(size / 2.0)
+                .pixels_fit(&photo, rune::SurfaceFit::Fill)
+                .a11y_hidden(),
+            None => Box::new(Avatar::new(size, self.name)).build(b),
+        };
+        if !self.edit {
+            return face;
+        }
+        let (choose, remove) = (self.of.clone(), self.of);
+        let button = |right: f32, top: bool, button: Button<Tuna>, b: &mut Build<'_, Tuna>| {
+            let button = Box::new(button.circular()).build(b);
+            let ring = rune::row().px(2.0).py(2.0).radius(19.0);
+            let ring = ring.fill(b.style.window_bg).child(button);
+            if top {
+                ring.pin(None, Some(0.0), Some(right), None)
+            } else {
+                ring.pin(None, None, Some(right), Some(0.0))
+            }
+        };
+        let edit = Button::icon("avatar-edit", "document-edit-symbolic", "Change Avatar")
+            .style(ButtonStyle::Regular)
+            .on_press(move |_: &mut Tuna, ev| {
+                let of = choose.clone();
+                let kinds = [("Pictures", &["png", "jpg", "jpeg", "webp", "gif"][..])];
+                ev.open_file("Select Image", &kinds, move |t: &mut Tuna, file, _| {
+                    // The service copies it.
+                    let call = set(&of, "SetIconFile").args((file.to_string_lossy().as_ref(),));
+                    t.bus.tell(call, "Couldn’t change the picture");
+                });
+            });
+        let mut face = rune::el()
+            .size(size, size)
+            .child(face)
+            .child(button(0.0, false, edit, b));
+        if !self.file.is_empty() && std::path::Path::new(&self.file).exists() {
+            let gone = Button::icon("avatar-remove", "user-trash-symbolic", "Remove Avatar")
+                .style(ButtonStyle::Destructive)
+                .on_press(move |t: &mut Tuna, _| {
+                    let call = set(&remove, "SetIconFile").args(("",));
+                    t.bus.tell(call, "Couldn’t remove the picture");
+                });
+            face = face.child(button(0.0, true, gone, b));
+        }
+        rune::row().w_full().center().child(face)
+    }
+}
+
 pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let Some(me) = me(&t.bus) else {
         let status = StatusPage::new("system-users-symbolic", "Accounts Can’t Be Changed")
             .description("The accounts service isn’t running, or doesn’t manage this account.");
         return Page::status("Users", status);
     };
-    let page = page.group(account(t, &me, true));
+    let page = account(t, &me, true, page);
     let mut others: Vec<_> = t
         .bus
         .objects(ACCOUNTS, USER)
         .filter(|u| u.path != me.path && !u.bool("SystemAccount"))
         .collect();
     others.sort_by_key(|u| name(u).to_lowercase());
+    let rows = others.iter().map(|user| {
+        let of = user.path.to_owned();
+        NavigationRow::new(format!("user-{}", user.path), name(user))
+            .prefix(Face::of(user, 32.0, false))
+            .on_activated(move |t: &mut Tuna, ev| {
+                t.users.open = Some(of.clone());
+                t.open("user", ev);
+            })
+    });
+    let rows: Vec<_> = rows.collect();
+    let page = if rows.is_empty() {
+        page
+    } else {
+        page.group(PreferencesGroup::new().title("Other Users").rows(rows))
+    };
     page.group(
-        PreferencesGroup::new()
-            .title("Other Users")
-            .rows(others.iter().map(|user| {
-                let of = user.path.to_owned();
-                NavigationRow::new(format!("user-{}", user.path), name(user))
-                    .subtitle(user.string("UserName"))
-                    .value(if is_admin(user) { "Administrator" } else { "" })
-                    .on_activated(move |t: &mut Tuna, _| t.users.open = Some(of.clone()))
-            }))
-            .row(
-                ButtonRow::new("user-add", "Add User…").on_activated(|t: &mut Tuna, _| {
-                    t.users.adding = Some(New::default());
-                }),
-            ),
+        PreferencesGroup::new().row(
+            ButtonRow::new("user-add", "Add User")
+                .end_icon("go-next-symbolic")
+                .on_activated(|t: &mut Tuna, _| t.users.adding = Some(New::default())),
+        ),
+    )
+}
+
+/// Someone else's account.
+pub fn other(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let open = t.users.open.as_deref();
+    let Some(user) = open.and_then(|of| t.bus.object(ACCOUNTS, of, USER)) else {
+        let status = StatusPage::new("system-users-symbolic", "No Such User");
+        return Page::status("User", status);
+    };
+    let of = user.path.to_owned();
+    let page = account(t, &user, false, page.title(name(&user)));
+    page.group(
+        PreferencesGroup::new().row(
+            ButtonRow::new("user-remove", "Remove User…")
+                .destructive()
+                .on_activated(move |t: &mut Tuna, _| t.users.removing = Some(of.clone())),
+        ),
     )
 }
 
 /// What can be changed about one account.
-fn account(t: &Tuna, user: &Object<'_>, own: bool) -> PreferencesGroup<Tuna> {
-    let (rename, password) = (user.path.to_owned(), user.path.to_owned());
-    let (admin, automatic) = (user.path.to_owned(), user.path.to_owned());
+fn account(t: &Tuna, user: &Object<'_>, own: bool, page: Page<Tuna>) -> Page<Tuna> {
+    let of = || user.path.to_owned();
+    let (rename, password, admin, automatic, speaks) = (of(), of(), of(), of(), of());
     let admins = t.bus.objects(ACCOUNTS, USER).filter(is_admin).count();
     let key = |name: &str| format!("{}-{name}", if own { "me" } else { "user" });
-    let group = PreferencesGroup::new();
-    let group = if own { group.title(name(user)) } else { group };
-    group
+    let language = user.string("Language");
+    let names = PreferencesGroup::new()
         .row(
             EntryRow::new(key("name"), "Name")
                 .text(name(user))
@@ -144,22 +271,45 @@ fn account(t: &Tuna, user: &Object<'_>, own: bool) -> PreferencesGroup<Tuna> {
         .row(
             SwitchRow::new(key("automatic"), "Automatic Login")
                 .active(user.bool("AutomaticLogin"))
+                .visible(user.bool("LocalAccount") || user.get::<bool>("LocalAccount").is_none())
+                .suffix(crate::art::info(
+                    &key("automatic"),
+                    "Automatic login opens the user account when the device starts, without \
+                     requiring authentication. Authentication is still required at other times, \
+                     such as when unlocking the screen.",
+                ))
                 .on_toggle(move |t: &mut Tuna, on, _| {
                     let call = set(&automatic, "SetAutomaticLogin").args((on,));
                     t.bus.tell(call, "Couldn’t change automatic login");
                 }),
-        )
+        );
+    let settings = PreferencesGroup::new()
         .row(
             SwitchRow::new(key("admin"), "Administrator")
-                .subtitle("Can add and remove users and change settings for everyone")
                 .active(is_admin(user))
                 // Without any, nobody could undo it.
-                .enabled(!(is_admin(user) && admins == 1))
+                .visible(!(is_admin(user) && admins == 1))
+                .suffix(crate::art::info(
+                    &key("admin"),
+                    "Administrators have extra abilities, including adding and removing users, \
+                     changing login settings, and removing software. Parental controls cannot be \
+                     applied to administrators.",
+                ))
                 .on_toggle(move |t: &mut Tuna, on, _| {
                     let call = set(&admin, "SetAccountType").args((i32::from(on),));
                     t.bus.tell(call, "Couldn’t change the account");
                 }),
         )
+        .row(
+            NavigationRow::new(key("language"), "Language")
+                .value(crate::system::language_name(t, &language))
+                .on_activated(move |t: &mut Tuna, _| {
+                    crate::system::pick_language(t, speaks.clone(), language.clone());
+                }),
+        );
+    page.group(PreferencesGroup::new().widget(Face::of(user, 120.0, true)))
+        .group(names)
+        .group(settings)
 }
 
 fn password_state(user: &Object<'_>) -> &'static str {
@@ -167,7 +317,7 @@ fn password_state(user: &Object<'_>) -> &'static str {
         (true, _) => "Account disabled",
         (_, Some(1)) => "To be set at next login",
         (_, Some(2)) => "None",
-        _ => "",
+        _ => "•••••",
     }
 }
 
@@ -176,21 +326,7 @@ pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
     if let Some(p) = &state.password {
         return Some(password_dialog(t, p));
     }
-    if let Some(new) = &state.adding {
-        return Some(add_dialog(t, new));
-    }
-    let user = t.bus.object(ACCOUNTS, state.open.as_deref()?, USER)?;
-    let of = user.path.to_owned();
-    let remove = PreferencesGroup::new().row(
-        ButtonRow::new("user-remove", "Remove User…")
-            .destructive()
-            .on_activated(move |t: &mut Tuna, _| t.users.removing = Some(of.clone())),
-    );
-    Some(
-        Dialog::preferences(name(&user), [account(t, &user, false), remove])
-            .size(460.0, 0.0)
-            .on_close(|t: &mut Tuna, _| t.users.open = None),
-    )
+    state.adding.as_ref().map(|new| add_dialog(t, new))
 }
 
 fn password_dialog(t: &Tuna, p: &Password) -> Dialog<Tuna> {
@@ -361,12 +497,13 @@ pub fn question(t: &Tuna) -> Option<AlertDialog<Tuna>> {
             .response("cancel", "Cancel", ResponseStyle::Default)
             .response("keep", "Keep Files", ResponseStyle::Default)
             .response("delete", "Delete Files", ResponseStyle::Destructive)
-            .on_response(move |t: &mut Tuna, answer, _| {
+            .on_response(move |t: &mut Tuna, answer, ev| {
                 t.users.removing = None;
                 if answer != "keep" && answer != "delete" {
                     return;
                 }
                 t.users.open = None;
+                t.open("users", ev);
                 let call = Call::new(ACCOUNTS, ROOT, MANAGER, "DeleteUser");
                 t.bus.tell(
                     call.args((uid, answer == "delete")),

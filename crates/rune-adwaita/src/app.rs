@@ -62,6 +62,11 @@ pub struct Event<'a> {
 }
 
 impl Event<'_> {
+    /// Closes the open menu or popover, from a button inside it.
+    pub fn close_popover(&mut self) {
+        self.ui.popup = None;
+    }
+
     /// Shows a toast for five seconds, after any already waiting.
     pub fn toast(&mut self, message: impl Into<String>) {
         self.ui.toasts.push_back(message.into());
@@ -205,6 +210,8 @@ impl<A: App> Shell<A> {
         cx.reduced_motion(style.prefs.reduced_motion);
         cx.foreground(style.fg);
         cx.focus_ring(2.0, -2.0, style.focus());
+        // As in GTK, Enter does what Space does.
+        cx.press_on_return();
         cx.titlebar_height(HEADER_HEIGHT);
         let (width, height) = cx.window_size();
         let search = self.ui.search_text().to_owned();
@@ -266,6 +273,11 @@ pub struct Build<'a, A> {
 }
 
 impl<A: App> Build<'_, A> {
+    /// How wide the window is.
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
     /// Turns an app handler into one Rune can call.
     pub fn press(
         &self,

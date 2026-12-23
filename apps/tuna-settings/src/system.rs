@@ -5,9 +5,9 @@ use std::process::Command;
 use adw::prelude::*;
 use gio::glib;
 
-use crate::bus::{ACCOUNTS, Call, HOSTNAME, LOCALE, TIMEDATE};
+use crate::bus::{ACCOUNTS, Call, HOSTNAME, LOCALE, PROPERTIES, SHELL, TIMEDATE};
 use crate::keys::{calendar, datetime, interface, updates};
-use crate::panels::{combo, group, id, switch};
+use crate::panels::{group, id, switch};
 use crate::picker::{Item, Picker};
 use crate::{Tuna, about, users};
 
@@ -25,6 +25,13 @@ pub struct State {
     pub languages: Vec<Item>,
     /// Whether people can log in with SSH, once known; none when there is no server.
     pub ssh: Option<bool>,
+    facts: about::Facts,
+    /// The version of GNOME Shell.
+    shell: String,
+    /// Whether the clock is being set.
+    clock: bool,
+    /// Where each time zone is, once it was read.
+    places: std::collections::HashMap<String, String>,
 }
 
 /// Runs a command away from the interface and passes on what it printed; none when it failed.
@@ -83,51 +90,62 @@ fn ssh_state(said: &str) -> Option<bool> {
 }
 
 pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let go = |id: &'static str, title: &str, about: &str| {
+    let go = |id: &'static str, icon: &str, title: &str, about: &str| {
         NavigationRow::new(format!("open-{id}"), title)
             .subtitle(about)
+            .icon(format!("org.gnome.Settings-{icon}-symbolic"))
             .on_activated(move |t: &mut Tuna, ev| t.open(id, ev))
     };
     page.group(
         PreferencesGroup::new()
-            .row(
-                go("region", "Region & Language", "System language and formats")
-                    .icon("preferences-desktop-locale-symbolic"),
-            )
-            .row(
-                go("datetime", "Date & Time", "Time zone and clock settings")
-                    .icon("preferences-system-time-symbolic"),
-            )
-            .row(
-                go("users", "Users", "Add and remove accounts, change password")
-                    .icon("system-users-symbolic"),
-            )
-            .row(
-                go(
-                    "updates",
-                    "Updates",
-                    "Look for new versions of apps and the system",
-                )
-                .icon("software-update-available-symbolic")
-                .visible(t.settings.has(updates::ENABLED)),
-            )
+            .row(go(
+                "region",
+                "region",
+                "Region & Language",
+                "System language and localization",
+            ))
+            .row(go(
+                "datetime",
+                "time",
+                "Date & Time",
+                "Time zone and clock settings",
+            ))
+            .row(go(
+                "users",
+                "users",
+                "Users",
+                "Add and remove accounts, change password",
+            ))
             .row(
                 go(
                     "remote-desktop",
+                    "remote-desktop",
                     "Remote Desktop",
-                    "See and use this screen from elsewhere",
+                    "Allow this device to be used remotely",
                 )
-                .icon("preferences-desktop-remote-desktop-symbolic")
                 .visible(t.settings.has(crate::keys::remote_desktop::ENABLED)),
             )
+            .row(go(
+                "secure-shell",
+                "secure-shell",
+                "Secure Shell",
+                "SSH network access",
+            ))
+            .row(go(
+                "about",
+                "about",
+                "About",
+                "Hardware details and software versions",
+            ))
             .row(
-                go("secure-shell", "Secure Shell", "SSH network access")
-                    .icon("network-server-symbolic")
-                    .visible(t.system.ssh.is_some()),
-            )
-            .row(
-                go("about", "About", "Hardware details and software versions")
-                    .icon("help-about-symbolic"),
+                go(
+                    "updates",
+                    "updates",
+                    "Software Updates",
+                    "Look for updates to apps and the system",
+                )
+                .icon("system-update-symbolic")
+                .visible(t.settings.has(updates::ENABLED)),
             ),
     )
 }
@@ -213,17 +231,6 @@ pub fn hostname(t: &Tuna) -> String {
         .unwrap_or_else(|| glib::host_name().to_string())
 }
 
-/// The name for people, or the network's.
-fn device_name(t: &Tuna) -> String {
-    let pretty = t
-        .bus
-        .object(HOSTNAME, HOST_PATH, HOST)
-        .map(|h| h.string("PrettyHostname"));
-    pretty
-        .filter(|h| !h.is_empty())
-        .unwrap_or_else(|| hostname(t))
-}
-
 /// A network name made of a name for people: letters, digits and single dashes.
 fn network_name(name: &str) -> String {
     let plain: String = name
@@ -242,51 +249,136 @@ fn network_name(name: &str) -> String {
     }
 }
 
+/// Changes what this computer is called, for people and on the network.
+pub fn rename(t: &mut Tuna, name: &str) {
+    let set = |method, name: &str| Call::new(HOSTNAME, HOST_PATH, HOST, method).args((name, true));
+    let network = network_name(name);
+    // One question for the password at a time.
+    t.bus.call(
+        set("SetPrettyHostname", name),
+        move |t, answer, ev| match answer {
+            Ok(_) => t.bus.tell(
+                set("SetStaticHostname", &network),
+                "Couldn’t change the network name",
+            ),
+            Err(_) => ev.toast("Couldn’t change the device name"),
+        },
+    );
+}
+
+/// Reads what the About page shows.
+pub fn enter_about(t: &mut Tuna) {
+    t.bus
+        .background(about::facts, |t, facts, _| t.system.facts = facts);
+    // The shell only answers this one, so it isn't followed.
+    let ask = Call::new(SHELL, "/org/gnome/Shell", PROPERTIES, "Get");
+    t.bus.call(
+        ask.args(("org.gnome.Shell", "ShellVersion")),
+        |t, answer, _| {
+            let version = answer.ok().and_then(|a| a.get::<(glib::Variant,)>());
+            t.system.shell = version.and_then(|(v,)| v.get()).unwrap_or_default();
+        },
+    );
+}
+
 pub fn about_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let facts = about::facts();
-    let can_rename = t.bus.object(HOSTNAME, HOST_PATH, HOST).is_some();
-    let name = device_name(t);
-    let device = EntryRow::new("device-name", "Device Name")
-        .text(name.clone())
-        .on_apply(|t: &mut Tuna, text, _| {
-            let set = |method, name: &str| {
-                Call::new(HOSTNAME, HOST_PATH, HOST, method).args((name, true))
-            };
-            let network = network_name(&text);
-            // One question for the password at a time.
-            t.bus.call(
-                set("SetPrettyHostname", &text),
-                move |t, answer, ev| match answer {
-                    Ok(_) => t.bus.tell(
-                        set("SetStaticHostname", &network),
-                        "Couldn’t change the network name",
-                    ),
-                    Err(_) => ev.toast("Couldn’t change the device name"),
-                },
-            );
-        });
-    let rows = facts
+    let host = t.bus.object(HOSTNAME, HOST_PATH, HOST);
+    let known = |name: &str| host.map(|h| h.string(name)).unwrap_or_default();
+    let about::Facts {
+        software,
+        hardware,
+        logo,
+    } = &t.system.facts;
+    let mut software = software.clone();
+    if !t.system.shell.is_empty() {
+        software.insert(0, ("GNOME Shell Version".into(), t.system.shell.clone()));
+    }
+    let mut add = |title: &str, value: String| {
+        if !value.is_empty() {
+            software.push((title.into(), value));
+        }
+    };
+    let kernel = [known("KernelName"), known("KernelRelease")];
+    if kernel.iter().all(|k| !k.is_empty()) {
+        add("Kernel Version", kernel.join(" "));
+    }
+    add("Firmware Version", known("FirmwareVersion"));
+    let mut hardware = hardware.clone();
+    let vendor = known("HardwareVendor");
+    let model = known("HardwareModel");
+    if !model.is_empty() {
+        let both = if model.starts_with(&vendor) {
+            model
+        } else {
+            format!("{vendor} {model}")
+        };
+        hardware.retain(|(title, _)| title != "Model");
+        hardware.insert(0, ("Model".into(), both));
+    }
+    let rows = |facts: &[(String, String)]| {
+        let row = |(title, value): &(String, String)| {
+            ActionRow::new(format!("about-{title}"), title.clone())
+                .subtitle(value.clone())
+                .property()
+        };
+        facts.iter().map(row).collect::<Vec<_>>()
+    };
+    let copied: Vec<_> = hardware
         .iter()
-        .filter(|(title, _)| !(can_rename && *title == "Device Name"))
-        .map(|(title, value)| {
-            ActionRow::new(format!("about-{title}"), *title).value(value.clone())
-        });
-    let copied: Vec<_> = facts
-        .iter()
+        .chain(&software)
         .map(|(title, value)| format!("{title}: {value}"))
         .collect();
-    let page = if can_rename {
-        page.group(PreferencesGroup::new().row(device))
-    } else {
-        page
-    };
-    page.group(PreferencesGroup::new().rows(rows))
-        .group(PreferencesGroup::new().row(
-            ButtonRow::new("copy-about", "Copy System Details").on_activated(move |_, ev| {
-                ev.tx.copy(copied.join("\n"));
-                ev.toast("Copied");
-            }),
-        ))
+    let donate = Button::new("donate", "Donate")
+        .style(ButtonStyle::Suggested)
+        .on_press(|t: &mut Tuna, _| {
+            let page = "https://donate.gnome.org/";
+            t.bus.run(vec!["gio".into(), "open".into(), page.into()]);
+        });
+    page.group(PreferencesGroup::new().widget(adw::vbox(0.0).child(crate::art::Logo(logo.clone()))))
+        .group(
+            PreferencesGroup::new().row(
+                ActionRow::new("support", "Support GNOME")
+                    .subtitle("GNOME needs your help. Please donate today.")
+                    .button(donate),
+            ),
+        )
+        .group(PreferencesGroup::new().row(crate::sharing::name_row(t)))
+        .group(group("Software Information").rows(rows(&software)))
+        .group(group("Hardware Information").rows(rows(&hardware)))
+        .group(
+            PreferencesGroup::new().row(
+                ButtonRow::new("copy-about", "Copy")
+                    .icon("edit-copy-symbolic")
+                    .on_activated(move |_, ev| {
+                        ev.tx.copy(copied.join("\n"));
+                        ev.toast("Details copied to clipboard");
+                    }),
+            ),
+        )
+}
+
+/// The day weeks begin with, from Sunday: the one chosen, or else the locale's.
+pub fn week_start(chosen: &str) -> i32 {
+    let days = [
+        "sunday",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+    ];
+    if let Some(day) = days.iter().position(|d| *d == chosen) {
+        return day as i32;
+    }
+    let mut ask = Command::new("locale");
+    ask.args(["first_weekday", "week-1stday"]);
+    let said = output(ask).unwrap_or_default();
+    let mut said = said.lines().map(|l| l.trim().parse::<i32>().unwrap_or(0));
+    let day = said.next().unwrap_or(1);
+    // The days are counted from this one, which is a Sunday or a Monday.
+    let from = i32::from(said.next() == Some(19_971_201));
+    (day - 1 + from).rem_euclid(7)
 }
 
 /// The languages that are installed, by their own names.
@@ -336,26 +428,53 @@ fn capital(text: &str) -> String {
         .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
-/// A locale's name, if it is installed; otherwise its code.
-fn language_name(t: &Tuna, locale: &str) -> String {
-    let plain = |l: &str| l.to_lowercase().replace("utf-8", "utf8");
-    let item = t
-        .system
-        .languages
-        .iter()
-        .find(|i| plain(&i.id) == plain(locale));
-    match item {
-        Some(i) if i.subtitle.is_empty() => i.title.clone(),
+/// The language's name, with its country if it is installed for more than one.
+pub fn language_name(t: &Tuna, locale: &str) -> String {
+    let all = &t.system.languages;
+    match installed(all, locale) {
+        Some(i)
+            if i.subtitle.is_empty() || all.iter().filter(|l| l.title == i.title).count() < 2 =>
+        {
+            i.title.clone()
+        }
         Some(i) => format!("{} ({})", i.title, i.subtitle),
         None if locale.is_empty() => "Unspecified".into(),
         None => locale.into(),
     }
 }
 
+/// The country whose formats a locale has.
+fn country_name(t: &Tuna, locale: &str) -> String {
+    match installed(&t.system.languages, locale) {
+        Some(i) if !i.subtitle.is_empty() => i.subtitle.clone(),
+        _ => language_name(t, locale),
+    }
+}
+
+fn installed<'a>(all: &'a [Item], locale: &str) -> Option<&'a Item> {
+    let plain = |l: &str| l.to_lowercase().replace("utf-8", "utf8");
+    all.iter().find(|i| plain(&i.id) == plain(locale))
+}
+
+/// Lets an account's language be chosen.
+pub fn pick_language(t: &mut Tuna, of: String, now: String) {
+    let items = t.system.languages.clone();
+    t.picker = Some(Picker::new("Language", items, now, move |t, id, ev| {
+        let call = Call::new(ACCOUNTS, of.as_str(), users::USER, "SetLanguage").args((id,));
+        t.bus.tell(call, "Couldn’t change the language");
+        ev.toast("It is used from the next login");
+    }));
+}
+
 fn system_locale(t: &Tuna, name: &str) -> Option<String> {
     let all: Vec<String> = t.bus.object(LOCALE, LOCALE_PATH, LOCALE1)?.get("Locale")?;
     all.iter()
         .find_map(|l| Some(l.strip_prefix(name)?.strip_prefix('=')?.to_owned()))
+}
+
+fn people(t: &Tuna) -> usize {
+    let all = t.bus.objects(ACCOUNTS, users::USER);
+    all.filter(|u| !u.bool("SystemAccount")).count()
 }
 
 /// Changes this account's language or formats.
@@ -365,6 +484,13 @@ fn mine(t: &mut Tuna, method: &'static str, locale: &str) {
     };
     let call = Call::new(ACCOUNTS, me.path, users::USER, method).args((locale,));
     t.bus.tell(call, "Couldn’t change the language");
+    if people(t) == 1 {
+        // The login screen follows its only user.
+        match method {
+            "SetLanguage" => self::locale(t, &["LANG"], locale),
+            _ => self::locale(t, &FORMATS, locale),
+        }
+    }
 }
 
 pub fn region(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -375,8 +501,13 @@ pub fn region(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let formats = of("FormatsLocale").unwrap_or_else(|| language.clone());
     let pick = |key: &str, title: &'static str, now: String, set: fn(&mut Tuna, String)| {
         let current = now.clone();
+        let shown = if title == "Formats" {
+            country_name(t, &now)
+        } else {
+            language_name(t, &now)
+        };
         NavigationRow::new(key, title)
-            .value(language_name(t, &now))
+            .value(shown)
             .on_activated(move |t: &mut Tuna, _| {
                 let items = t.system.languages.clone();
                 t.picker = Some(Picker::new(
@@ -390,48 +521,63 @@ pub fn region(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 ));
             })
     };
-    let page = page.group(
-        PreferencesGroup::new()
-            .title("Your Account")
-            .row(
-                pick("language", "Language", language, |t, id| {
-                    mine(t, "SetLanguage", &id)
-                })
-                .visible(me.is_some()),
-            )
-            .row(
-                pick("formats", "Formats", formats, |t, id| {
-                    mine(t, "SetFormatsLocale", &id)
-                })
-                .visible(me.is_some()),
-            )
-            .description(if me.is_some() {
-                ""
-            } else {
-                "The accounts service isn’t running."
-            }),
-    );
-    page.group(PreferencesGroup::new().title("Login Screen").row(pick(
-        "system-language",
-        "Language",
-        system.clone(),
-        |t, id| {
-            // The other settings, such as LC_TIME, are kept.
-            let old = t
-                .bus
-                .object(LOCALE, LOCALE_PATH, LOCALE1)
-                .and_then(|l| l.get::<Vec<String>>("Locale"));
-            let mut all: Vec<_> = old
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|l| !l.starts_with("LANG="))
-                .collect();
-            all.push(format!("LANG={id}"));
-            let call = Call::new(LOCALE, LOCALE_PATH, LOCALE1, "SetLocale").args((all, true));
-            t.bus
-                .tell(call, "Couldn’t change the login screen’s language");
-        },
-    )))
+    let page = page
+        .description(
+            "The language setting is used for interface text and web pages. Formats are used for \
+             numbers, dates, and currencies.",
+        )
+        .group(
+            group("Your Account")
+                .row(
+                    pick("language", "Language", language, |t, id| {
+                        mine(t, "SetLanguage", &id)
+                    })
+                    .enabled(me.is_some()),
+                )
+                .row(
+                    pick("formats", "Formats", formats, |t, id| {
+                        mine(t, "SetFormatsLocale", &id)
+                    })
+                    .enabled(me.is_some()),
+                ),
+        );
+    // With one account, the login screen follows it.
+    if people(t) == 1 && me.is_some() {
+        return page;
+    }
+    let time = system_locale(t, "LC_TIME").unwrap_or_else(|| system.clone());
+    page.group(
+        group("Login Screen")
+            .row(pick("system-language", "Language", system, |t, id| {
+                locale(t, &["LANG"], &id)
+            }))
+            .row(pick("system-formats", "Formats", time, |t, id| {
+                locale(t, &FORMATS, &id)
+            })),
+    )
+}
+
+/// What says how things are written, apart from the language.
+const FORMATS: [&str; 5] = [
+    "LC_TIME",
+    "LC_NUMERIC",
+    "LC_MONETARY",
+    "LC_MEASUREMENT",
+    "LC_PAPER",
+];
+
+/// Changes some of the system's locale; the rest is kept.
+fn locale(t: &mut Tuna, names: &[&str], to: &str) {
+    let old = t
+        .bus
+        .object(LOCALE, LOCALE_PATH, LOCALE1)
+        .and_then(|l| l.get::<Vec<String>>("Locale"));
+    let mut all = old.unwrap_or_default();
+    all.retain(|l| !names.iter().any(|n| l.split('=').next() == Some(n)));
+    all.extend(names.iter().map(|n| format!("{n}={to}")));
+    let call = Call::new(LOCALE, LOCALE_PATH, LOCALE1, "SetLocale").args((all, true));
+    t.bus
+        .tell(call, "Couldn’t change the login screen’s language");
 }
 
 /// The time zones and what is known by their name.
@@ -473,40 +619,78 @@ fn in_zone(zone: &str, unix: i64) -> Option<glib::DateTime> {
         .ok()
 }
 
-pub fn date_time(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+/// The country each time zone is in, by its name.
+fn places() -> std::collections::HashMap<String, String> {
+    let read = |name: &str| {
+        let path = format!("/usr/share/zoneinfo/{name}");
+        std::fs::read_to_string(path).unwrap_or_default()
+    };
+    let countries = read("iso3166.tab");
+    let countries: std::collections::HashMap<_, _> = countries
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .collect();
+    let zones = read("zone.tab");
+    let place = |line: &str| {
+        let mut parts = line.split('\t');
+        let country = countries.get(parts.next()?)?;
+        Some((parts.nth(1)?.to_owned(), (*country).to_owned()))
+    };
+    zones.lines().filter_map(place).collect()
+}
+
+/// Reads what the Date & Time page needs.
+pub fn enter_time(t: &mut Tuna) {
+    t.bus
+        .background(places, |t, found, _| t.system.places = found);
+}
+
+fn zone(t: &Tuna) -> String {
     let service = t.bus.object(TIMEDATE, TIME_PATH, TIME);
-    let zone = service.map(|s| s.string("Timezone")).unwrap_or_default();
+    service.map(|s| s.string("Timezone")).unwrap_or_default()
+}
+
+fn now(zone: &str) -> Option<glib::DateTime> {
+    in_zone(zone, glib::DateTime::now_utc().ok()?.to_unix())
+}
+
+pub fn date_time(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let s = &t.settings;
+    let service = t.bus.object(TIMEDATE, TIME_PATH, TIME);
+    let zone = zone(t);
     let ntp = service.is_some_and(|s| s.bool("NTP"));
     let can_ntp = service.is_some_and(|s| s.bool("CanNTP"));
-    let automatic =
-        t.settings.has(datetime::AUTOMATIC_ZONE) && t.settings.bool(datetime::AUTOMATIC_ZONE);
-    let unix = glib::DateTime::now_utc().map_or(0, |d| d.to_unix());
-    let now = in_zone(&zone, unix);
-    let write = |now: &Option<glib::DateTime>, format: &str| {
-        now.as_ref()
-            .and_then(|d| d.format(format).ok())
-            .map(String::from)
+    let automatic = s.has(datetime::AUTOMATIC_ZONE) && s.bool(datetime::AUTOMATIC_ZONE);
+    let now = now(&zone);
+    let write = |format: &str| {
+        let written = now.as_ref().and_then(|d| d.format(format).ok());
+        written
+            .map(|w| w.trim().replace("  ", " "))
             .unwrap_or_default()
     };
-    let set = |key: &str, title: &str, now: String, read: Read| {
-        let zone = zone.clone();
-        EntryRow::new(key, title)
-            .text(now)
-            .visible(service.is_some() && !ntp)
-            .on_apply(move |t: &mut Tuna, text, ev| {
-                let unix = glib::DateTime::now_utc().map_or(0, |d| d.to_unix());
-                let Some(new) =
-                    in_zone(&zone, unix).and_then(|now| read(&zone_of(&zone), &now, &text))
-                else {
-                    return ev.toast("That isn’t a date or time");
-                };
-                let call = Call::new(TIMEDATE, TIME_PATH, TIME, "SetTime");
-                let call = call.args((new.to_unix() * 1_000_000, false, true));
-                t.bus.tell(call, "Couldn’t set the clock");
-            })
+    let clock = interface::CLOCK_FORMAT;
+    let halves = s.has(clock) && s.string(clock) == "12h";
+    let date = write(if halves {
+        "%e %B %Y, %l:%M %p"
+    } else {
+        "%e %B %Y, %R"
+    });
+    let city = zone.rsplit('/').next().unwrap_or("").replace('_', " ");
+    let city = match t.system.places.get(&zone) {
+        Some(country) => format!("{city}, {country}"),
+        None => city,
     };
     let picked = zone.clone();
-    let offset = write(&now, "%Z (UTC%:z)");
+    let days = [
+        ("default", "Locale Default"),
+        ("monday", "Monday"),
+        ("tuesday", "Tuesday"),
+        ("wednesday", "Wednesday"),
+        ("thursday", "Thursday"),
+        ("friday", "Friday"),
+        ("saturday", "Saturday"),
+        ("sunday", "Sunday"),
+    ];
     page.group(
         PreferencesGroup::new()
             .row(
@@ -519,27 +703,24 @@ pub fn date_time(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                         t.bus.tell(call, "Couldn’t change how the clock is set");
                     }),
             )
-            .row(set(
-                "date",
-                "Date (Year-Month-Day)",
-                write(&now, "%Y-%m-%d"),
-                with_date,
-            ))
-            .row(set("time", "Time", write(&now, "%H:%M"), with_time)),
+            .row(
+                NavigationRow::new("clock", "Date & Time")
+                    .value(date)
+                    .enabled(service.is_some() && !ntp)
+                    .on_activated(|t: &mut Tuna, _| t.system.clock = true),
+            ),
     )
     .group(
         PreferencesGroup::new()
             .row(
                 SwitchRow::new(id(datetime::AUTOMATIC_ZONE), "Automatic Time Zone")
                     .subtitle("Requires location services enabled and internet access")
-                    .bind(&t.settings, datetime::AUTOMATIC_ZONE),
+                    .bind(s, datetime::AUTOMATIC_ZONE),
             )
             .row(
                 NavigationRow::new("time-zone", "Time Zone")
-                    .subtitle(offset)
-                    .value(zone.rsplit('/').next().unwrap_or("").replace('_', " "))
-                    .visible(service.is_some())
-                    .enabled(!automatic)
+                    .value(format!("{} ({city})", write("%Z")))
+                    .enabled(service.is_some() && !automatic)
                     .on_activated(move |t: &mut Tuna, _| {
                         t.picker = Some(Picker::new(
                             "Select Time Zone",
@@ -555,38 +736,128 @@ pub fn date_time(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             ),
     )
     .group(
-        group("Clock and Calendar")
-            .row(combo(
-                t,
-                interface::CLOCK_FORMAT,
-                "Time Format",
-                &[("24h", "24-hour"), ("12h", "AM / PM")],
-            ))
+        PreferencesGroup::new()
+            .row(
+                ActionRow::new("time-format", "Time Format")
+                    .visible(s.has(clock))
+                    .toggle_group(
+                        ToggleGroup::new(
+                            id(clock),
+                            "Time Format",
+                            [("24h", "24-hour"), ("12h", "AM / PM")],
+                        )
+                        .active(if halves { "12h" } else { "24h" })
+                        .enabled(s.is_writable(clock))
+                        .on_select(|t: &mut Tuna, to, ev| {
+                            t.set(ev, |s| s.set_string(interface::CLOCK_FORMAT, &to));
+                        }),
+                    ),
+            )
+            .row(
+                ComboRow::new(id(calendar::WEEK_START), "First Day of the Week", days)
+                    .bind(s, calendar::WEEK_START),
+            ),
+    )
+    .group(
+        group("Clock & Calendar")
+            .description("Control how the time and date is shown in the top bar")
             .row(switch(t, interface::CLOCK_WEEKDAY, "Week Day"))
             .row(switch(t, interface::CLOCK_DATE, "Date"))
             .row(switch(t, interface::CLOCK_SECONDS, "Seconds"))
-            .row(switch(t, calendar::WEEK_NUMBERS, "Week Numbers")),
+            .row(
+                switch(t, calendar::WEEK_NUMBERS, "Week Numbers")
+                    .subtitle("Shown in the dropdown calendar"),
+            ),
     )
 }
 
-/// Reads what was typed, given the time zone and the time now.
-type Read = fn(&glib::TimeZone, &glib::DateTime, &str) -> Option<glib::DateTime>;
+/// One of the parts of a date and time: year, month, day, hour and minute.
+type Parts = [i32; 5];
 
-fn with_date(zone: &glib::TimeZone, now: &glib::DateTime, text: &str) -> Option<glib::DateTime> {
-    let mut parts = text
-        .trim()
-        .splitn(3, ['-', '/', '.'])
-        .map(|p| p.trim().parse::<i32>().ok());
-    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
-    let (hour, minute) = (now.hour(), now.minute());
-    glib::DateTime::new(zone, y, m, d, hour, minute, now.seconds()).ok()
+fn parts(time: &glib::DateTime) -> Parts {
+    let (y, m, d) = time.ymd();
+    [y, m, d, time.hour(), time.minute()]
 }
 
-fn with_time(zone: &glib::TimeZone, now: &glib::DateTime, text: &str) -> Option<glib::DateTime> {
-    let hours = crate::displays::hours(text)?;
-    let minutes = (hours * 60.0).round() as i32;
-    let (y, m, d) = now.ymd();
-    glib::DateTime::new(zone, y, m, d, minutes / 60, minutes % 60, 0.0).ok()
+/// The time with one part changed. A day that the month doesn't have becomes its last.
+fn changed(
+    zone: &glib::TimeZone,
+    now: &glib::DateTime,
+    part: usize,
+    to: i32,
+) -> Option<glib::DateTime> {
+    let mut all = parts(now);
+    all[part] = to;
+    let [y, m, d, hour, minute] = all;
+    let seconds = if part < 3 { now.seconds() } else { 0.0 };
+    let last = (d - 3).max(1)..=d;
+    last.rev()
+        .find_map(|d| glib::DateTime::new(zone, y, m, d, hour, minute, seconds).ok())
+}
+
+fn set_clock(t: &mut Tuna, part: usize, to: i32) {
+    let zone = zone(t);
+    let Some(new) = now(&zone).and_then(|now| changed(&zone_of(&zone), &now, part, to)) else {
+        return;
+    };
+    let call = Call::new(TIMEDATE, TIME_PATH, TIME, "SetTime");
+    let call = call.args((new.to_unix() * 1_000_000, false, true));
+    t.bus.tell(call, "Couldn’t set the clock");
+}
+
+/// Sets the clock.
+pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
+    if !t.system.clock {
+        return None;
+    }
+    let [y, m, d, hour, minute] = parts(&now(&zone(t))?);
+    let number = |key: &str, title: &str, part: usize, now: i32, range: (i32, i32)| {
+        SpinRow::new(key, title, range.0.into(), range.1.into())
+            .value(now.into())
+            .on_change(move |t: &mut Tuna, to, _| set_clock(t, part, to as i32))
+    };
+    let months = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let months = (1..)
+        .zip(months)
+        .map(|(n, m)| Choice::new(n.to_string(), m));
+    let last = (28..=31)
+        .rev()
+        .find(|d| glib::DateTime::from_local(y, m, *d, 0, 0, 0.0).is_ok());
+    let groups = [
+        PreferencesGroup::new()
+            .row(number("clock-hour", "Hour", 3, hour, (0, 23)))
+            .row(number("clock-minute", "Minute", 4, minute, (0, 59))),
+        PreferencesGroup::new()
+            .row(number("clock-year", "Year", 0, y, (1970, 9999)))
+            .row(
+                ComboRow::new("clock-month", "Month", months)
+                    .selected(m.to_string())
+                    .on_select(|t: &mut Tuna, to, _| {
+                        if let Ok(to) = to.parse() {
+                            set_clock(t, 1, to);
+                        }
+                    }),
+            )
+            .row(number("clock-day", "Day", 2, d, (1, last.unwrap_or(31)))),
+    ];
+    Some(
+        Dialog::preferences("Date & Time", groups)
+            .size(360.0, 0.0)
+            .on_close(|t: &mut Tuna, _| t.system.clock = false),
+    )
 }
 
 #[cfg(test)]
@@ -610,21 +881,13 @@ mod tests {
     }
 
     #[test]
-    fn dates_are_checked() {
+    fn clock_parts() {
         let utc = zone_of("UTC");
-        let now = in_zone("UTC", 1_700_000_000).expect("a time");
-        assert_eq!(
-            with_date(&utc, &now, "2024-02-29").map(|d| d.ymd()),
-            Some((2024, 2, 29))
-        );
-        assert!(
-            with_date(&utc, &now, "2023-02-29").is_none()
-                && with_date(&utc, &now, "soon").is_none()
-        );
-        assert_eq!(
-            with_time(&utc, &now, "8:05 pm").map(|d| (d.hour(), d.minute())),
-            Some((20, 5))
-        );
+        let now = glib::DateTime::new(&utc, 2024, 1, 31, 8, 5, 9.0).expect("a time");
+        let to = |part, to| changed(&utc, &now, part, to).map(|d| parts(&d));
+        assert_eq!(to(1, 2), Some([2024, 2, 29, 8, 5]));
+        assert_eq!(to(3, 20), Some([2024, 1, 31, 20, 5]));
+        assert_eq!(to(1, 13), None);
     }
 
     #[test]

@@ -189,6 +189,7 @@ pub struct Label {
     dimmed: bool,
     align: Align,
     selectable: bool,
+    bold: Vec<std::ops::Range<usize>>,
 }
 
 impl Label {
@@ -200,6 +201,7 @@ impl Label {
             dimmed: false,
             align: Align::Start,
             selectable: false,
+            bold: Vec::new(),
         }
     }
 
@@ -221,6 +223,14 @@ impl Label {
         self
     }
 
+    /// Makes the first of these words in the text bold.
+    pub fn bold(mut self, words: &str) -> Self {
+        if let Some(at) = self.text.find(words) {
+            self.bold.push(at..at + words.len());
+        }
+        self
+    }
+
     /// Lets people select and copy it.
     pub fn selectable(mut self) -> Self {
         self.selectable = true;
@@ -233,6 +243,11 @@ impl<A: App> Widget<A> for Label {
         let s = &b.style;
         let color = if self.dimmed { s.dimmed() } else { s.fg };
         let e = text(self.text).font(s.label(self.style)).color(color);
+        let bold = self.bold.iter();
+        let e = e.spans(
+            bold.map(|r| rune::Span::new(r.start, r.end).weight(700.0))
+                .collect::<Vec<_>>(),
+        );
         let e = e.wrap().align(self.align);
         if self.selectable {
             e.selectable(true)
@@ -628,6 +643,12 @@ impl<A: App> Slider<A> {
     pub fn mark(mut self, value: f64, word: &str) -> Self {
         let word = Some(word.to_owned()).filter(|w| !w.is_empty());
         self.0.marks.push((value, word));
+        self
+    }
+
+    /// Leaves the bar empty, for values that don't add up from its start (`has-origin`).
+    pub fn unfilled(mut self) -> Self {
+        self.0.filled = false;
         self
     }
 
@@ -1432,7 +1453,8 @@ impl ShortcutLabel {
         keys
     }
 
-    pub(crate) fn text(accelerator: &str) -> String {
+    /// The keys in words: `Ctrl+Shift+Q`.
+    pub fn text(accelerator: &str) -> String {
         let all = accelerator
             .split_whitespace()
             .map(|a| Self::keys(a).join("+"));
@@ -1477,6 +1499,192 @@ impl ShortcutLabel {
 impl<A: App> Widget<A> for ShortcutLabel {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         self.draw(&b.style)
+    }
+}
+
+/// A whole number to step up and down, with the buttons above and below it
+/// (a vertical `GtkSpinButton`). Goes around at the ends.
+pub struct SpinButton<A> {
+    key: String,
+    label: String,
+    value: u32,
+    range: (u32, u32),
+    enabled: bool,
+    on_change: Callback<A, u32>,
+}
+
+impl<A: App> SpinButton<A> {
+    /// A number with an accessible `label`. `key` must be unique in the window.
+    pub fn new(
+        key: impl Into<String>,
+        label: impl Into<String>,
+        value: u32,
+        range: (u32, u32),
+    ) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            value,
+            range,
+            enabled: true,
+            on_change: Rc::new(|_, _, _| {}),
+        }
+    }
+
+    /// Whether it can be changed.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Runs `f` with every new number.
+    pub fn on_change(mut self, f: impl Fn(&mut A, u32, &mut Event<'_>) + 'static) -> Self {
+        self.on_change = Rc::new(f);
+        self
+    }
+}
+
+impl<A: App> Widget<A> for SpinButton<A> {
+    fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        let s = b.style;
+        // What it is in dims it already when that is off.
+        let live = self.enabled && b.enabled;
+        let (value, (low, high)) = (self.value, self.range);
+        let digits = high.to_string().len();
+        let set = {
+            let (key, f) = (self.key.clone(), self.on_change);
+            Rc::new(move |app: &mut A, to: i64, ev: &mut Event<'_>| {
+                ev.ui.edits.remove(&key);
+                let count = i64::from(high - low) + 1;
+                let to = low + (to - i64::from(low)).rem_euclid(count) as u32;
+                if to != value {
+                    f(app, to, ev);
+                }
+            })
+        };
+        let step = |icon: &str, what: &str, by: i64| {
+            let e = row()
+                .key(format!("{}-{}", self.key, what.to_lowercase()))
+                .w_full()
+                .h(34.0)
+                .center()
+                .role("button")
+                .label(format!("{what} {}", self.label))
+                .child(symbolic(icon, 16.0, s.fg));
+            if !live {
+                return e.disabled(true);
+            }
+            let set = set.clone();
+            e.hover(s.tint(0.07))
+                .press(s.tint(0.16))
+                .on_press(b.press(move |app, ev| set(app, i64::from(value) + by, ev)))
+        };
+        let shown = format!("{value:0digits$}");
+        let field = if live {
+            let (typed, stepped) = (set.clone(), set.clone());
+            entry(b, &self.key, &shown, None, move |app, text, ev| {
+                if let Ok(to) = text.trim().parse::<u32>() {
+                    typed(app, i64::from(to.clamp(low, high)), ev);
+                }
+            })
+            .label(self.label.clone())
+            .on_step(move |shell: &mut Shell<A>, by: i32, tx| {
+                shell.event(tx, |app, ev| {
+                    stepped(app, i64::from(value) + i64::from(by), ev)
+                });
+            })
+        } else {
+            text(shown).font(s.numeric())
+        };
+        let line = || el().w_full().h(1.0).fill(s.tint(0.02));
+        let field = row()
+            .w_full()
+            .h(30.0)
+            .center()
+            .child(field.w_full().align(Align::Center));
+        let e = col()
+            .w(s.sp(40.0))
+            .radius(BUTTON_RADIUS)
+            .clip_rounded(BUTTON_RADIUS)
+            .fill(s.tint(0.1));
+        e.child(step("value-increase-symbolic", "Increase", 1))
+            .child(line())
+            .child(field)
+            .child(line())
+            .child(step("value-decrease-symbolic", "Decrease", -1))
+            .opacity(if self.enabled { 1.0 } else { 0.5 })
+    }
+}
+
+/// Dimmed text of several lines, in which some words can be links.
+pub struct Paragraph<A> {
+    text: String,
+    links: Vec<(std::ops::Range<usize>, Action<A>)>,
+    centered: bool,
+}
+
+impl<A: App> Paragraph<A> {
+    /// Text without links.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            links: Vec::new(),
+            centered: false,
+        }
+    }
+
+    /// Makes the last of these words in the text a link, which runs `f`.
+    pub fn link(mut self, words: &str, f: impl Fn(&mut A, &mut Event<'_>) + 'static) -> Self {
+        if let Some(at) = self.text.rfind(words) {
+            self.links.push((at..at + words.len(), Rc::new(f)));
+        }
+        self
+    }
+
+    /// Centers the lines.
+    pub fn centered(mut self) -> Self {
+        self.centered = true;
+        self
+    }
+}
+
+impl<A: App> Widget<A> for Paragraph<A> {
+    fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        let s = b.style;
+        let color = s.accent.alpha(s.dimmed().a);
+        let spans: Vec<_> = self
+            .links
+            .iter()
+            .map(|(r, _)| rune::Span::new(r.start, r.end).color(color))
+            .collect();
+        let mut e = text(self.text);
+        for (i, (range, _)) in self.links.iter().enumerate() {
+            let under = rune::TextDecoration::underline(range.start..range.end).color(color);
+            e = e
+                .link(rune::Link::new(range.clone(), i.to_string()))
+                .text_decoration(under);
+        }
+        let e = e
+            .spans(spans)
+            .font(s.paragraph())
+            .color(s.dimmed())
+            .w_full()
+            .wrap();
+        let e = if self.centered {
+            e.align(Align::Center)
+        } else {
+            e
+        };
+        let (enabled, actions) = (b.enabled, self.links);
+        if actions.is_empty() {
+            return e;
+        }
+        e.on_link(move |shell: &mut Shell<A>, id: &str, tx| {
+            let found = id.parse().ok().and_then(|i: usize| actions.get(i));
+            if let Some((_, f)) = found.filter(|_| enabled) {
+                shell.event(tx, |app, ev| f(app, ev));
+            }
+        })
     }
 }
 

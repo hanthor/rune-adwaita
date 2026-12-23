@@ -1,6 +1,6 @@
 //! Sharing files and media with others on the network.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use adw::prelude::*;
 use gio::glib;
@@ -10,6 +10,8 @@ use crate::bus::{Call, HOSTNAME, SHARING};
 use crate::keys::file_sharing;
 use crate::panels::{group, open};
 
+const HOST: &str = "org.freedesktop.hostname1";
+const HOST_PATH: &str = "/org/freedesktop/hostname1";
 const PATH: &str = "/org/gnome/SettingsDaemon/Sharing";
 pub const DAEMON: &str = "org.gnome.SettingsDaemon.Sharing";
 const FILES: &str = "gnome-user-share-webdav";
@@ -22,7 +24,15 @@ pub struct State {
     /// The folders whose media are shared, once read.
     folders: Vec<String>,
     /// The networks each service may be used on: ids and names.
-    networks: Vec<(&'static str, Vec<(String, String)>)>,
+    networks: Vec<(&'static str, Vec<Network>)>,
+}
+
+/// A network a service may be used on.
+struct Network {
+    id: String,
+    name: String,
+    /// As NetworkManager calls it.
+    kind: String,
 }
 
 /// The networks a service is shared on, kept by gnome-settings-daemon.
@@ -55,7 +65,7 @@ fn list(t: &Tuna) {
             let all = all
                 .into_iter()
                 .flatten()
-                .map(|(id, name, _)| (id, name))
+                .map(|(id, name, kind)| Network { id, name, kind })
                 .collect();
             t.sharing.networks.push((service, all));
         });
@@ -69,35 +79,54 @@ fn installed(program: &str) -> bool {
 }
 
 pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let on = |service| if is_on(t, service) { "On" } else { "Off" };
-    let host = t.bus.object(
-        HOSTNAME,
-        "/org/freedesktop/hostname1",
-        "org.freedesktop.hostname1",
-    );
-    let name = host.map(|h| (h.string("PrettyHostname"), h.string("Hostname")));
-    let name = name.map(|(pretty, plain)| if pretty.is_empty() { plain } else { pretty });
+    let on = |service| {
+        let some = t.sharing.networks.iter();
+        let some = some.filter(|n| n.0 == service).any(|n| !n.1.is_empty());
+        match (is_on(t, service), some) {
+            (true, _) => "Active",
+            // Allowed on another network.
+            (_, true) => "Enabled",
+            _ => "Off",
+        }
+    };
+    let space = adw::Raw(rune::el().h(6.0));
     page.group(
-        PreferencesGroup::new().row(
-            NavigationRow::new("sharing-name", "Device Name")
-                .value(name.unwrap_or_default())
-                .on_activated(|t: &mut Tuna, ev| t.open("about", ev)),
-        ),
+        PreferencesGroup::new()
+            .row(name_row(t).autofocus())
+            .widget(space),
     )
     .group(
         PreferencesGroup::new()
             .row(
                 open("file-sharing")
+                    .icon("folder-remote-symbolic")
                     .subtitle("Share files with other devices on the current network")
                     .value(on(FILES)),
             )
             .row(
                 open("media-sharing")
+                    .icon("applications-multimedia-symbolic")
                     .subtitle("Stream music, photos and videos to devices on the current network")
+                    .visible(installed("rygel"))
                     .value(on(MEDIA)),
-            )
-            .row(open("secure-shell").subtitle("Sign in to this computer from another")),
+            ),
     )
+}
+
+/// What this computer calls itself, for people.
+pub fn device_name(t: &Tuna) -> String {
+    let host = t.bus.object(HOSTNAME, HOST_PATH, HOST);
+    let name = host.map(|h| (h.string("PrettyHostname"), h.string("Hostname")));
+    name.map(|(pretty, plain)| if pretty.is_empty() { plain } else { pretty })
+        .unwrap_or_default()
+}
+
+/// The field to rename this computer.
+pub fn name_row(t: &Tuna) -> EntryRow<Tuna> {
+    EntryRow::new("host-name", "Device Name")
+        .text(device_name(t))
+        .enabled(t.bus.object(HOSTNAME, HOST_PATH, HOST).is_some())
+        .on_apply(|t: &mut Tuna, name, _| crate::system::rename(t, &name))
 }
 
 /// The network in use, if it is one things may be shared on.
@@ -134,103 +163,105 @@ fn set_shared(t: &Tuna, service: &'static str, network: Option<&str>) {
     });
 }
 
-/// The switch of a service, and the other networks it is used on.
+/// The switch of a service, and the networks it is used on.
 fn service(
     t: &Tuna,
     service: &'static str,
     title: &str,
-    program: &str,
-    package: &str,
-) -> [PreferencesGroup<Tuna>; 2] {
+    there: bool,
+) -> (SwitchRow<Tuna>, PreferencesGroup<Tuna>) {
     let current = current(t);
-    let there = installed(program);
-    let about = match &current {
-        _ if !there => format!("Needs {package}, which isn’t installed."),
-        Some((_, name)) => format!("On the network “{name}”"),
-        None => "Not possible on the current network".into(),
-    };
     let id = current.as_ref().map(|c| c.0.clone());
-    let used = id.clone();
-    let switch = SwitchRow::new(format!("share-{service}"), title)
-        .subtitle(about)
-        .active(is_on(t, service))
-        .enabled(there && id.is_some())
-        .on_toggle(move |t: &mut Tuna, on, _| {
-            set_shared(t, service, used.as_deref().filter(|_| !on))
-        });
-    let all = t
-        .sharing
-        .networks
-        .iter()
-        .filter(|n| n.0 == service)
-        .flat_map(|n| &n.1);
+    let on = is_on(t, service);
+    let toggle = |key: String, title: String| {
+        let used = id.clone();
+        SwitchRow::new(key, title)
+            .active(on)
+            .enabled(there && used.is_some())
+            .on_toggle(move |t: &mut Tuna, on, _| {
+                set_shared(t, service, used.as_deref().filter(|_| !on))
+            })
+    };
+    let all = t.sharing.networks.iter().filter(|n| n.0 == service);
     let others = all
-        .filter(|(network, _)| Some(network) != id.as_ref())
-        .map(|(network, name)| {
-            let network = network.clone();
+        .flat_map(|n| &n.1)
+        .filter(|n| Some(&n.id) != id.as_ref())
+        .map(|n| {
+            let network = n.id.clone();
             let remove = Button::icon(
                 format!("unshare-{network}"),
                 "edit-delete-symbolic",
-                "Stop Sharing",
+                "Remove Network",
             )
-            .style(ButtonStyle::Flat)
             .on_press(move |t: &mut Tuna, _| set_shared(t, service, Some(&network)));
-            ActionRow::new(format!("shared-{name}"), name.clone()).button(remove)
+            ActionRow::new(format!("shared-{}", n.name), n.name.clone())
+                .icon(match n.kind.as_str() {
+                    "802-11-wireless" => "network-wireless-offline-symbolic",
+                    "802-3-ethernet" => "network-wired-disconnected-symbolic",
+                    _ => "network-wired-symbolic",
+                })
+                .button(remove)
         });
-    let others: Vec<_> = others.collect();
-    let mut networks = PreferencesGroup::new();
-    if !others.is_empty() {
-        networks = networks.title("Also Shared On").rows(others);
-    }
-    [PreferencesGroup::new().row(switch), networks]
+    let daemon = t.bus.object(SHARING, PATH, DAEMON);
+    let kind = daemon.map(|d| d.string("CarrierType"));
+    let here = current.as_ref().map(|(_, name)| {
+        toggle(format!("share-{service}-here"), name.clone()).icon(match kind.as_deref() {
+            Some("802-11-wireless") => "network-wireless-signal-excellent-symbolic",
+            _ => "network-wired-symbolic",
+        })
+    });
+    let networks = group("Networks")
+        .placeholder("No networks available for sharing")
+        .rows(here)
+        .rows(others);
+    (toggle(format!("share-{service}"), title.into()), networks)
 }
 
 pub fn files(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let [switch, networks] = service(
-        t,
-        FILES,
-        "File Sharing",
-        "gnome-user-share-webdav",
-        "gnome-user-share",
-    );
-    let host = glib::host_name();
-    let address = format!("dav://{host}.local");
+    let there = installed("gnome-user-share-webdav");
+    let (switch, networks) = service(t, FILES, "File Sharing", there);
+    // Avahi tells others on the network this name.
+    let found = Path::new("/run/avahi-daemon").exists();
+    let host = crate::system::hostname(t);
+    let address = format!("dav://{host}{}", if found { ".local" } else { "" });
     let copied = address.clone();
-    let copy = Button::icon("share-copy", "edit-copy-symbolic", "Copy")
-        .style(ButtonStyle::Flat)
-        .on_press(move |_: &mut Tuna, ev| {
+    let copy = Button::icon("share-copy", "edit-copy-symbolic", "Copy").on_press(
+        move |_: &mut Tuna, ev| {
             ev.tx.copy(copied.clone());
-            ev.toast("Copied");
-        });
-    let public = glib::user_special_dir(glib::UserDirectory::PublicShare);
-    let mut switch = switch.row(
-        ActionRow::new("share-address", "Address")
-            .subtitle(address)
-            .button(copy),
+            ev.toast("Address copied to clipboard");
+        },
     );
-    if let Some(folder) = public {
-        switch = switch.row(
-            NavigationRow::new("share-folder", "Open Public Folder")
-                .subtitle("What is in it is shared")
-                .external()
-                .on_activated(move |t: &mut Tuna, _| {
-                    t.bus.run(vec![
-                        "gio".into(),
-                        "open".into(),
-                        folder.to_string_lossy().into_owned(),
-                    ]);
-                }),
-        );
-    }
+    let public = glib::user_special_dir(glib::UserDirectory::PublicShare);
+    let folder = public.unwrap_or_else(|| glib::home_dir().join("Public"));
+    let folder = {
+        ButtonRow::new("share-folder", "Open Public Folder")
+            .end_icon("external-link-symbolic")
+            .on_activated(move |t: &mut Tuna, _| {
+                let folder = folder.to_string_lossy().into_owned();
+                t.bus.run(vec!["gio".into(), "open".into(), folder]);
+            })
+    };
     let key = file_sharing::PASSWORD;
     let locked = t.settings.string(key) == "always";
+    let password = &t.sharing.password;
+    // Never read: only its digest is kept.
+    let shown = if password.is_empty() {
+        "password"
+    } else {
+        password
+    };
     let security = group("Security")
-        .description("People sign in as “guest”.")
         .row(
             SwitchRow::new("share-password-on", "Require Password")
                 .active(locked)
                 .visible(t.settings.has(key))
                 .enabled(t.settings.is_writable(key))
+                .suffix(crate::art::info(
+                    "share-password",
+                    "Password is required on devices that want to access shared content. People \
+                     sign in as “guest”.\nIt may still be possible for devices on this network \
+                     to see what content is being shared.",
+                ))
                 .on_toggle(move |t: &mut Tuna, on, ev| {
                     t.set(ev, |s| {
                         s.set_string(key, if on { "always" } else { "never" })
@@ -238,27 +269,44 @@ pub fn files(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 }),
         )
         .row(
-            EntryRow::new("share-password", "New Password")
+            EntryRow::new("share-password", "Password")
                 .secret()
                 .enabled(locked)
-                .text(t.sharing.password.clone())
-                .on_change(|t: &mut Tuna, text, _| t.sharing.password = text),
-        )
-        .row(
-            ButtonRow::new("share-password-set", "Set Password")
-                .enabled(locked && !t.sharing.password.is_empty())
-                .on_activated(|t: &mut Tuna, ev| {
-                    let password = std::mem::take(&mut t.sharing.password);
-                    let file = glib::user_config_dir().join("user-share/passwd");
-                    let saved = write_private(&file, &digest(&password));
-                    ev.toast(if saved.is_ok() {
-                        "Password set"
-                    } else {
-                        "Couldn’t save the password"
-                    });
+                .text(shown)
+                .on_apply(|t: &mut Tuna, password, ev| {
+                    let file = password_file();
+                    if password.is_empty() || write_private(&file, &digest(&password)).is_err() {
+                        return ev.toast("Couldn’t save the password");
+                    }
+                    t.sharing.password = password;
                 }),
         );
-    page.group(switch).group(security).group(networks)
+    let missing = if there {
+        ""
+    } else {
+        "Needs gnome-user-share, which isn’t installed."
+    };
+    let about = format!(
+        "File sharing allows sharing the Public folder with other devices on the current \
+         network. This device will be visible as “{}”.",
+        device_name(t)
+    );
+    page.description(about)
+        .group(
+            PreferencesGroup::new().row(switch.subtitle(missing)).row(
+                ActionRow::new("share-address", "File Sharing Address")
+                    .subtitle(address)
+                    .property()
+                    .button(copy),
+            ),
+        )
+        .group(PreferencesGroup::new().row(folder))
+        .group(security)
+        .group(networks)
+}
+
+fn password_file() -> PathBuf {
+    glib::user_config_dir().join("user-share/passwd")
 }
 
 /// The password as Apache wants it: a digest made with these exact words.
@@ -287,7 +335,12 @@ fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
 }
 
 pub fn media(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let [switch, networks] = service(t, MEDIA, "Media Sharing", "rygel", "Rygel");
+    let (switch, networks) = service(t, MEDIA, "Media Sharing", installed("rygel"));
+    let switch = PreferencesGroup::new().row(switch);
+    let page = page.description(
+        "Media sharing allows streaming pictures, music and video to DLNA enabled devices on the \
+         current network.",
+    );
     let rows = t.sharing.folders.iter().enumerate().map(|(i, folder)| {
         let (title, about) = match folder.as_str() {
             "@MUSIC@" => ("Music".into(), String::new()),

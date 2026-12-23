@@ -9,13 +9,13 @@ use adw::Build;
 use adw::prelude::*;
 use gio::glib;
 use gio::{DesktopAppInfo, prelude::*};
-use rune::{El, Pixels, SurfaceFit, el};
+use rune::{El, Pixels, SurfaceFit, el, row, text};
 
 use crate::Tuna;
 use crate::bus::{Call, PERMISSIONS};
 use crate::keys::{
-    app_menu, extensions, indexing, media, notifications, restore, screenshot, search_providers,
-    tuna_search,
+    app_menu, extensions, indexing, location, media, notifications, privacy, restore, screenshot,
+    search_providers, tuna_search,
 };
 use crate::panels::{group, id, switch};
 
@@ -58,8 +58,10 @@ struct Details {
     of: String,
     /// What the sandbox always allows.
     fixed: Vec<(&'static str, &'static str)>,
-    /// Types it opens by default: id and name.
+    /// Types it is offered for: id and name.
     types: Vec<(String, String)>,
+    /// Whether what its sandbox allows is known.
+    boxed: bool,
     /// Bytes of the app, its data and its cache.
     sizes: Option<[u64; 3]>,
 }
@@ -115,10 +117,8 @@ fn icon(names: &[String]) -> Option<Icon> {
     for name in names {
         let symbol = format!("{}-symbolic", name.trim_end_matches("-symbolic"));
         let found = themed(name);
-        if found.is_none() || found == themed(&symbol) {
-            if adw::icon::lookup(&symbol).is_some() {
-                return Some(Icon::Symbol(symbol));
-            }
+        if (found.is_none() || found == themed(&symbol)) && adw::icon::lookup(&symbol).is_some() {
+            return Some(Icon::Symbol(symbol));
         }
         if let Some(found) = found {
             return pixels(found);
@@ -208,6 +208,9 @@ pub fn enter(t: &mut Tuna) {
     t.bus.background(load, |t, (apps, providers), _| {
         t.apps.apps = apps;
         t.apps.providers = providers;
+        if t.panel.id == "app-details" && t.apps.details.of != t.apps.open {
+            look_up(t);
+        }
     });
     if t.panel.id == "search-locations" {
         t.bus
@@ -270,6 +273,13 @@ const ASKED: [Asked; 8] = [
         "no",
     ),
     (
+        ("gnome", "shortcuts-inhibitor"),
+        "Inhibit Shortcuts",
+        "Block standard keyboard shortcuts",
+        &["GRANTED"],
+        "DENIED",
+    ),
+    (
         ("devices", "camera"),
         "Camera",
         "Take pictures with the camera",
@@ -289,13 +299,6 @@ const ASKED: [Asked; 8] = [
         "Access device location data",
         &["EXACT", "0"],
         "NONE",
-    ),
-    (
-        ("gnome", "shortcuts-inhibitor"),
-        "Inhibit Shortcuts",
-        "Block standard keyboard shortcuts",
-        &["GRANTED"],
-        "DENIED",
     ),
 ];
 
@@ -339,21 +342,26 @@ fn details(app: &App) -> Details {
     let desktop = format!("{}.desktop", app.id);
     if let Some(info) = DesktopAppInfo::new(&desktop) {
         for kind in info.supported_types() {
-            let opener = gio::AppInfo::default_for_type(&kind, false).and_then(|a| a.id());
-            if opener.as_deref() == Some(&desktop) {
-                let name = match kind.strip_prefix("x-scheme-handler/") {
-                    Some(scheme) => format!("{scheme}:"),
-                    None => gio::content_type_get_description(&kind).into(),
-                };
-                found.types.push((kind.into(), name));
+            let openers = gio::AppInfo::recommended_for_type(&kind);
+            let known = found.types.iter().any(|(k, _)| *k == *kind);
+            if known || !openers.iter().any(|a| a.id().as_deref() == Some(&desktop)) {
+                continue;
             }
+            let name = match kind.strip_prefix("x-scheme-handler/") {
+                Some("http") => "Web Links".into(),
+                Some("https") => "Secure Web Links".into(),
+                Some("mailto") => "Email Links".into(),
+                Some(scheme) => format!("{scheme}:"),
+                None => gio::content_type_get_description(&kind).into(),
+            };
+            found.types.push((kind.into(), name));
         }
         found.types.sort_by_key(|(_, name)| name.to_lowercase());
     }
     if let Some(flatpak) = &app.flatpak {
-        found.fixed = run(&["info", "-m", flatpak])
-            .map(|m| fixed(&m))
-            .unwrap_or_default();
+        let metadata = run(&["info", "-m", flatpak]);
+        found.boxed = metadata.is_some();
+        found.fixed = metadata.map(|m| fixed(&m)).unwrap_or_default();
         let app = run(&["info", "-s", flatpak])
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0);
@@ -454,6 +462,11 @@ impl Tuna {
     /// The app whose page is open.
     fn app(&self) -> Option<&App> {
         self.apps.apps.iter().find(|a| a.id == self.apps.open)
+    }
+
+    /// Opens the page of an app by its id.
+    pub fn start_with_app(&mut self, id: &str) {
+        self.apps.open = id.to_owned();
     }
 
     /// Every app's id and name.
@@ -718,32 +731,107 @@ pub fn permitted(t: &Tuna, table: (&'static str, &'static str), on: bool) -> Vec
     t.apps.apps.iter().filter_map(row).collect()
 }
 
+/// Apps that nobody expects to be limited.
+const PART_OF_GNOME: [&str; 6] = [
+    "org.gnome.Settings",
+    "org.gnome.Nautilus",
+    "org.gnome.DiskUtility",
+    "org.gnome.Tour",
+    "org.gnome.baobab",
+    "org.gnome.Yelp",
+];
+
+/// Says that an app isn't limited.
+struct NotSandboxed;
+
+impl Widget<Tuna> for NotSandboxed {
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let s = b.style;
+        let words = text("App is not sandboxed").font(s.heading());
+        let about = crate::art::info(
+            "app-sandbox",
+            "App settings cannot be fully enforced for apps which are not sandboxed. These apps \
+             may use permissions which are not shown.",
+        );
+        let about = Box::new(about).build(b);
+        row()
+            .key("app-not-sandboxed")
+            .role("status")
+            .w_full()
+            .h(42.0)
+            .center()
+            .fill(s.banner_bg())
+            .child(words)
+            .child(about.pin(None, Some(4.0), Some(3.0), None))
+    }
+}
+
+/// An app's icon and name, with what can be done.
+struct Head {
+    icon: Option<Icon>,
+    name: String,
+    buttons: Vec<Button<Tuna>>,
+}
+
+impl Widget<Tuna> for Head {
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let s = b.style;
+        let name = text(self.name).font(s.title_1()).wrap();
+        let mut buttons = row().gap(18.0).mt(13.0).mb(12.0).center();
+        for button in self.buttons {
+            buttons = buttons.child(Box::new(button).build(b));
+        }
+        rune::col()
+            .w_full()
+            .items_center()
+            .gap(6.0)
+            .child(Box::new(Picture(self.icon, 96.0)).build(b))
+            .child(name.align(rune::Align::Center))
+            .child(buttons)
+    }
+}
+
+fn count(n: usize, one: &str) -> String {
+    match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    }
+}
+
 pub fn app(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let Some(app) = t.app() else {
-        return page
-            .group(PreferencesGroup::new().description("This app isn’t installed any more."));
+        return page.group(PreferencesGroup::new().description("This app isn’t installed."));
     };
     let launch = app.id.clone();
-    let about = if app.flatpak.is_some() {
-        ""
-    } else {
-        "Not sandboxed: it can do anything you can."
-    };
-    let head = PreferencesGroup::new().row(
-        ActionRow::new("app-head", app.name.clone())
-            .subtitle(about)
-            .prefix(picture(app, 48.0))
-            .button(
-                Button::new("app-launch", "Open").on_press(move |_: &mut Tuna, ev| {
-                    let info = DesktopAppInfo::new(&format!("{launch}.desktop"));
-                    let launched =
-                        info.is_some_and(|i| i.launch(&[], None::<&gio::AppLaunchContext>).is_ok());
-                    if !launched {
-                        ev.toast("Couldn’t open the app");
-                    }
+    let launch = Button::new("app-launch", "Open")
+        .style(ButtonStyle::Suggested)
+        .pill()
+        .min_width(147.0)
+        .on_press(move |_: &mut Tuna, ev| {
+            let info = DesktopAppInfo::new(&format!("{launch}.desktop"));
+            let launched =
+                info.is_some_and(|i| i.launch(&[], None::<&gio::AppLaunchContext>).is_ok());
+            if !launched {
+                ev.toast("Couldn’t open the app");
+            }
+        });
+    let mut buttons = vec![launch];
+    if t.apps.apps.iter().any(|a| a.id == "org.gnome.Software") {
+        let id = format!("--details={}", app.flatpak.as_ref().unwrap_or(&app.id));
+        buttons.push(
+            Button::new("app-store", "App Details")
+                .pill()
+                .min_width(147.0)
+                .on_press(move |t: &mut Tuna, _| {
+                    t.bus.run(vec!["gnome-software".into(), id.clone()]);
                 }),
-            ),
-    );
+        );
+    }
+    let head = PreferencesGroup::new().widget(Head {
+        icon: app.icon.clone(),
+        name: app.name.clone(),
+        buttons,
+    });
     let mut can = group("Permissions");
     if let Some(row) = provider_switch(t, &app.id, "Search") {
         can = can.row(row.subtitle("Receive system searches and send results"));
@@ -753,58 +841,110 @@ pub fn app(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         .settings
         .strings(notifications::CHILDREN)
         .contains(&munged(&app.id));
-    if t.settings.has(enable) && (app.notifies || known) {
+    if t.settings.has(enable) && (app.flatpak.is_some() || app.notifies || known) {
         can = can.row(
             SwitchRow::new("app-notifies", "Notifications")
                 .subtitle("Show system notifications")
                 .bind(&t.settings, enable),
         );
     }
+    let s = &t.settings;
+    // Off for every app.
+    let off = |what: &str| match what {
+        "speakers" => s.bool(privacy::NO_SOUND),
+        "camera" => s.bool(privacy::NO_CAMERA),
+        "microphone" => s.bool(privacy::NO_MICROPHONE),
+        "location" => s.has(location::ENABLED) && !s.bool(location::ENABLED),
+        _ => false,
+    };
     if let Some(flatpak) = &app.flatpak {
         for (table, title, about, yes, no) in ASKED {
-            let now = t.apps.allowed.get(&table).and_then(|all| all.get(flatpak));
+            let shortcuts = table.1 == "shortcuts-inhibitor";
+            // The shell files this one under the desktop file's name.
+            let of = match shortcuts {
+                true => format!("{}.desktop", app.id),
+                false => flatpak.clone(),
+            };
+            let now = t.apps.allowed.get(&table).and_then(|all| all.get(&of));
             // Others haven't asked. Running in the background needs no asking.
             if now.is_none() && table.0 != "background" {
                 continue;
             }
-            can = can.row(
-                allow(
-                    format!("may-{}", table.1),
-                    table,
-                    flatpak,
-                    title,
-                    yes,
-                    no,
-                    now,
-                )
-                .subtitle(about),
-            );
+            let key = format!("may-{}", table.1);
+            can = if off(table.1) {
+                can.row(ActionRow::new(key, title).subtitle(about).value("Disabled"))
+            } else {
+                can.row(allow(key, table, &of, title, yes, no, now).subtitle(about))
+            };
         }
     }
     let details = &t.apps.details;
-    let mut page = page.group(head).group(can);
-    if !details.fixed.is_empty() {
-        let rows = details
-            .fixed
-            .iter()
-            .map(|(title, about)| ActionRow::new(format!("fixed-{title}"), *title).value(*about));
-        page = page.group(
-            group("Required Permissions")
-                .description("To stop this access, the app must be removed.")
-                .rows(rows),
-        );
+    let mut page = page.title(app.name.clone()).group(head).group(can);
+    let known = details.of == app.id;
+    if known && !details.boxed && !PART_OF_GNOME.contains(&app.id.as_str()) {
+        page = page.top_bar(NotSandboxed);
     }
+    let go = |id: &'static str, title: &str, about: &str, value: String| {
+        NavigationRow::new(format!("open-{id}"), title)
+            .subtitle(about)
+            .value(value)
+            .on_activated(move |t: &mut Tuna, ev| t.open(id, ev))
+    };
+    if !details.fixed.is_empty() {
+        page = page.group(PreferencesGroup::new().row(go(
+            "app-fixed",
+            "Required Permissions",
+            "System permissions that the app requires",
+            count(details.fixed.len(), "permission"),
+        )));
+    }
+    let mut general = Vec::new();
     if !details.types.is_empty() {
-        let rows = details.types.iter().map(|(kind, name)| {
-            let forget = kind.clone();
-            ActionRow::new(format!("type-{kind}"), name.clone()).button(
-                Button::icon(
-                    format!("forget-{kind}"),
-                    "edit-delete-symbolic",
-                    "Don’t Open These",
-                )
-                .style(ButtonStyle::Flat)
-                .on_press(move |t: &mut Tuna, _| {
+        general.push(go(
+            "app-types",
+            "Files & Links",
+            "File and link types that are opened by the app",
+            count(details.types.len(), "type"),
+        ));
+    }
+    if let Some(sizes) = details.sizes {
+        general.push(go(
+            "app-storage",
+            "Storage",
+            "Disk space being used",
+            bytes(sizes.iter().sum()),
+        ));
+    }
+    if general.is_empty() {
+        page
+    } else {
+        page.group(group("General").rows(general))
+    }
+}
+
+/// What the open app's sandbox always allows.
+pub fn required(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let name = t.app_name(&t.apps.open);
+    let rows = t.apps.details.fixed.iter().map(|(title, about)| {
+        ActionRow::new(format!("fixed-{title}"), *title)
+            .subtitle(*about)
+            .property()
+    });
+    page.description(format!(
+        "{name} requires access to the following system resources. To stop this access, the app \
+         must be removed."
+    ))
+    .group(PreferencesGroup::new().rows(rows))
+}
+
+/// What the open app is offered for.
+pub fn types(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let name = t.app_name(&t.apps.open);
+    let row = |(kind, name): &(String, String)| {
+        let forget = kind.clone();
+        ActionRow::new(format!("type-{kind}"), name.clone()).button(
+            Button::icon(format!("forget-{kind}"), "edit-delete-symbolic", "Remove").on_press(
+                move |t: &mut Tuna, _| {
                     let (kind, id) = (forget.clone(), format!("{}.desktop", t.apps.open));
                     t.bus.background(
                         move || {
@@ -813,44 +953,79 @@ pub fn app(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                         },
                         |t, _, _| look_up(t),
                     );
+                },
+            ),
+        )
+    };
+    let all = t.apps.details.types.iter();
+    let (links, files): (Vec<_>, Vec<_>) =
+        all.partition(|(kind, _)| kind.starts_with("x-scheme-handler/"));
+    let mut page = page.description(format!(
+        "{name} is used to open the following types of files and links"
+    ));
+    for (title, all) in [("File Types", files), ("Link Types", links)] {
+        if !all.is_empty() {
+            page = page.group(group(title).rows(all.into_iter().map(row)));
+        }
+    }
+    page.group(
+        PreferencesGroup::new().row(
+            ButtonRow::new("types-reset", "Reset")
+                .destructive()
+                .on_activated(|t: &mut Tuna, _| {
+                    let id = format!("{}.desktop", t.apps.open);
+                    let reset = move || {
+                        let info = DesktopAppInfo::new(&id);
+                        let kinds = info.map(|i| i.supported_types()).unwrap_or_default();
+                        for kind in kinds {
+                            gio::AppInfo::reset_type_associations(&kind);
+                        }
+                    };
+                    t.bus.background(reset, |t, (), _| look_up(t));
                 }),
-            )
-        });
-        page = page.group(
-            group("Files & Links")
-                .description("Opened by this app unless you choose another.")
-                .rows(rows),
-        );
-    }
-    if let (Some([app_size, data, cache]), Some(flatpak)) = (details.sizes, app.flatpak.clone()) {
-        let row = |name: &str, n| ActionRow::new(format!("size-{name}"), name).value(bytes(n));
-        page = page.group(
-            group("Storage")
-                .row(row("App", app_size))
-                .row(row("Data", data))
-                .row(row("Cache", cache))
-                .row(row("Total", app_size + data + cache))
-                .row(
-                    ButtonRow::new("clear-cache", "Clear Cache")
-                        .enabled(cache > 0 && !t.apps.clearing)
-                        .on_activated(move |t: &mut Tuna, _| {
-                            t.apps.clearing = true;
-                            let dir = sandbox(&flatpak).join("cache");
-                            t.bus.background(
-                                move || clear(&dir),
-                                |t, done, ev| {
-                                    t.apps.clearing = false;
-                                    if done.is_err() {
-                                        ev.toast("Couldn’t clear everything");
-                                    }
-                                    look_up(t);
-                                },
-                            );
-                        }),
-                ),
-        );
-    }
-    page
+        ),
+    )
+}
+
+/// What the open app takes up.
+pub fn storage(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let [app_size, data, cache] = t.apps.details.sizes.unwrap_or_default();
+    let flatpak = t.app().and_then(|a| a.flatpak.clone());
+    let row = |name: &str, n| {
+        ActionRow::new(format!("size-{name}"), name)
+            .subtitle(bytes(n))
+            .property()
+    };
+    page.group(
+        PreferencesGroup::new()
+            .row(row("App", app_size))
+            .row(row("Data", data))
+            .row(row("Cache", cache))
+            .row(row("Total", app_size + data + cache)),
+    )
+    .group(
+        PreferencesGroup::new().row(
+            ButtonRow::new("clear-cache", "Clear Cache")
+                .enabled(cache > 0 && !t.apps.clearing && flatpak.is_some())
+                .on_activated(move |t: &mut Tuna, _| {
+                    let Some(flatpak) = &flatpak else {
+                        return;
+                    };
+                    t.apps.clearing = true;
+                    let dir = sandbox(flatpak).join("cache");
+                    t.bus.background(
+                        move || clear(&dir),
+                        |t, done, ev| {
+                            t.apps.clearing = false;
+                            if done.is_err() {
+                                ev.toast("Couldn’t clear everything");
+                            }
+                            look_up(t);
+                        },
+                    );
+                }),
+        ),
+    )
 }
 
 /// Empties a folder. Links are removed, not followed.
@@ -1028,10 +1203,13 @@ pub fn search(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             "View More",
             menu,
         );
-        let start = hbox(12.0)
-            .child(Image::new("list-drag-handle-symbolic").dimmed())
+        let start = hbox(6.0)
+            .child(crate::art::Handle)
             .child(picture(app, 32.0));
-        Some(row.prefix(start).after(Separator::vertical()).after(more))
+        let line = adw::vbox(0.0)
+            .margin(0.0, 12.0)
+            .child(Separator::vertical());
+        Some(row.prefix(start).after(line).after(more))
     });
     let rows: Vec<_> = rows.collect();
     let results =
@@ -1234,7 +1412,7 @@ impl Widget<Tuna> for SearchField {
             .placeholder(self.about)
             .icon("edit-find-symbolic")
             .on_change(move |t: &mut Tuna, text, _| change(t, text));
-        let field = Box::new(Clamp::new(entry).max_width(402.0)).build(b);
+        let field = Box::new(Clamp::new(entry).max_width(401.0)).build(b);
         rune::col().w_full().pb(6.0).child(field)
     }
 }

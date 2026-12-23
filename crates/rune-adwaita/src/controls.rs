@@ -103,6 +103,8 @@ pub(crate) struct Scale<A> {
     pub marks: Vec<(f64, Option<String>)>,
     /// Colors along the bar in place of how full it is.
     pub gradient: Option<(Color, Color)>,
+    /// Whether the bar is filled up to the value.
+    pub filled: bool,
     pub enabled: bool,
     pub on_change: Callback<A, f64>,
 }
@@ -117,6 +119,7 @@ impl<A: App> Scale<A> {
             step: 0.0,
             marks: Vec::new(),
             gradient: None,
+            filled: true,
             enabled: true,
             on_change: Rc::new(|_, _, _| {}),
         }
@@ -129,13 +132,16 @@ impl<A: App> Scale<A> {
         // The middle of the knob stays this far inside the bar's ends.
         const INSET: f32 = 2.0;
         let marked = !self.marks.is_empty();
+        // One with colors has to show them.
+        let thick = if self.gradient.is_some() { 2.0 } else { 0.0 };
         let line = s.sp(17.0);
         let words = self.marks.iter().any(|(_, word)| word.is_some());
-        let height = match (marked, words) {
-            (false, _) => PAD + BAR + PAD,
-            (true, false) => PAD + BAR + 12.0,
-            (true, true) => PAD + BAR + 12.0 + line,
-        };
+        let height = 2.0 * thick
+            + match (marked, words) {
+                (false, _) => PAD + BAR + PAD,
+                (true, false) => PAD + BAR + 12.0,
+                (true, true) => PAD + BAR + 12.0 + line,
+            };
         let on_change = self.on_change;
         let slider = Slider::new(self.key, self.value as f32)
             .range(self.range.0 as f32..=self.range.1 as f32)
@@ -167,8 +173,8 @@ impl<A: App> Scale<A> {
         let at = share(self.value);
         let trough = |e: El| {
             e.pin(Some(PAD), Some(PAD), Some(PAD), None)
-                .h(BAR)
-                .radius(BAR / 2.0)
+                .h(BAR + 2.0 * thick)
+                .radius(BAR / 2.0 + thick)
                 .a11y_hidden()
         };
         let mut visual = el().w_full().h(height);
@@ -176,6 +182,7 @@ impl<A: App> Scale<A> {
             Some((from, to)) => visual.child(
                 trough(el()).linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, from), (1.0, to)]),
             ),
+            None if !self.filled => visual.child(trough(el()).fill(s.trough())),
             None => {
                 let fill = row()
                     .pin(Some(PAD), Some(PAD), Some(PAD), None)

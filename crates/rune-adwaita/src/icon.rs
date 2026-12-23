@@ -10,13 +10,14 @@ use std::sync::RwLock;
 
 use rune::{Color, El, Icon, IconSource, OwnedIcon, el, icon};
 
-const CONTEXTS: [&str; 9] = [
+const CONTEXTS: [&str; 10] = [
     "actions",
     "apps",
     "categories",
     "devices",
     "emotes",
     "legacy",
+    "mimetypes",
     "places",
     "status",
     "ui",

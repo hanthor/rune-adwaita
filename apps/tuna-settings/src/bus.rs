@@ -18,7 +18,7 @@ use gio::glib::{self, Variant, prelude::*};
 type Props = HashMap<String, Variant>;
 type Interfaces = HashMap<String, Props>;
 
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+pub const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 const TIMEOUT: i32 = 60_000;
 
@@ -118,6 +118,12 @@ pub const HOSTNAME: Service = Service {
     name: "org.freedesktop.hostname1",
     side: Side::System,
     objects: Objects::Idle("/org/freedesktop/hostname1", "org.freedesktop.hostname1"),
+};
+/// The shell.
+pub const SHELL: Service = Service {
+    name: "org.gnome.Shell",
+    side: Side::Session,
+    objects: Objects::Idle("/org/gnome/Shell", "org.gnome.Shell"),
 };
 pub const LOCALE: Service = Service {
     name: "org.freedesktop.locale1",

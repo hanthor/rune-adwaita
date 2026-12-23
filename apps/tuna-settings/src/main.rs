@@ -5,6 +5,7 @@
 mod about;
 mod access;
 mod agent;
+mod appearance;
 mod apps;
 mod art;
 mod battery;
@@ -74,6 +75,7 @@ pub struct Tuna {
     users: users::State,
     wallpaper: wallpaper::State,
     wellbeing: wellbeing::State,
+    color: color::State,
     /// The open list to pick from, over any other dialog.
     picker: Option<picker::Picker>,
     /// What to delete, once it is confirmed.
@@ -120,6 +122,7 @@ impl Tuna {
             users: users::State::default(),
             wallpaper: wallpaper::State::default(),
             wellbeing: wellbeing::State::default(),
+            color: color::State::default(),
             picker: None,
             clearing: None,
             window: None,
@@ -168,6 +171,8 @@ impl Tuna {
     /// Starts what a panel only needs while it is open.
     fn enter(&mut self) {
         use bus::*;
+        // The sidebar only has what there is hardware for.
+        self.bus.follow(&[NETWORK, MODEMS]);
         match self.panel.id {
             "wifi" | "wifi-saved" | "network" => {
                 self.bus.follow(&[NETWORK, RFKILL]);
@@ -215,12 +220,21 @@ impl Tuna {
             "color" => self.bus.follow(&[COLORD]),
             "printers" | "printer" => printers::enter(self),
             "add-printer" => printers::look(self),
-            "keyboard" => typing::enter(self),
-            "wallpaper" => wallpaper::enter(self),
+            "keyboard" | "shortcuts" | "shortcut-section" => typing::enter(self),
+            "appearance" => wallpaper::enter(self),
             "wellbeing" => wellbeing::enter(self),
-            "datetime" => self.bus.follow(&[TIMEDATE]),
-            "users" => self.bus.follow(&[ACCOUNTS]),
-            "about" => self.bus.follow(&[HOSTNAME]),
+            "datetime" => {
+                self.bus.follow(&[TIMEDATE]);
+                system::enter_time(self);
+            }
+            "users" | "user" => {
+                self.bus.follow(&[ACCOUNTS]);
+                system::refresh(self);
+            }
+            "about" => {
+                self.bus.follow(&[HOSTNAME]);
+                system::enter_about(self);
+            }
             "system" | "secure-shell" => {
                 self.bus.follow(&[HOSTNAME]);
                 system::refresh(self);
@@ -244,9 +258,18 @@ impl Tuna {
         }
     }
 
+    /// Asks GNOME Settings to sign in to a service.
+    fn connect_account(&mut self, provider: &str, ev: &mut Event<'_>) {
+        self.gnome(&["online-accounts", "add", provider], ev);
+    }
+
     fn open_gnome(&mut self, panel: &str, ev: &mut Event<'_>) {
+        self.gnome(&[panel], ev);
+    }
+
+    fn gnome(&mut self, args: &[&str], ev: &mut Event<'_>) {
         let started = std::process::Command::new("gnome-control-center")
-            .arg(panel)
+            .args(args)
             // GNOME Settings only starts in a desktop it knows.
             .env("XDG_CURRENT_DESKTOP", "GNOME")
             .spawn();
@@ -380,6 +403,9 @@ impl App for Tuna {
             .dialog(bluetooth::dialog(self))
             .dialog(network::dialog(self))
             .dialog(users::dialog(self))
+            .dialog(system::dialog(self))
+            .dialog(remote::dialog(self))
+            .dialog(hardware::dialog(self))
             .dialog(sound::dialog(self))
             .dialog(typing::dialog(self))
             .dialog(access::dialog(self))
@@ -391,7 +417,8 @@ impl App for Tuna {
                     .or_else(|| users::question(self))
                     .or_else(|| online::question(self))
                     .or_else(|| printers::question(self))
-                    .or_else(|| privacy::question(self)),
+                    .or_else(|| privacy::question(self))
+                    .or_else(|| typing::question(self)),
             )
     }
 
@@ -449,6 +476,13 @@ fn main() {
             let settings = Settings::system();
             settings.watch(handle.clone(), keys::SCHEMAS.iter().copied());
             let mut tuna = Tuna::new(settings, Bus::system(handle), first.as_deref());
+            // `app-details` takes the app's id too, and `shortcut-section` the section's name.
+            if let Some(what) = std::env::args().nth(2) {
+                match tuna.panel.id {
+                    "shortcut-section" => tuna.typing.start_with(what),
+                    _ => tuna.start_with_app(&what),
+                }
+            }
             tuna.enter();
             tuna
         });
@@ -476,10 +510,12 @@ mod tests {
             [(bus::ANSWER, displays::sample())],
         );
         // Tall enough that nothing has to be scrolled to.
-        Tester::new(
-            Tuna::new(Settings::memory(), bus, Some(panel)),
-            (980.0, 1400.0),
-        )
+        let mut tuna = Tuna::new(Settings::memory(), bus, Some(panel));
+        tuna.input = input::Devices {
+            mouse: true,
+            ..tuna.input
+        };
+        Tester::new(tuna, (980.0, 1400.0))
     }
 
     /// Only for schemas chosen for it: an older GNOME rightly lacks some keys, which are hidden.
@@ -538,7 +574,11 @@ mod tests {
         assert!(!s.bool(mutter::DYNAMIC_WORKSPACES));
         assert!(t.has(&panels::id(wm_preferences::WORKSPACES)));
         t.click("dynamic");
-        assert!(!t.has(&panels::id(wm_preferences::WORKSPACES)));
+        t.click(&format!(
+            "{}-increase",
+            panels::id(wm_preferences::WORKSPACES)
+        ));
+        assert!(!s.is_set(wm_preferences::WORKSPACES));
     }
 
     #[test]
@@ -557,7 +597,7 @@ mod tests {
     #[test]
     fn search_finds_settings() {
         let t = start("about");
-        if !t.app().settings.has(mouse::SPEED) {
+        if !t.app().settings.has(keys::mouse::SPEED) {
             return;
         }
         let ids = |q: &str| -> Vec<String> {
@@ -569,7 +609,9 @@ mod tests {
         };
         assert!(ids("natural").is_empty());
         assert_eq!(ids("mouse")[0], "mouse");
-        assert!(ids("POINTER speed").contains(&format!("mouse#{}", panels::id(mouse::SPEED))));
+        assert!(
+            ids("POINTER speed").contains(&format!("mouse#{}", panels::id(keys::mouse::SPEED)))
+        );
         assert!(ids("wifi").is_empty() && ids("wi-fi")[0] == "wifi");
     }
 
@@ -661,12 +703,13 @@ mod tests {
     #[test]
     fn screens_are_arranged() {
         let mut t = start("display");
-        assert!(t.reads("1 Built-in display") && !t.has("displays-apply"));
-        t.act(|t, ev| t.open("display", ev));
+        assert!(t.has("arrange-1") && !t.has("displays-apply"));
+        t.click("open-screen1");
+        assert!(t.reads("Resolution"));
         t.click("screen1-on");
-        assert!(t.has("displays-apply") && !t.reads("Position"));
+        assert!(t.has("displays-apply") && !t.reads("Resolution"));
         t.click("displays-cancel");
-        assert!(t.reads("Position"));
+        assert!(t.reads("Resolution"));
         t.click("screen1-on");
         t.click("displays-apply");
         let calls = t.app().bus.calls();
@@ -711,7 +754,7 @@ mod tests {
         );
         t.act(|t, ev| t.open("applications", ev));
         t.click("app-org.b.Files");
-        assert!(t.reads("Not sandboxed") && !t.has("may-background"));
+        assert!(t.has("app-launch") && !t.has("may-background"));
     }
 
     #[test]
@@ -721,7 +764,8 @@ mod tests {
         if !t.app().settings.has(keys::search_providers::ORDER) {
             return;
         }
-        t.click("up-org.b.Files");
+        t.click("more-org.b.Files");
+        t.click("more-org.b.Files-Move Up");
         t.click("results-org.b.Files");
         t.click("results-org.a.Cheese");
         let s = &t.app().settings;
@@ -776,12 +820,15 @@ mod tests {
             alt: true,
             ..Default::default()
         };
-        t.click("shortcut-search");
-        t.type_text("maximize window");
+        t.click("shortcut-search-entry");
+        t.type_text("nothing like this");
+        assert!(t.reads("No Results Found"));
+        t.act(|t, _| t.typing.start_with("Windows".into()));
+        t.act(|t, ev| t.open("shortcut-section", ev));
         t.click(&panels::id(maximize));
         assert!(t.app().typing.is_editing());
         press(&mut t, Pressed::Function(4), alt);
-        assert!(t.reads("which will lose it"));
+        assert!(t.reads("already being used for “Close window”"));
         t.click("keys-set");
         assert_eq!(s.strings(maximize), ["<Alt>F4"]);
         assert!(s.strings(close).is_empty());
@@ -789,19 +836,46 @@ mod tests {
         // Escape changes nothing.
         t.click(&panels::id(maximize));
         press(&mut t, Pressed::Escape, Default::default());
+        assert!(!t.app().typing.is_editing());
         assert_eq!(s.strings(maximize), ["<Alt>F4"]);
-        // One of the person's own, which is shown whatever was searched for.
+        t.click(&format!("reset-{}", panels::id(maximize)));
+        assert!(!s.is_set(maximize));
+
+        // The other direction follows.
+        let switch = |name| Key::new("org.gnome.desktop.wm.keybindings", name);
+        t.act(|t, _| t.typing.start_with("Navigation".into()));
+        t.click(&panels::id(switch("switch-windows")));
+        press(&mut t, Pressed::Tab, alt);
+        t.click("keys-set");
+        assert_eq!(s.strings(switch("switch-windows")), ["<Alt>Tab"]);
+        assert_eq!(
+            s.strings(switch("switch-windows-backward")),
+            ["<Shift><Alt>Tab"]
+        );
+        t.act(|t, ev| t.open("shortcuts", ev));
+        t.act(|t, _| t.typing.clear_search());
+        t.click("shortcuts-reset");
+        t.click("response-reset");
+        assert!(!s.is_set(switch("switch-windows-backward")) && !s.is_set(close));
+
+        // One of the person's own.
+        if !s.has(media_keys::OWN) {
+            return println!("custom shortcuts not checked: the settings aren't installed");
+        }
+        t.click("section-Custom Shortcuts");
         t.click("own-add");
         t.click("own-name");
         t.type_text("Terminal");
         t.click("own-command");
         t.type_text("ptyxis --new-window");
+        t.click("own-keys");
         press(&mut t, Pressed::Command('t'), alt);
         t.click("keys-set");
         let own = s.strings(media_keys::OWN);
         assert_eq!(own.len(), 1);
-        assert!(t.reads("Terminal") && t.reads("ptyxis --new-window"));
-        t.click(&format!("own-remove-{}", own[0]));
+        assert!(t.reads("Terminal") && t.reads("Alt+T"));
+        t.click(&format!("own-{}", own[0]));
+        t.click("own-remove");
         assert!(s.strings(media_keys::OWN).is_empty());
     }
 
@@ -812,15 +886,17 @@ mod tests {
         let pair = |id: &str| ("xkb".to_owned(), id.to_owned());
         assert!(s.set_pairs(input_sources::SOURCES, &[pair("us"), pair("de")]));
         t.act(|_, _| {});
-        t.click("source-up-xkb-de");
+        t.click("source-more-xkb-de");
+        t.click("source-more-xkb-de-Move Up");
         assert_eq!(s.pairs(input_sources::SOURCES), [pair("de"), pair("us")]);
-        t.click("source-remove-xkb-us");
+        t.click("source-more-xkb-us");
+        t.click("source-more-xkb-us-Remove");
         assert_eq!(s.pairs(input_sources::SOURCES), [pair("de")]);
     }
 
     #[test]
     fn wallpapers_are_chosen() {
-        let mut t = start("wallpaper");
+        let mut t = start("appearance");
         let s = t.app().settings.clone();
         t.act(|app, _| wallpaper::sample(app));
         t.click("wallpaper-0");
@@ -850,7 +926,10 @@ mod tests {
     fn color_profiles_are_chosen() {
         let mut t = start("color");
         assert!(t.reads("Automatic") && t.reads("Measured"));
-        t.click("color-/d/1-/p/b");
+        if !t.has("color-use-/d/1-/p/b") {
+            t.click("color-show-/d/1");
+        }
+        t.click("color-use-/d/1-/p/b");
         t.click("color-add-/d/1");
         assert!(t.reads("sRGB"));
         let calls: Vec<_> = t.app().bus.calls().into_iter().map(|c| c.method).collect();
@@ -949,9 +1028,9 @@ mod tests {
     #[test]
     fn hardware_checks() {
         let mut t = start("device-security");
-        assert!(t.reads("Checking…"));
+        assert!(t.has("security-help") && !t.reads("Secure Boot"));
         t.act(|app, _| hardware::sample(app));
-        assert!(t.has("check-org.fwupd.hsi.Uefi.SecureBoot") && !t.has("check-x.old"));
+        assert!(t.reads("Secure Boot") && !t.reads("Old check"));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 Starts a private message bus that stands in for both the system and the session bus, with small
 imitations of NetworkManager, BlueZ, UPower and others from `services.json`. Property changes and the calls
-in `METHODS` work; every call is printed. Nothing here touches the real system.
+in the file work; every call is printed. Names in `MOCK_WITHOUT`, with commas between, are left out. Nothing here touches the real system.
 """
 
 import json
@@ -65,6 +65,8 @@ class Service:
     def __init__(self, bus, name, spec):
         self.bus, self.name = bus, name
         self.root = spec.get("root")
+        # Objects its manager doesn't tell of.
+        self.unmanaged = spec.get("unmanaged", [])
         self.methods = spec.get("methods", {})
         self.objects = {
             path: {i: {p: variant(v) for p, v in props.items()} for i, props in interfaces.items()}
@@ -96,7 +98,8 @@ class Service:
 
     def call(self, _bus, _sender, path, interface, method, args, invocation):
         if interface == MANAGER:
-            answer = GLib.Variant("(a{oa{sa{sv}}})", (self.objects,))
+            objects = {p: i for p, i in self.objects.items() if p not in self.unmanaged}
+            answer = GLib.Variant("(a{oa{sa{sv}}})", (objects,))
             return invocation.return_value(answer)
         if interface == PROPERTIES and method != "Set":
             props = self.objects.get(path, {}).get(args[0], {})
@@ -119,7 +122,7 @@ class Service:
         for at, interface, props in spec.get("then", []):
             at = path if at == "self" else at
             self.change(at, interface, {p: variant(v) for p, v in props.items()})
-        out = spec.get("answer")
+        out = spec.get("answers", {}).get(path, spec.get("answer"))
         kinds = "".join(spec.get("out", []))
         if out is None or not kinds:
             invocation.return_value(None)
@@ -143,6 +146,8 @@ def main():
                 specs = json.load(file)
             keep = []
             for name, spec in specs.items():
+                if name in os.environ.get("MOCK_WITHOUT", "").split(","):
+                    continue
                 # One connection each: several services have an object at the same path.
                 bus = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
                 keep.append(Service(bus, name, spec))

@@ -54,40 +54,119 @@ pub struct State {
     removing: Option<String>,
 }
 
-pub fn panel(t: &Tuna, mut page: Page<Tuna>) -> Page<Tuna> {
-    let rows: Vec<_> = t
-        .bus
-        .objects(GOA, ACCOUNT)
-        .map(|account| {
-            let at = account.path.to_owned();
-            let who = account.string("PresentationIdentity");
-            let about = if account.bool("AttentionNeeded") {
-                format!("{who} · Sign in again")
-            } else {
-                who
-            };
-            NavigationRow::new(format!("account-{at}"), account.string("ProviderName"))
-                .subtitle(about)
-                .icon("goa-panel-symbolic")
-                .on_activated(move |t: &mut Tuna, ev| {
-                    t.online.open = at.clone();
-                    t.open("online-account", ev);
-                })
-        })
-        .collect();
-    if !rows.is_empty() {
-        page = page.group(group("Your Accounts").rows(rows));
+/// What GNOME can connect to: its name for that, the title, what it brings, and an icon.
+const PROVIDERS: [(&str, &str, &str, &str); 7] = [
+    (
+        "owncloud",
+        "Nextcloud",
+        "Calendar, contacts, files",
+        "goa-account-owncloud",
+    ),
+    (
+        "google",
+        "Google",
+        "Email, calendar, contacts",
+        "goa-account-google",
+    ),
+    (
+        "ms_graph",
+        "Microsoft 365",
+        "Email, calendar, contacts, files",
+        "goa-account-ms365",
+    ),
+    (
+        "exchange",
+        "Microsoft Exchange",
+        "Email, calendar, contacts",
+        "goa-account-exchange",
+    ),
+    (
+        "imap_smtp",
+        "Email Server",
+        "IMAP/SMTP",
+        "mail-unread-symbolic",
+    ),
+    (
+        "webdav",
+        "Calendar, Contacts and Files",
+        "WebDAV",
+        "x-office-calendar-symbolic",
+    ),
+    (
+        "kerberos",
+        "Enterprise Authentication",
+        "Kerberos",
+        "dialog-password-symbolic",
+    ),
+];
+
+/// A service's picture. Plain ones are in a circle.
+struct Picture(String);
+
+impl Widget<Tuna> for Picture {
+    fn build(self: Box<Self>, b: &mut adw::Build<'_, Tuna>) -> rune::El {
+        if !self.0.ends_with("-symbolic") {
+            return Box::new(crate::art::Colorful(self.0, 32.0)).build(b);
+        }
+        let s = b.style;
+        let icon = adw::icon::symbolic(&self.0, 16.0, s.fg);
+        let circle = rune::row().size(32.0, 32.0).radius(16.0).center();
+        circle.fill(s.tint(0.08)).child(icon)
     }
+}
+
+/// Says that an account needs a new sign-in.
+struct Trouble;
+
+impl Widget<Tuna> for Trouble {
+    fn build(self: Box<Self>, b: &mut adw::Build<'_, Tuna>) -> rune::El {
+        let s = b.style;
+        let color = s.destructive;
+        let words = rune::TextStyle {
+            weight: 600.0,
+            ..s.body()
+        };
+        let icon = adw::icon::symbolic("dialog-error-symbolic", 16.0, color);
+        let e = rune::row().items_center().gap(6.0).mr(6.0).child(icon);
+        e.child(rune::text("Error").font(words).color(color))
+    }
+}
+
+pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let rows = t.bus.objects(GOA, ACCOUNT).map(|account| {
+        let at = account.path.to_owned();
+        let kind = account.string("ProviderType");
+        let known = PROVIDERS.iter().find(|p| p.0 == kind);
+        let icon = known.map_or("goa-account", |p| p.3);
+        let row = NavigationRow::new(format!("account-{at}"), account.string("ProviderName"))
+            .subtitle(account.string("PresentationIdentity"))
+            .prefix(Picture(icon.into()))
+            .on_activated(move |t: &mut Tuna, ev| {
+                t.online.open = at.clone();
+                t.open("online-account", ev);
+            });
+        if account.bool("AttentionNeeded") {
+            row.suffix(Trouble)
+        } else {
+            row
+        }
+    });
+    let rows: Vec<_> = rows.collect();
+    let page =
+        page.description("Allow apps to access online services by connecting your cloud accounts");
+    let page = if rows.is_empty() {
+        page
+    } else {
+        page.group(group("Your Accounts").rows(rows))
+    };
     // Signing in needs what only GNOME's own library has: its registration with each provider.
-    let add = NavigationRow::new("account-add", "Connect an Account")
-        .subtitle("Opens GNOME Settings, which signs in to Google, Microsoft, Nextcloud and others")
-        .external()
-        .on_activated(|t: &mut Tuna, ev| t.open_gnome("online-accounts", ev));
-    page.group(
-        PreferencesGroup::new()
-            .description("Mail, calendars, contacts and files of these accounts appear in apps.")
-            .row(add),
-    )
+    let add = PROVIDERS.map(|(id, title, about, icon)| {
+        NavigationRow::new(format!("account-add-{id}"), title)
+            .subtitle(about)
+            .prefix(Picture(icon.into()))
+            .on_activated(move |t: &mut Tuna, ev| t.connect_account(id, ev))
+    });
+    page.group(group("Connect an Account").rows(add))
 }
 
 pub fn account(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {

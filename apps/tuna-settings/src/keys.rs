@@ -65,6 +65,7 @@ keys! {
         EDGE_TILING "edge-tiling"
         DYNAMIC_WORKSPACES "dynamic-workspaces"
         PRIMARY_ONLY "workspaces-only-on-primary"
+        OVERLAY "overlay-key"
     }
     sound "org.gnome.desktop.sound" {
         EVENTS "event-sounds"
@@ -77,7 +78,6 @@ keys! {
     }
     wm_preferences "org.gnome.desktop.wm.preferences" {
         WORKSPACES "num-workspaces"
-        AUDIBLE_BELL "audible-bell"
         VISUAL_BELL "visual-bell"
         VISUAL_BELL_TYPE "visual-bell-type"
         FOCUS "focus-mode"
@@ -236,6 +236,8 @@ keys! {
     }
     privacy "org.gnome.desktop.privacy" {
         NO_CAMERA "disable-camera"
+        NO_MICROPHONE "disable-microphone"
+        NO_SOUND "disable-sound-output"
         RECENT "remember-recent-files"
         RECENT_AGE "recent-files-max-age"
         EMPTY_TRASH "remove-old-trash-files"
@@ -254,7 +256,7 @@ keys! {
         TEMPERATURE "night-light-temperature"
     }
     datetime "org.gnome.desktop.datetime" { AUTOMATIC_ZONE "automatic-timezone" }
-    calendar "org.gnome.desktop.calendar" { WEEK_NUMBERS "show-weekdate" }
+    calendar "org.gnome.desktop.calendar" { WEEK_NUMBERS "show-weekdate" WEEK_START "week-start-day" }
 
     tuna_wm "org.tuna.shell.wm" {
         LAYOUT "layout-mode"
@@ -374,7 +376,6 @@ keys! {
         ENABLED "enable"
         VIEW_ONLY "view-only"
         PORT "port"
-        OTHER_PORT "negotiate-port"
         CERTIFICATE "tls-cert"
         KEY "tls-key"
     }

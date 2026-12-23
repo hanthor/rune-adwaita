@@ -7,7 +7,7 @@ use rune::Key as Pressed;
 use rune::{KeyEvent, Mods};
 
 use crate::Tuna;
-use crate::keys::{input_sources, media_keys};
+use crate::keys::{input_sources, media_keys, mutter};
 use crate::panels::{group, id};
 use crate::picker::{Item, Picker};
 
@@ -18,12 +18,43 @@ pub struct State {
     known: BTreeMap<(String, String), String>,
     search: String,
     editing: Option<Editing>,
+    /// Every shortcut, by section.
+    sections: Vec<Section>,
+    /// The title of the section whose page is open.
+    open: String,
+    resetting: bool,
+}
+
+/// Shortcuts that are shown together.
+struct Section {
+    title: String,
+    shortcuts: Vec<Shortcut>,
+}
+
+struct Shortcut {
+    key: Key,
+    title: String,
+    /// Does the same the other way round, with Shift.
+    reverse: Option<Key>,
+    /// Only looked at to avoid using keys twice.
+    hidden: bool,
+}
+
+impl State {
+    /// Opens the page of a section.
+    pub fn start_with(&mut self, section: String) {
+        self.open = section;
+    }
 }
 
 #[cfg(test)]
 impl State {
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
+    }
+
+    pub fn clear_search(&mut self) {
+        self.search.clear();
     }
 }
 
@@ -32,6 +63,15 @@ struct Editing {
     what: What,
     /// The new keys, once pressed.
     keys: Option<String>,
+    /// Whether the next keys are the new ones.
+    listening: bool,
+}
+
+impl Editing {
+    fn found(&mut self, keys: String) {
+        self.keys = Some(keys);
+        self.listening = false;
+    }
 }
 
 enum What {
@@ -53,6 +93,9 @@ pub fn enter(t: &mut Tuna) {
     if t.typing.known.is_empty() {
         t.bus
             .background(known, |t, known, _| t.typing.known = known);
+    }
+    if t.typing.sections.is_empty() {
+        t.typing.sections = sections(t);
     }
 }
 
@@ -389,30 +432,129 @@ pub fn compose(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     COMPOSE.page(t, page)
 }
 
-const SCHEMAS: [(&str, &str); 6] = [
-    ("Scrolling Layout", "org.tuna.shell.strip.keybindings"),
-    ("Tuna Shell", "org.tuna.shell.keybindings"),
-    ("Shell", "org.gnome.shell.keybindings"),
-    ("Windows", "org.gnome.desktop.wm.keybindings"),
-    ("Tiling", "org.gnome.mutter.keybindings"),
-    ("Launchers, Media and System", media_keys::SCHEMA.0),
+macro_rules! list {
+    ($name:literal) => {
+        ($name, include_str!(concat!("../data/keybindings/", $name)))
+    };
+}
+
+/// GNOME's lists of shortcuts. Those of the installed version are used instead where there are any.
+const LISTS: [(&str, &str); 12] = [
+    list!("00-multimedia.xml"),
+    list!("01-input-sources.xml"),
+    list!("01-launchers.xml"),
+    list!("01-system.xml"),
+    list!("50-accessibility.xml"),
+    list!("50-gnome-shell-launchers.xml"),
+    list!("50-gnome-shell-screenshots.xml"),
+    list!("50-gnome-shell-system.xml"),
+    list!("50-mutter-navigation.xml"),
+    list!("50-mutter-system.xml"),
+    list!("50-mutter-wayland.xml"),
+    list!("50-mutter-windows.xml"),
 ];
 
-/// The settings that hold shortcuts, in this schema.
-fn bindings(t: &Tuna, schema: &'static str) -> Vec<Key> {
-    let keys = t.settings.keys(schema).into_iter();
-    // Hardware keys are fixed, and one list names other settings.
-    let fixed = |k: &Key| k.name.ends_with("-static") || *k == media_keys::OWN;
-    keys.filter(|k| !fixed(k) && t.settings.kind(*k) == "as")
+/// Tuna's own shortcuts, whose schemas say what they do.
+const TUNA: [(&str, &str); 2] = [
+    ("Scrolling Layout", "org.tuna.shell.strip.keybindings"),
+    ("Tuna Shell", "org.tuna.shell.keybindings"),
+];
+
+const OWN: &str = "Custom Shortcuts";
+
+fn sections(t: &Tuna) -> Vec<Section> {
+    let mut files: BTreeMap<String, String> = LISTS
+        .iter()
+        .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+        .collect();
+    let dirs = gio::glib::system_data_dirs();
+    // The first folder wins.
+    for dir in dirs.iter().rev() {
+        let dir = std::fs::read_dir(dir.join("gnome-control-center/keybindings"));
+        for file in dir.into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".xml")
+                && let Ok(text) = std::fs::read_to_string(file.path())
+            {
+                files.insert(name, text);
+            }
+        }
+    }
+    let mut all: BTreeMap<String, Vec<Shortcut>> = BTreeMap::new();
+    for text in files.values() {
+        if let Some((title, shortcuts)) = shortcuts_in(t, text) {
+            all.entry(title).or_default().extend(shortcuts);
+        }
+    }
+    for (title, schema) in TUNA {
+        let keys = t.settings.keys(schema).into_iter();
+        let shortcuts: Vec<_> = keys
+            .filter(|k| t.settings.kind(*k) == "as")
+            .map(|key| Shortcut {
+                key,
+                title: summary(t, key),
+                reverse: None,
+                hidden: false,
+            })
+            .collect();
+        all.entry(title.into()).or_default().extend(shortcuts);
+    }
+    all.into_iter()
+        .filter(|(_, shortcuts)| shortcuts.iter().any(|s| !s.hidden))
+        .map(|(title, mut shortcuts)| {
+            shortcuts.sort_by_key(|s| s.title.to_lowercase());
+            Section { title, shortcuts }
+        })
         .collect()
 }
 
-fn title(t: &Tuna, key: Key) -> String {
+/// What one of the lists names, as far as it is installed.
+fn shortcuts_in(t: &Tuna, text: &str) -> Option<(String, Vec<Shortcut>)> {
+    let xml = parse(text)?;
+    let root = xml.root_element();
+    let title = root.attribute("name")?;
+    if !matches!(
+        root.attribute("wm_name"),
+        None | Some("Mutter" | "GNOME Shell")
+    ) {
+        return None;
+    }
+    let entries = root.children().filter(|n| n.has_tag_name("KeyListEntry"));
+    let shortcuts = entries.filter_map(|entry| {
+        let schema = entry.attribute("schema").or(root.attribute("schema"))?;
+        let key = |name| Key::new(crate::keys::kept(schema), crate::keys::kept(name));
+        let name = entry.attribute("name")?;
+        let reverse = entry.attribute("reverse-entry").map(key);
+        let key = key(name);
+        t.settings.has(key).then(|| Shortcut {
+            key,
+            title: entry.attribute("description").unwrap_or(name).to_owned(),
+            reverse: reverse.filter(|r| t.settings.has(*r)),
+            hidden: entry.attribute("hidden") == Some("true"),
+        })
+    });
+    Some((title.to_owned(), shortcuts.collect()))
+}
+
+fn summary(t: &Tuna, key: Key) -> String {
     let title = t
         .settings
         .summary(key)
         .unwrap_or_else(|| key.name.replace('-', " "));
     title.trim_end_matches('.').to_owned()
+}
+
+/// An accelerator in words, with the modifiers in the usual order.
+fn label(keys: &str) -> String {
+    let at = keys.rfind('>').map_or(0, |i| i + 1);
+    if keys[at..].is_empty() {
+        return "Disabled".into();
+    }
+    let has = normal(keys).0;
+    let mods = ["shift", "control", "alt", "super"];
+    let mods = mods.iter().filter(|m| has.iter().any(|h| h == *m));
+    let mods: String = mods.map(|m| format!("<{m}>")).collect();
+    ShortcutLabel::text(&(mods + &keys[at..]))
 }
 
 fn assigned(t: &Tuna, key: Key) -> String {
@@ -434,109 +576,215 @@ fn own_key(path: &str, name: &'static str) -> Key {
 
 const OWN_PATH: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom";
 
+/// Every section, or what was searched for.
 pub fn shortcuts(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let search = t.typing.search.to_lowercase();
+    let field = crate::apps::SearchField {
+        key: "shortcut-search",
+        about: "Search shortcuts",
+        text: t.typing.search.clone(),
+        change: |t, text| t.typing.search = text,
+    };
+    let titles = t.typing.sections.iter().map(|s| s.title.as_str());
+    let titles = titles.chain(t.settings.has(media_keys::OWN).then_some(OWN));
+    if !search.trim().is_empty() {
+        let found: Vec<_> = titles
+            .map(|title| (title, rows(t, title, &search)))
+            .filter(|(_, rows)| !rows.is_empty())
+            .collect();
+        if found.is_empty() {
+            let status = StatusPage::new("edit-find-symbolic", "No Results Found");
+            let status = status.description("Try a different search");
+            return Page::status("Keyboard Shortcuts", status).top_bar(field);
+        }
+        let groups = found.into_iter();
+        return groups.fold(page.top_bar(field), |page, (title, rows)| {
+            page.group(group(title).rows(rows))
+        });
+    }
+    let sections = titles.map(|title| {
+        let open = title.to_owned();
+        let changed = shown(t, title).filter(|s| t.settings.is_set(s.key)).count();
+        let row = NavigationRow::new(format!("section-{title}"), title).on_activated(
+            move |t: &mut Tuna, ev| {
+                t.typing.open.clone_from(&open);
+                t.open("shortcut-section", ev);
+            },
+        );
+        match changed {
+            0 => row,
+            n => row.value(format!("{n} modified")),
+        }
+    });
+    let mut page = page
+        .top_bar(field)
+        .group(PreferencesGroup::new().rows(sections));
+    if t.settings.has(mutter::OVERLAY) {
+        let on = matches!(
+            t.settings.string(mutter::OVERLAY).as_str(),
+            "Super" | "Super_L"
+        );
+        page = page.group(
+            PreferencesGroup::new().row(
+                SwitchRow::new(id(mutter::OVERLAY), "Activities Overview Shortcut")
+                    .subtitle("Use the Super key to open the overview")
+                    .active(on)
+                    .on_toggle(|t: &mut Tuna, on, ev| {
+                        let to = if on { "Super" } else { "" };
+                        t.set(ev, |s| s.set_string(mutter::OVERLAY, to));
+                    }),
+            ),
+        );
+    }
+    page.group(
+        PreferencesGroup::new().row(
+            ButtonRow::new("shortcuts-reset", "Reset All…")
+                .destructive()
+                .on_activated(|t: &mut Tuna, _| t.typing.resetting = true),
+        ),
+    )
+}
+
+/// Asks before every change is lost.
+pub fn question(t: &Tuna) -> Option<AlertDialog<Tuna>> {
+    t.typing.resetting.then(|| {
+        AlertDialog::new(
+            "Reset All Shortcuts?",
+            "All changes to keyboard shortcuts will be lost",
+        )
+        .response("cancel", "Cancel", ResponseStyle::Default)
+        .response("reset", "Reset All", ResponseStyle::Destructive)
+        .on_response(|t: &mut Tuna, answer, _| {
+            t.typing.resetting = false;
+            if answer == "reset" {
+                for shortcut in t.typing.sections.iter().flat_map(|s| &s.shortcuts) {
+                    t.settings.reset(shortcut.key);
+                }
+                t.settings.reset(mutter::OVERLAY);
+            }
+        })
+    })
+}
+
+/// The shortcuts of one section.
+pub fn section(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let title = &t.typing.open;
+    let rows = rows(t, title, "");
+    if title != OWN {
+        return page
+            .title(title.clone())
+            .group(PreferencesGroup::new().rows(rows));
+    }
+    if rows.is_empty() {
+        return Page::status(
+            OWN,
+            StatusPage::new("input-keyboard-symbolic", "Add Custom Shortcuts")
+                .description(
+                    "Set up custom shortcuts for launching apps, running scripts, and more",
+                )
+                .button(
+                    Button::new("own-add", "Add Shortcut…")
+                        .style(ButtonStyle::Suggested)
+                        .pill()
+                        .on_press(add),
+                ),
+        );
+    }
+    page.title(OWN).group(
+        PreferencesGroup::new().rows(rows).row(
+            ButtonRow::new("own-add", "Add Shortcut")
+                .icon("list-add-symbolic")
+                .on_activated(add),
+        ),
+    )
+}
+
+fn add(t: &mut Tuna, ev: &mut Event<'_>) {
+    let what = What::Own {
+        path: None,
+        name: String::new(),
+        command: String::new(),
+        old: String::new(),
+    };
+    start(t, what, ev);
+}
+
+fn shown<'a>(t: &'a Tuna, title: &str) -> impl Iterator<Item = &'a Shortcut> {
+    let section = t.typing.sections.iter().find(|s| s.title == title);
+    let all = section.into_iter().flat_map(|s| &s.shortcuts);
+    all.filter(|s| !s.hidden)
+}
+
+/// The rows of a section that have all these words.
+fn rows(t: &Tuna, section: &str, search: &str) -> Vec<ActionRow<Tuna>> {
     let shows = |title: &str, keys: &str| {
-        let text = format!("{title} {keys}").to_lowercase();
+        let text = format!("{title} {}", label(keys)).to_lowercase();
         search.split_whitespace().all(|w| text.contains(w))
     };
-    let mut page = page.group(
-        PreferencesGroup::new().row(
-            EntryRow::new("shortcut-search", "Search Shortcuts")
-                .text(t.typing.search.clone())
-                .on_change(|t: &mut Tuna, text, _| t.typing.search = text),
-        ),
-    );
-    let own = t.settings.strings(media_keys::OWN);
-    let rows = own.iter().filter_map(|path| {
-        let get = |name| t.settings.string(own_key(path, name));
-        let (name, keys, command) = (get("name"), get("binding"), get("command"));
-        if !shows(&name, &keys) {
-            return None;
-        }
-        let edited = path.clone();
-        let (path, row) = (
-            path.clone(),
-            ActionRow::new(format!("own-{path}"), name.clone()),
-        );
-        let remove = Button::icon(
-            format!("own-remove-{path}"),
-            "edit-delete-symbolic",
-            "Remove",
-        )
-        .style(ButtonStyle::Flat)
-        .on_press(move |t: &mut Tuna, ev| {
-            let mut all = t.settings.strings(media_keys::OWN);
-            all.retain(|p| *p != path);
-            t.set(ev, |s| s.set_strings(media_keys::OWN, &all));
-            for name in ["name", "binding", "command"] {
-                t.settings.reset(own_key(&path, name));
-            }
-        });
-        Some(
-            row.subtitle(command.clone())
-                .shortcut(keys.clone())
-                .button(remove)
-                .on_activated(move |t: &mut Tuna, ev| {
-                    let what = What::Own {
-                        path: Some(edited.clone()),
-                        name: name.clone(),
-                        command: command.clone(),
-                        old: keys.clone(),
-                    };
-                    start(t, what, ev);
-                }),
-        )
-    });
-    if t.settings.has(media_keys::OWN) {
-        page = page.group(group("Your Shortcuts").rows(rows).row(
-            ButtonRow::new("own-add", "Add Shortcut…").on_activated(|t: &mut Tuna, ev| {
-                let what = What::Own {
-                    path: None,
-                    name: String::new(),
-                    command: String::new(),
-                    old: String::new(),
-                };
-                start(t, what, ev);
-            }),
-        ));
-    }
-    for (section, schema) in SCHEMAS {
-        let rows: Vec<_> = bindings(t, schema)
-            .into_iter()
-            .filter_map(|key| {
-                let (title, keys) = (title(t, key), assigned(t, key));
-                if !shows(&title, &keys) {
-                    return None;
-                }
-                let row = ActionRow::new(id(key), title.clone())
-                    .shortcut(keys)
-                    .enabled(t.settings.is_writable(key));
-                let row = if t.settings.is_set(key) {
-                    row.button(
-                        Button::icon(format!("reset-{}", id(key)), "edit-undo-symbolic", "Reset")
-                            .style(ButtonStyle::Flat)
-                            .on_press(move |t: &mut Tuna, _| t.settings.reset(key)),
-                    )
-                } else {
-                    row
-                };
-                Some(row.on_activated(move |t: &mut Tuna, ev| {
-                    start(t, What::Setting(key, title.clone()), ev)
-                }))
+    let row = |key: String, title: String, keys: &str, changed: Option<Key>| {
+        let words = label(keys);
+        let row = ActionRow::new(key.clone(), title);
+        let row = match changed {
+            None => row.value(words),
+            Some(changed) => row.bold_value(words).button(
+                Button::icon(
+                    format!("reset-{key}"),
+                    "edit-clear-symbolic",
+                    "Reset Shortcut",
+                )
+                .style(ButtonStyle::Flat)
+                .circular()
+                .on_press(move |t: &mut Tuna, _| t.settings.reset(changed)),
+            ),
+        };
+        let pencil = Image::new("document-edit-symbolic");
+        row.suffix(hbox(6.0).child(hbox(0.0)).child(pencil))
+    };
+    if section == OWN {
+        let own = t.settings.strings(media_keys::OWN).into_iter();
+        return own
+            .filter_map(|path| {
+                let get = |name| t.settings.string(own_key(&path, name));
+                let (name, old, command) = (get("name"), get("binding"), get("command"));
+                shows(&name, &old).then(|| {
+                    let row = row(format!("own-{path}"), name.clone(), &old, None);
+                    row.on_activated(move |t: &mut Tuna, ev| {
+                        let what = What::Own {
+                            path: Some(path.clone()),
+                            name: name.clone(),
+                            command: command.clone(),
+                            old: old.clone(),
+                        };
+                        start(t, what, ev);
+                    })
+                })
             })
             .collect();
-        if !rows.is_empty() {
-            page = page.group(group(section).rows(rows));
-        }
     }
-    page
+    shown(t, section)
+        .filter_map(|s| {
+            let (key, title, keys) = (s.key, s.title.clone(), assigned(t, s.key));
+            shows(&title, &keys).then(|| {
+                let changed = t.settings.is_set(key).then_some(key);
+                row(id(key), title.clone(), &keys, changed)
+                    .enabled(t.settings.is_writable(key))
+                    .on_activated(move |t: &mut Tuna, ev| {
+                        start(t, What::Setting(key, title.clone()), ev);
+                    })
+            })
+        })
+        .collect()
 }
 
 fn start(t: &mut Tuna, what: What, ev: &mut Event<'_>) {
-    t.typing.editing = Some(Editing { what, keys: None });
+    let listening = !matches!(what, What::Own { .. });
+    t.typing.editing = Some(Editing {
+        what,
+        keys: None,
+        listening,
+    });
     // Or the desktop acts on the keys instead of passing them on.
-    ev.tx.set_inhibit_shortcuts(true);
+    ev.tx.set_inhibit_shortcuts(listening);
 }
 
 /// Asks for keys that a button sends, for a setting that holds one accelerator.
@@ -552,10 +800,9 @@ fn stop(t: &mut Tuna, ev: &mut Event<'_>) {
 /// Whoever else has these keys: a setting and its title.
 fn taken(t: &Tuna, keys: &str, but: Option<Key>) -> Option<(Key, String)> {
     let same = |k: &String| normal(k) == normal(keys);
-    let all = SCHEMAS.iter().flat_map(|(_, schema)| bindings(t, schema));
-    let mut all = all.filter(|k| Some(*k) != but);
-    let key = all.find(|k| t.settings.strings(*k).iter().any(same))?;
-    Some((key, title(t, key)))
+    let mut all = t.typing.sections.iter().flat_map(|s| &s.shortcuts);
+    let found = all.find(|s| Some(s.key) != but && t.settings.strings(s.key).iter().any(same))?;
+    Some((found.key, found.title.clone()))
 }
 
 /// An accelerator in one spelling, to compare it.
@@ -578,19 +825,24 @@ fn normal(keys: &str) -> (Vec<String>, String) {
 /// Hears keys while a shortcut is being changed.
 pub fn key(t: &mut Tuna, key: &KeyEvent, ev: &mut Event<'_>) -> bool {
     let base = ev.tx.key_base();
-    let Some(editing) = &mut t.typing.editing else {
+    let Some(editing) = t.typing.editing.as_mut().filter(|e| e.listening) else {
         return false;
     };
+    let own = matches!(editing.what, What::Own { .. });
     let plain = !(key.mods.ctrl || key.mods.alt || key.mods.logo || key.mods.shift);
     match &key.key {
         Pressed::Modifier { .. } => {}
-        Pressed::Escape if plain => stop(t, ev),
-        Pressed::Backspace if plain => editing.keys = Some(String::new()),
-        _ => match accelerator(key, base) {
-            Some(keys) => editing.keys = Some(keys),
-            None => ev.toast("Use it with Ctrl, Alt or Super"),
-        },
+        Pressed::Escape if plain && !own => stop(t, ev),
+        Pressed::Escape if plain => editing.listening = false,
+        Pressed::Backspace if plain => editing.found(String::new()),
+        _ => {
+            if let Some(keys) = accelerator(key, base) {
+                editing.found(keys);
+            }
+        }
     }
+    let listening = t.typing.editing.as_ref().is_some_and(|e| e.listening);
+    ev.tx.set_inhibit_shortcuts(listening);
     true
 }
 
@@ -686,20 +938,68 @@ fn symbol(c: char) -> Option<String> {
 
 pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
     let editing = t.typing.editing.as_ref()?;
-    let (heading, old, but) = match &editing.what {
-        What::Setting(key, title) => (title.clone(), assigned(t, *key), Some(*key)),
-        What::Sent(key, title) => (title.clone(), t.settings.string(*key), None),
-        What::Own { path: None, .. } => ("Add Shortcut".into(), String::new(), None),
-        What::Own { old, .. } => ("Change Shortcut".into(), old.clone(), None),
+    let own = matches!(editing.what, What::Own { .. });
+    let (heading, asks, old, but) = match &editing.what {
+        What::Setting(key, title) => ("Edit Shortcut", title, assigned(t, *key), Some(*key)),
+        What::Sent(key, title) => ("Edit Shortcut", title, t.settings.string(*key), None),
+        What::Own {
+            path: None, old, ..
+        } => ("Add Custom Shortcut", old, old.clone(), None),
+        What::Own { name, old, .. } => ("Custom Shortcut", name, old.clone(), None),
+    };
+    let asks = if asks.is_empty() {
+        "Enter the new shortcut".to_owned()
+    } else {
+        format!("Enter new keyboard shortcut for “{asks}”")
+    };
+    let said = |text: String| {
+        let name = text.find('“').map(|at| text[at..].to_owned());
+        let label = Label::new(text).bold(name.as_deref().unwrap_or_default());
+        PreferencesGroup::new().widget(label.centered())
     };
     let keys = editing.keys.clone().unwrap_or(old);
+    let mut groups = Vec::new();
+    if editing.listening {
+        let mut help = "Press Esc to cancel.".to_owned();
+        if !keys.is_empty() {
+            help += " Press Backspace to disable the keyboard shortcut";
+            help += if own { "." } else { " for this action." };
+        }
+        groups.push(said(asks));
+        groups.push(
+            PreferencesGroup::new().widget(
+                adw::vbox(0.0)
+                    .margin(0.0, 13.0)
+                    .child(crate::art::Plain("enter-keyboard-shortcut")),
+            ),
+        );
+        let help = Label::new(help).bold("Esc").bold("Backspace");
+        groups.push(PreferencesGroup::new().widget(help.dimmed().centered()));
+        let dialog = Dialog::preferences(heading, groups).size(500.0, 350.0);
+        return Some(dialog.on_close(stop));
+    }
     let sent = matches!(editing.what, What::Sent(..));
     let other =
         taken(t, &keys, but).filter(|_| !sent && !keys.is_empty() && editing.keys.is_some());
-    let mut groups = Vec::new();
-    let mut ready = editing.keys.is_some();
-    if let What::Own { name, command, .. } = &editing.what {
-        ready = !name.trim().is_empty() && !command.trim().is_empty() && !keys.is_empty();
+    let warning = other.map(|(_, title)| {
+        let text = format!(
+            "This key combination is already being used for “{title}”. This shortcut will be \
+             disabled."
+        );
+        let label = Label::new(text).style(LabelStyle::Heading);
+        PreferencesGroup::new().widget(label.centered())
+    });
+    let mut ready = true;
+    let mut adds = false;
+    if let What::Own {
+        path,
+        name,
+        command,
+        ..
+    } = &editing.what
+    {
+        adds = path.is_none();
+        ready = !name.trim().is_empty() && !command.trim().is_empty();
         let field =
             |key: &str, title: &str, text: &str, put: fn(&mut String, &mut String, String)| {
                 EntryRow::new(key, title)
@@ -724,38 +1024,71 @@ pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
                     "Command",
                     command,
                     |_, command, text| *command = text,
-                )),
+                ))
+                .row(
+                    ActionRow::new("own-keys", "Shortcut")
+                        .subtitle(label(&keys))
+                        .property()
+                        .suffix(Image::new("document-edit-symbolic"))
+                        .on_activated(|t: &mut Tuna, ev| {
+                            if let Some(editing) = &mut t.typing.editing {
+                                editing.listening = true;
+                                ev.tx.set_inhibit_shortcuts(true);
+                            }
+                        }),
+                ),
         );
-    }
-    let warning = other
-        .as_ref()
-        .map(|(_, title)| format!("Already used for “{title}”, which will lose it."));
-    groups.push(
-        PreferencesGroup::new()
-            .description(
-                warning.unwrap_or_else(|| "Press the new keys, or Backspace for none.".into()),
-            )
-            .row(ActionRow::new("new-keys", "Keys").shortcut(keys)),
-    );
-    groups.push(
-        PreferencesGroup::new().row(
-            ButtonRow::new("keys-set", "Set")
-                .enabled(ready)
-                .on_activated(|t: &mut Tuna, ev| {
-                    save(t, ev);
+        if let (Some(path), None) = (path.clone(), &warning) {
+            let remove = Button::new("own-remove", "Remove")
+                .style(ButtonStyle::Destructive)
+                .pill()
+                .on_press(move |t: &mut Tuna, ev| {
+                    let mut all = t.settings.strings(media_keys::OWN);
+                    all.retain(|p| *p != path);
+                    t.set(ev, |s| s.set_strings(media_keys::OWN, &all));
+                    for name in ["name", "binding", "command"] {
+                        t.settings.reset(own_key(&path, name));
+                    }
                     stop(t, ev);
-                }),
-        ),
-    );
+                });
+            groups.push(PreferencesGroup::new().widget(hbox(0.0).centered().child(remove)));
+        }
+    } else {
+        groups.push(said(asks));
+        groups.push(if keys.is_empty() {
+            let label = Label::new("Shortcut Disabled").style(LabelStyle::Title2);
+            PreferencesGroup::new().widget(label.centered())
+        } else {
+            let label = ShortcutLabel::new(keys);
+            PreferencesGroup::new().widget(hbox(0.0).centered().child(label))
+        });
+    }
+    groups.extend(warning);
+    let done = Button::new("keys-set", if adds { "Add" } else { "Done" })
+        .style(ButtonStyle::Suggested)
+        .enabled(ready)
+        .on_press(|t: &mut Tuna, ev| {
+            save(t, ev);
+            stop(t, ev);
+        });
     Some(
         Dialog::preferences(heading, groups)
-            .size(440.0, 0.0)
+            .size(500.0, 350.0)
+            .answers(Button::new("keys-cancel", "Cancel").on_press(stop), done)
             .on_close(stop),
     )
 }
 
+/// The same keys with Shift, or without if they had it.
+fn shifted(keys: &str) -> String {
+    match keys.to_lowercase().find("<shift>") {
+        Some(at) => format!("{}{}", &keys[..at], &keys[at + "<shift>".len()..]),
+        None => format!("<Shift>{keys}"),
+    }
+}
+
 fn save(t: &mut Tuna, ev: &mut Event<'_>) {
-    let Some(Editing { what, keys }) = t.typing.editing.take() else {
+    let Some(Editing { what, keys, .. }) = t.typing.editing.take() else {
         return;
     };
     let but = match &what {
@@ -778,6 +1111,11 @@ fn save(t: &mut Tuna, ev: &mut Event<'_>) {
         What::Setting(key, _) => {
             let keys: Vec<_> = keys.into_iter().filter(|k| !k.is_empty()).collect();
             t.set(ev, |s| s.set_strings(key, &keys));
+            let mut all = t.typing.sections.iter().flat_map(|s| &s.shortcuts);
+            if let Some(reverse) = all.find(|s| s.key == key).and_then(|s| s.reverse) {
+                let keys: Vec<_> = keys.iter().map(|k| shifted(k)).collect();
+                t.set(ev, |s| s.set_strings(reverse, &keys));
+            }
         }
         What::Own {
             path,

@@ -185,25 +185,25 @@ fn tell(t: &Tuna, method: &'static str, args: impl ToVariant) {
     ask(t, method, args, |_, _, _| {});
 }
 
+fn add_button() -> Button<Tuna> {
+    Button::new("printer-add", "Add Printer…")
+        .style(ButtonStyle::Suggested)
+        .on_press(|t: &mut Tuna, ev| t.open("add-printer", ev))
+}
+
 pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let Some(all) = &t.printers.all else {
         if !t.printers.asked {
             return page;
         }
-        let about = "The print service, CUPS, isn’t running.";
+        let about = "The system printing service doesn’t seem to be available";
         let status =
-            StatusPage::new("printer-error-symbolic", "No Print Service").description(about);
-        return Page::status("Printers", status);
-    };
-    let add = || {
-        Button::new("printer-add", "Add Printer…")
-            .on_press(|t: &mut Tuna, ev| t.open("add-printer", ev))
+            StatusPage::new("computer-fail-symbolic", "No Print Service").description(about);
+        return Page::status("Printers", status).header_end(add_button().enabled(false));
     };
     if all.printers.is_empty() {
-        let about = "Printers on the network that need no driver are found by themselves.";
-        let status = StatusPage::new("printer-symbolic", "No Printers")
-            .description(about)
-            .button(add().pill().style(ButtonStyle::Suggested));
+        let status = StatusPage::new("org.gnome.Settings-printers-symbolic", "No Printers")
+            .button(add_button().pill());
         return Page::status("Printers", status);
     }
     let rows = all.printers.iter().map(|p| {
@@ -218,12 +218,8 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 t.open("printer", ev);
             })
     });
-    page.group(PreferencesGroup::new().rows(rows)).group(
-        PreferencesGroup::new().row(
-            ButtonRow::new("printer-add", "Add Printer…")
-                .on_activated(|t: &mut Tuna, ev| t.open("add-printer", ev)),
-        ),
-    )
+    page.header_end(add_button())
+        .group(PreferencesGroup::new().rows(rows))
 }
 
 /// What CUPS calls a way to print, in words.

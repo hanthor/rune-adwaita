@@ -1,14 +1,12 @@
 //! Every panel of the app.
 
 use adw::prelude::*;
-use adw::{Accent, Build};
-use rune::{El, col, el, row};
 
 use crate::art::Illustration;
 use crate::keys::*;
 use crate::{
-    Tuna, access, apps, battery, bluetooth, color, displays, hardware, mouse, network, online,
-    printers, privacy, proxy, remote, sharing, system, tablet, tuna, typing, users, wallpaper,
+    Tuna, access, appearance, apps, battery, bluetooth, color, displays, hardware, mouse, network,
+    online, printers, privacy, proxy, remote, sharing, system, tablet, tuna, typing, users,
     wellbeing, wwan,
 };
 
@@ -86,6 +84,12 @@ pub const SECTIONS: &[&[Panel]] = &[
         ),
         sub(
             "display",
+            "display-settings",
+            "Display",
+            displays::screen_page,
+        ),
+        sub(
+            "display",
             "night-light",
             "Night Light",
             displays::night_light,
@@ -133,9 +137,8 @@ pub const SECTIONS: &[&[Panel]] = &[
             "appearance",
             "Appearance",
             "org.gnome.Settings-appearance-symbolic",
-            appearance,
+            appearance::panel,
         ),
-        sub("appearance", "wallpaper", "Wallpaper", wallpaper::panel),
         sub("appearance", "dock", "Dock", dock),
         sub("dock", "dock-behavior", "Dock Behavior", dock_behavior),
         sub("appearance", "top-bar", "Top Bar", top_bar_page),
@@ -163,6 +166,14 @@ pub const SECTIONS: &[&[Panel]] = &[
             tuna::extensions_page,
         ),
         sub("applications", "app-details", "App Settings", apps::app),
+        sub(
+            "app-details",
+            "app-fixed",
+            "Required Permissions",
+            apps::required,
+        ),
+        sub("app-details", "app-types", "Files & Links", apps::types),
+        sub("app-details", "app-storage", "Storage", apps::storage),
         page(
             "notifications",
             "Notifications",
@@ -233,6 +244,12 @@ pub const SECTIONS: &[&[Panel]] = &[
             "shortcuts",
             "Keyboard Shortcuts",
             typing::shortcuts,
+        ),
+        sub(
+            "shortcuts",
+            "shortcut-section",
+            "Shortcuts",
+            typing::section,
         ),
         sub(
             "keyboard",
@@ -334,6 +351,7 @@ pub const SECTIONS: &[&[Panel]] = &[
         sub("system", "region", "Region & Language", system::region),
         sub("system", "datetime", "Date & Time", system::date_time),
         sub("system", "users", "Users", users::panel),
+        sub("users", "user", "User", users::other),
         sub("system", "remote-desktop", "Remote Desktop", remote::page),
         sub("system", "updates", "Updates", system::updates_page),
         sub(
@@ -1034,161 +1052,6 @@ fn blur_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                         .visible(on && t.settings.has(blur_app::ENABLED)),
                 ),
         )
-}
-
-/// Two pictures of a desktop, light and dark.
-struct StylePicker {
-    dark: bool,
-    enabled: bool,
-}
-
-impl Widget<Tuna> for StylePicker {
-    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
-        let s = b.style;
-        let choice = |dark: bool, title: &str| {
-            let on = self.dark == dark;
-            let (desk, window, bar) = if dark {
-                (0x1a3a5c, 0x36363a, 0x222226)
-            } else {
-                (0x99c1f1, 0xffffff, 0xebebed)
-            };
-            let window = |x: f32, y: f32| {
-                let title = el()
-                    .w_full()
-                    .h(12.0)
-                    .fill(rune::Color::srgb(bar))
-                    .corners([6.0, 6.0, 0.0, 0.0]);
-                col()
-                    .absolute(x, y)
-                    .size(96.0, 62.0)
-                    .radius(6.0)
-                    .fill(rune::Color::srgb(window))
-                    .child(title)
-            };
-            let picture = el()
-                .size(200.0, 120.0)
-                .radius(9.0)
-                .clip_rounded(9.0)
-                .fill(rune::Color::srgb(desk));
-            let picture = picture.child(window(24.0, 18.0)).child(window(76.0, 40.0));
-            let ring = if on { s.accent_bg } else { s.tint(0.0) };
-            let frame = el()
-                .px(4.0)
-                .py(4.0)
-                .radius(13.0)
-                .border(3.0, ring)
-                .child(picture);
-            let card = col()
-                .key(if dark { "style-dark" } else { "style-light" })
-                .items_center()
-                .gap(6.0);
-            let card = card
-                .role("radio")
-                .checked(on)
-                .label(title.to_owned())
-                .focusable(self.enabled);
-            let card = card
-                .child(frame)
-                .child(rune::text(title.to_owned()).font(s.body()).a11y_hidden());
-            if !self.enabled {
-                return card.opacity(0.5);
-            }
-            card.on_press(b.press(move |t: &mut Tuna, ev| {
-                let value = if dark { "prefer-dark" } else { "default" };
-                t.set(ev, |s| s.set_string(interface::COLOR_SCHEME, value));
-            }))
-        };
-        let cards = [choice(false, "Default"), choice(true, "Dark")];
-        row()
-            .role("radiogroup")
-            .label("Style")
-            .justify_center()
-            .flex_wrap()
-            .gap(24.0)
-            .py(18.0)
-            .children(cards)
-    }
-}
-
-/// A dot for each accent colour.
-struct AccentPicker {
-    accent: String,
-    enabled: bool,
-}
-
-impl Widget<Tuna> for AccentPicker {
-    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
-        let s = b.style;
-        let dots = Accent::ALL.map(|a| {
-            let on = a.nick() == self.accent;
-            let dot = el().size(24.0, 24.0).radius(12.0).fill(a.color());
-            let ring = if on { a.color() } else { s.tint(0.0) };
-            let dot = row()
-                .key(format!("accent-{}", a.nick()))
-                .px(3.0)
-                .py(3.0)
-                .radius(17.0)
-                .border(2.0, ring)
-                .child(dot);
-            let dot = dot
-                .role("radio")
-                .checked(on)
-                .label(a.name())
-                .help(a.name())
-                .focusable(self.enabled);
-            if !self.enabled {
-                return dot.opacity(0.5);
-            }
-            dot.on_press(b.press(move |t: &mut Tuna, ev| {
-                t.set(ev, |s| s.set_string(interface::ACCENT, a.nick()));
-            }))
-        });
-        row()
-            .role("radiogroup")
-            .label("Accent color")
-            .gap(4.0)
-            .children(dots)
-    }
-}
-
-fn appearance(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let s = &t.settings;
-    let mut style = group("Style");
-    if s.has(interface::COLOR_SCHEME) {
-        style = style.row(ActionRow::new("style", "").prefix(StylePicker {
-            dark: s.string(interface::COLOR_SCHEME) == "prefer-dark",
-            enabled: s.is_writable(interface::COLOR_SCHEME),
-        }));
-    }
-    if s.has(interface::ACCENT) {
-        style = style.row(
-            ActionRow::new("accent", "Accent Color").suffix(AccentPicker {
-                accent: s.string(interface::ACCENT),
-                enabled: s.is_writable(interface::ACCENT),
-            }),
-        );
-    }
-    page.group(style)
-        .group(
-            PreferencesGroup::new()
-                .row(
-                    open("dock")
-                        .subtitle("Keep apps at the edge of the screen")
-                        .visible(s.has(dock::ENABLED)),
-                )
-                .row(
-                    open("top-bar")
-                        .subtitle("Tray icons, battery and quick settings")
-                        .visible(s.has(tray::ENABLED)),
-                )
-                .row(
-                    open("blur")
-                        .subtitle("Blur what is behind the shell")
-                        .visible(s.has(blur::ENABLED)),
-                )
-                .row(switch(t, interface::ANIMATIONS, "Animations")),
-        )
-        .group(PreferencesGroup::new().row(open("wallpaper")))
 }
 
 fn keyboard_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {

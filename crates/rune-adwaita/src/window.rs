@@ -506,6 +506,8 @@ impl<A: App> Window<A> {
             b.edges = (!show_sidebar, true);
             let bar = HeaderBar {
                 title_widget: self.page.title_widget.take(),
+                buttons: self.page.window_buttons,
+                subtitle: self.page.subtitle.take(),
                 start: std::mem::take(&mut self.page.header_start),
                 end: std::mem::take(&mut self.page.header_end),
                 ..HeaderBar::new(self.page.title.clone())
@@ -601,5 +603,27 @@ mod tests {
         assert_eq!((x.round(), y), (300.0, 400.0 - 24.0 - 23.0));
         t.click("toast-close");
         assert!(!t.has("toast"));
+    }
+
+    struct Bell(u32);
+
+    impl App for Bell {
+        fn view(&self, _: &ViewCx) -> Window<Self> {
+            let ring = Button::new("ring", "Ring").on_press(|b: &mut Bell, _| b.0 += 1);
+            Window::new(Page::content("Bell", ring))
+        }
+    }
+
+    #[test]
+    fn enter_and_space_press_buttons() {
+        let mut t = Tester::new(Bell(0), (600.0, 400.0));
+        for (n, key) in [rune::Key::Enter, rune::Key::Text(" ".into())]
+            .into_iter()
+            .enumerate()
+        {
+            t.act(|_, ev| ev.tx.focus("ring", true));
+            t.press(key);
+            assert_eq!(t.app().0, n as u32 + 1);
+        }
     }
 }

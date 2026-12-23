@@ -192,7 +192,7 @@ fn one(t: &Tuna, page: Page<Tuna>, modem: &Object<'_>, on: bool) -> Page<Tuna> {
 fn plan(t: &Tuna, c: &Object<'_>, device: &str) -> PreferencesGroup<Tuna> {
     let (of, roam) = (c.path.to_owned(), c.path.to_owned());
     PreferencesGroup::new()
-        .row(connection_row(t, c, device, ""))
+        .row(connection_row(t, c, device, None))
         .row(
             EntryRow::new(format!("apn-{of}"), "Access Point (APN)")
                 .text(c.string("gsm.apn"))

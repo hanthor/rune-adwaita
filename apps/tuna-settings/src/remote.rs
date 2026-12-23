@@ -11,7 +11,7 @@ use gio::glib::{self, Variant, prelude::*};
 use crate::Tuna;
 use crate::bus::path;
 use crate::keys::remote_desktop as keys;
-use crate::panels::{group, switch};
+use crate::panels::group;
 
 const UNIT: &str = "gnome-remote-desktop.service";
 const SECRETS: &str = "org.freedesktop.secrets";
@@ -26,6 +26,9 @@ pub struct State {
     /// Why the login can't be shown.
     problem: Option<String>,
     fingerprint: Option<String>,
+    verifying: bool,
+    /// Whether the page is about logging in from elsewhere.
+    others: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -313,11 +316,31 @@ fn turn(t: &mut Tuna, on: bool, ev: &mut Event<'_>) {
     );
 }
 
+/// Keeps the login, if there is a whole one.
+fn save(t: &mut Tuna) {
+    let login = t.remote.login.clone();
+    if login.user.trim().is_empty() || login.password.is_empty() {
+        return;
+    }
+    t.bus.background(
+        move || Keyring::open().and_then(|k| k.save(&login)),
+        |t, done, ev| match done {
+            Ok(()) => t.remote.problem = None,
+            Err(why) => ev.toast(format!("Couldn’t save the login: {why}")),
+        },
+    );
+}
+
+fn copy(key: &str, what: String) -> Button<Tuna> {
+    Button::icon(format!("copy-{key}"), "edit-copy-symbolic", "Copy")
+        .on_press(move |_: &mut Tuna, ev| ev.tx.copy(what.clone()))
+}
+
 pub fn page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let s = &t.settings;
     if !s.has(keys::ENABLED) {
         let status = StatusPage::new(
-            "preferences-desktop-remote-desktop-symbolic",
+            "org.gnome.Settings-remote-desktop-symbolic",
             "No Remote Desktop",
         );
         return Page::status(
@@ -325,79 +348,135 @@ pub fn page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             status.description("GNOME Remote Desktop isn’t installed."),
         );
     }
-    let on = s.bool(keys::ENABLED) && t.remote.runs;
-    let Login { user, password } = &t.remote.login;
-    let ready = !user.trim().is_empty() && !password.is_empty();
-    let port = s.number(keys::PORT);
-    let page = page.group(
-        PreferencesGroup::new()
+    let view = |id: &str, title: &str, icon: &str| {
+        View::new(id, title).icon(format!("org.gnome.Settings-{icon}-symbolic"))
+    };
+    let views = [
+        view("sharing", "Desktop Sharing", "desktop-sharing"),
+        view("login", "Remote Login", "remote-desktop"),
+    ];
+    let shown = if t.remote.others { "login" } else { "sharing" };
+    let views = ViewSwitcher::new(views, shown)
+        .on_select(|t: &mut Tuna, id, _| t.remote.others = id == "login");
+    let page = page.title_widget(views);
+    if t.remote.others {
+        // It is the system's own service, which only GNOME's helper may set up.
+        return page
             .description(
-                "See and use this screen from another computer, with an app for the RDP protocol.",
+                "Remotely connect to your user account when it’s not already being used. The \
+                 display resolution can be controlled from the connecting device.",
             )
-            .row(
-                SwitchRow::new("remote-on", "Desktop Sharing")
-                    .active(on)
-                    .on_toggle(turn),
-            )
-            .row(
-                SwitchRow::new("remote-control", "Remote Control")
-                    .subtitle("Others can also use the pointer and keyboard")
-                    .bind_inverted(s, keys::VIEW_ONLY),
-            ),
-    );
-    let page = page.group(
-        group("How to Connect")
-            .row(ActionRow::new("remote-host", "Address").value(crate::system::hostname(t)))
-            .row(ActionRow::new("remote-port", "Port").value(port.to_string()))
-            .row(switch(t, keys::OTHER_PORT, "Use Another Port When Taken"))
-            .row(
-                ActionRow::new("remote-fingerprint", "Fingerprint of This Computer")
-                    .subtitle(t.remote.fingerprint.clone().unwrap_or_default())
-                    .visible(t.remote.fingerprint.is_some()),
-            ),
-    );
-    page.group(
-        group("Login Details")
-            .description(t.remote.problem.clone().unwrap_or_else(|| {
-                "Kept in your keyring. Don’t use your own account’s password.".into()
-            }))
-            .row(
-                EntryRow::new("remote-user", "Username")
-                    .text(user.clone())
-                    .on_change(|t: &mut Tuna, text, _| t.remote.login.user = text),
-            )
-            .row(
-                EntryRow::new("remote-password", "Password")
-                    .secret()
-                    .text(password.clone())
-                    .on_change(|t: &mut Tuna, text, _| t.remote.login.password = text),
-            )
-            .row(
-                ButtonRow::new("remote-generate", "Generate New Password").on_activated(
-                    |t: &mut Tuna, _| {
-                        t.remote.login.password = crate::network::random_password();
-                    },
+            .group(
+                PreferencesGroup::new().row(
+                    ActionRow::new("remote-login", "Remote Login")
+                        .subtitle("Is set up in GNOME Settings")
+                        .button(Button::new("remote-login-open", "Open…").on_press(
+                            |t: &mut Tuna, ev| t.gnome(&["system", "remote-desktop"], ev),
+                        )),
                 ),
+            );
+    }
+    let on = s.bool(keys::ENABLED) && t.remote.runs;
+    let Login { user, password } = t.remote.login.clone();
+    let (host, port) = (crate::system::hostname(t), s.number(keys::PORT).to_string());
+    let property = |key: &str, title: &str, value: String| {
+        ActionRow::new(format!("remote-{key}"), title)
+            .subtitle(value.clone())
+            .property()
+            .button(copy(key, value))
+    };
+    let page = page
+        .description(
+            "Share your existing desktop with other devices. The remote connection uses the \
+             existing screen resolution.",
+        )
+        .group(
+            PreferencesGroup::new()
+                .row(
+                    SwitchRow::new("remote-on", "Desktop Sharing")
+                        .active(on)
+                        .on_toggle(turn),
+                )
+                .row(
+                    SwitchRow::new("remote-control", "Remote Control")
+                        .subtitle("Allows desktop shares to control the screen")
+                        .active(on && !s.bool(keys::VIEW_ONLY))
+                        .enabled(s.is_writable(keys::VIEW_ONLY))
+                        .on_toggle(|t: &mut Tuna, on, ev| {
+                            t.set(ev, |s| s.set_bool(keys::VIEW_ONLY, !on));
+                        }),
+                ),
+        )
+        .group(
+            group("How to Connect")
+                .description(
+                    "Use a remote desktop app to connect using the RDP protocol. Additional \
+                     information about the device’s network location may also be required.",
+                )
+                .row(property("host", "Hostname", host))
+                .row(property("port", "Port", if on { port } else { "—".into() }).enabled(on)),
+        );
+    let login = group("Login Details")
+        .description(t.remote.problem.clone().unwrap_or_default())
+        .row(
+            EntryRow::new("remote-user", "Username")
+                .text(user.clone())
+                .suffix(copy("user", user))
+                .on_apply(|t: &mut Tuna, text, _| {
+                    t.remote.login.user = text;
+                    save(t);
+                }),
+        )
+        .row(
+            EntryRow::new("remote-password", "Password")
+                .secret()
+                .text(password.clone())
+                .suffix(copy("password", password))
+                .on_apply(|t: &mut Tuna, text, _| {
+                    t.remote.login.password = text;
+                    save(t);
+                }),
+        );
+    page.group(login).group(
+        PreferencesGroup::new()
+            .separate_rows()
+            .row(
+                ButtonRow::new("remote-generate", "Generate New Password")
+                    .enabled(on)
+                    .on_activated(|t: &mut Tuna, _| {
+                        t.remote.login.password = crate::network::random_password();
+                        save(t);
+                    }),
             )
             .row(
-                ButtonRow::new("remote-save", "Save Login")
-                    .enabled(ready)
-                    .on_activated(|t: &mut Tuna, _| {
-                        let login = t.remote.login.clone();
-                        t.bus.background(
-                            move || Keyring::open().and_then(|k| k.save(&login)),
-                            |t, done, ev| {
-                                if done.is_ok() {
-                                    t.remote.problem = None;
-                                }
-                                ev.toast(done.map_or_else(
-                                    |why| format!("Couldn’t save the login: {why}"),
-                                    |()| "Saved".into(),
-                                ));
-                            },
-                        );
-                    }),
+                ButtonRow::new("remote-verify", "Verify Fingerprint")
+                    .enabled(on && t.remote.fingerprint.is_some())
+                    .on_activated(|t: &mut Tuna, _| t.remote.verifying = true),
             ),
+    )
+}
+
+/// Shows what the other computer should show when it connects.
+pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
+    let print = t
+        .remote
+        .fingerprint
+        .clone()
+        .filter(|_| t.remote.verifying)?;
+    let about = "The encryption fingerprint can be seen in connecting clients and should be \
+                 identical.";
+    let lines: Vec<_> = print.as_bytes().chunks(24).collect();
+    let lines: Vec<_> = lines.iter().map(|l| String::from_utf8_lossy(l)).collect();
+    let content = PreferencesGroup::new().description(about).row(
+        ActionRow::new("remote-fingerprint", "Fingerprint")
+            .subtitle(lines.join("\n"))
+            .property()
+            .button(copy("fingerprint", print)),
+    );
+    Some(
+        Dialog::preferences("Encryption Fingerprint", [content])
+            .size(420.0, 0.0)
+            .on_close(|t: &mut Tuna, _| t.remote.verifying = false),
     )
 }
 

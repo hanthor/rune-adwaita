@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use adw::Build;
 use adw::prelude::*;
 use gio::glib::{Variant, prelude::*};
-use rune::{Align, El, col, el, text};
+use rune::{El, col, row, text};
 
 use crate::Tuna;
 use crate::bus::{ANSWER, Bus, Call, DISPLAYS, NIGHT_LIGHT};
@@ -24,6 +24,10 @@ type Spec = (String, String, String, String);
 pub struct State {
     /// The layout being edited, with the serial of the one it started from.
     draft: Option<Layout>,
+    /// The screen whose page is open.
+    open: usize,
+    /// The screen being dragged, and how far on this page.
+    dragged: Option<(usize, f32, f32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,15 +47,6 @@ enum Edge {
     Right,
     Above,
     Below,
-}
-
-impl Edge {
-    const ALL: [(Self, &str); 4] = [
-        (Self::Left, "Left of"),
-        (Self::Right, "Right of"),
-        (Self::Above, "Above"),
-        (Self::Below, "Below"),
-    ];
 }
 
 /// One screen and how it is to be used.
@@ -274,6 +269,46 @@ impl Layout {
     }
 
     /// Makes `i` the screen the others are placed around.
+    /// Moves a screen by this much, to the nearest place where it touches another.
+    fn place(&mut self, i: usize, dx: i32, dy: i32) {
+        const SNAP: i32 = 100;
+        let sizes: Vec<_> = self.screens.iter().map(|s| s.size(self.logical)).collect();
+        let at = self.positions();
+        let Some((x, y)) = at[i].map(|(x, y)| (x + dx, y + dy)) else {
+            return;
+        };
+        let (w, h) = sizes[i];
+        // Along an edge: near its ends it lines up with them, and it can't leave it.
+        let along = |mine: i32, len: i32, its: i32, its_len: i32| {
+            let ends = [its, its + its_len - len];
+            let near = ends.into_iter().find(|e| (e - mine).abs() < SNAP);
+            near.unwrap_or(mine.clamp(its - len + SNAP.min(len), its + its_len - SNAP.min(its_len)))
+        };
+        let mut best: Option<(i64, (i32, i32))> = None;
+        for (j, place) in at.iter().enumerate().filter(|(j, _)| *j != i) {
+            let (Some((ax, ay)), (aw, ah)) = (*place, sizes[j]) else {
+                continue;
+            };
+            let (nx, ny) = (along(x, w, ax, aw), along(y, h, ay, ah));
+            for to in [(ax + aw, ny), (ax - w, ny), (nx, ay + ah), (nx, ay - h)] {
+                let mut all = at.clone();
+                all[i] = Some(to);
+                let away = i64::from(to.0 - x).pow(2) + i64::from(to.1 - y).pow(2);
+                if !self.overlaps(&all, &sizes) && best.is_none_or(|(b, _)| away < b) {
+                    best = Some((away, to));
+                }
+            }
+        }
+        if let Some((_, to)) = best {
+            let mut all: Vec<_> = at
+                .into_iter()
+                .map(|p| p.unwrap_or((i32::MIN / 4, 0)))
+                .collect();
+            all[i] = to;
+            self.relate(&all);
+        }
+    }
+
     fn set_primary(&mut self, i: usize) {
         let positions: Vec<_> = self
             .positions()
@@ -519,9 +554,10 @@ fn change(i: usize, f: impl Fn(&mut Screen) + 'static) -> impl Fn(&mut Tuna, &mu
     }
 }
 
-pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let night = PreferencesGroup::new().row(
+fn night_row(t: &Tuna) -> PreferencesGroup<Tuna> {
+    PreferencesGroup::new().row(
         NavigationRow::new("open-night-light", "Night Light")
+            .icon("night-light-symbolic")
             .value(if t.settings.bool(keys::ENABLED) {
                 "On"
             } else {
@@ -529,17 +565,17 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             })
             .visible(t.settings.has(keys::ENABLED))
             .on_activated(|t: &mut Tuna, ev| t.open("night-light", ev)),
-    );
-    let Some((layout, edited)) = shown(t) else {
-        return page
-            .group(
-                PreferencesGroup::new()
-                    .description("The compositor doesn’t say which screens there are."),
-            )
-            .group(night);
-    };
-    let page = if edited {
-        page.header_start(
+    )
+}
+
+/// Asks whether to apply what was changed, in place of the title.
+fn asking(page: Page<Tuna>, edited: bool) -> Page<Tuna> {
+    if !edited {
+        return page;
+    }
+    page.title("Apply Changes?")
+        .without_window_buttons()
+        .header_start(
             Button::new("displays-cancel", "Cancel")
                 .on_press(|t: &mut Tuna, _| t.displays.draft = None),
         )
@@ -548,67 +584,112 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 .style(ButtonStyle::Suggested)
                 .on_press(|t: &mut Tuna, _| apply(t)),
         )
-    } else {
-        page
+}
+
+pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let night = night_row(t);
+    let Some((layout, edited)) = shown(t) else {
+        return page
+            .group(
+                PreferencesGroup::new()
+                    .description("The compositor doesn’t say which screens there are."),
+            )
+            .group(night);
     };
-    let several = layout.screens.len() > 1;
-    let page = if several {
-        page.group(together(&layout))
-    } else {
-        page
-    };
-    let page = if layout.mirror {
-        page.group(mirrored(&layout))
-    } else {
-        layout
-            .screens
-            .iter()
-            .enumerate()
-            .fold(page, |page, (i, screen)| {
-                page.group(screen_group(&layout, i, screen, several))
-            })
+    let page = asking(page, edited);
+    let page = match layout.screens.len() {
+        0 => page,
+        1 => page.group(screen_rows(&layout, 0)),
+        _ => {
+            let page = page.group(together(&layout));
+            if layout.mirror {
+                page.group(mirrored(&layout))
+            } else {
+                page.group(arranged(t, &layout))
+            }
+        }
     };
     page.group(night)
 }
 
-/// How several screens are used together.
+/// The page of one screen of several.
+pub fn screen_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    let Some((layout, edited)) = shown(t) else {
+        return page;
+    };
+    let i = t.displays.open;
+    let Some(screen) = layout.screens.get(i) else {
+        return page;
+    };
+    let last = layout.screens.iter().filter(|s| s.on).count() == 1;
+    let on = screen.on;
+    asking(page.title(screen.name.clone()), edited)
+        .group(
+            PreferencesGroup::new().row(
+                SwitchRow::new(format!("screen{i}-on"), screen.name.clone())
+                    .active(on)
+                    // Something has to show this window.
+                    .enabled(!(on && last))
+                    .on_toggle(move |t: &mut Tuna, on, _| {
+                        edit(t, |l| {
+                            l.screens[i].on = on;
+                            if !on && l.primary == i {
+                                let next = l.screens.iter().position(|s| s.on);
+                                l.set_primary(next.unwrap_or(i));
+                            }
+                        });
+                    }),
+            ),
+        )
+        .group(screen_rows(&layout, i))
+}
+
+/// Whether several screens show one desktop or the same picture.
 fn together(layout: &Layout) -> PreferencesGroup<Tuna> {
-    let on = layout.screens.iter().filter(|s| s.on).count();
     let mode = ToggleGroup::new(
         "displays-mode",
         "Multiple Displays",
         [("join", "Join"), ("mirror", "Mirror")],
     )
+    .homogeneous()
     .active(if layout.mirror { "mirror" } else { "join" })
     .enabled(layout.mirror || !layout.shared_sizes().is_empty())
     .on_select(|t: &mut Tuna, id, _| edit(t, |l| l.set_mirror(id == "mirror")));
-    let names = layout.screens.iter().enumerate().filter(|(_, s)| s.on);
-    let names = names.map(|(i, s)| Choice::new(i.to_string(), numbered(layout, i, s)));
-    let group = PreferencesGroup::new()
-        .title("Multiple Displays")
-        .row(ActionRow::new("displays-together", "Use Them To").toggle_group(mode));
-    if layout.mirror {
-        return group;
-    }
-    group.widget(Arrangement(layout.clone())).row(
-        ComboRow::new("displays-primary", "Primary Display", names)
-            .subtitle("Contains top bar and Activities")
-            .selected(layout.primary.to_string())
-            .visible(on > 1)
-            .on_select(|t: &mut Tuna, id, _| {
-                if let Ok(i) = id.parse() {
-                    edit(t, |l| l.set_primary(i));
-                }
-            }),
-    )
+    PreferencesGroup::new()
+        .row(ActionRow::new("displays-together", "Multiple Displays").toggle_group(mode))
 }
 
-fn numbered(layout: &Layout, i: usize, screen: &Screen) -> String {
-    if layout.screens.len() > 1 {
-        format!("{} {}", i + 1, screen.name)
-    } else {
-        screen.name.clone()
-    }
+/// Where the screens are, and a way to each one's page.
+fn arranged(t: &Tuna, layout: &Layout) -> PreferencesGroup<Tuna> {
+    let on = layout.screens.iter().enumerate().filter(|(_, s)| s.on);
+    let names = on.map(|(i, s)| {
+        // The number and the name are two columns.
+        Choice::new(i.to_string(), format!("{}\u{2003}{}", i + 1, s.name))
+    });
+    let rows = layout.screens.iter().enumerate().map(|(i, screen)| {
+        NavigationRow::new(format!("open-screen{i}"), screen.name.clone())
+            .prefix(Number(i + 1))
+            .on_activated(move |t: &mut Tuna, ev| {
+                t.displays.open = i;
+                t.open("display-settings", ev);
+            })
+    });
+    PreferencesGroup::new()
+        .row(Arrangement {
+            layout: layout.clone(),
+            dragged: t.displays.dragged,
+        })
+        .row(
+            ComboRow::new("displays-primary", "Primary Display", names)
+                .subtitle("Contains top bar and Activities")
+                .selected(layout.primary.to_string())
+                .on_select(|t: &mut Tuna, id, _| {
+                    if let Ok(i) = id.parse() {
+                        edit(t, |l| l.set_primary(i));
+                    }
+                }),
+        )
+        .rows(rows)
 }
 
 fn size_name((w, h): (i32, i32)) -> String {
@@ -657,76 +738,19 @@ fn mirrored(layout: &Layout) -> PreferencesGroup<Tuna> {
     }))
 }
 
-fn screen_group(
-    layout: &Layout,
-    i: usize,
-    screen: &Screen,
-    several: bool,
-) -> PreferencesGroup<Tuna> {
+fn screen_rows(layout: &Layout, i: usize) -> PreferencesGroup<Tuna> {
     let key = |name: &str| format!("screen{i}-{name}");
-    let last = layout.screens.iter().filter(|s| s.on).count() == 1;
+    let group = PreferencesGroup::new();
+    let screen = &layout.screens[i];
     let on = screen.on;
-    let mut group = PreferencesGroup::new().title(numbered(layout, i, screen));
-    if several {
-        group = group.row(
-            SwitchRow::new(key("on"), "Use This Display")
-                .active(on)
-                // Something has to show this window.
-                .enabled(!(on && last))
-                .on_toggle(move |t: &mut Tuna, on, _| {
-                    edit(t, |l| {
-                        l.screens[i].on = on;
-                        if !on && l.primary == i {
-                            let next = l.screens.iter().position(|s| s.on);
-                            l.set_primary(next.unwrap_or(i));
-                        }
-                    });
-                }),
-        );
-    }
     let Some(mode) = screen.mode() else {
         return group;
     };
-    if let Some((beside, edge, _)) = screen.beside.filter(|_| several) {
-        let others = layout
-            .screens
-            .iter()
-            .enumerate()
-            .filter(|(j, s)| *j != i && s.on && !follows(layout, *j, i));
-        let choices: Vec<_> = others
-            .flat_map(|(j, s)| {
-                Edge::ALL.iter().enumerate().map(move |(e, (_, name))| {
-                    Choice::new(
-                        format!("{j}-{e}"),
-                        format!("{name} {}", numbered(layout, j, s)),
-                    )
-                })
-            })
-            .collect();
-        let edge = Edge::ALL.iter().position(|(e, _)| *e == edge).unwrap_or(0);
-        group = group.row(
-            ComboRow::new(key("place"), "Position", choices)
-                .selected(format!("{beside}-{edge}"))
-                .visible(on)
-                .on_select(move |t: &mut Tuna, id, _| {
-                    let place = id.split_once('-').and_then(|(j, e)| {
-                        Some((
-                            j.parse().ok()?,
-                            Edge::ALL.get(e.parse::<usize>().ok()?)?.0,
-                            0,
-                        ))
-                    });
-                    if let Some(place) = place {
-                        edit(t, |l| l.screens[i].beside = Some(place));
-                    }
-                }),
-        );
-    }
     let turns = [
         ("0", "Landscape"),
         ("1", "Portrait Right"),
         ("3", "Portrait Left"),
-        ("2", "Landscape (Flipped)"),
+        ("2", "Landscape (flipped)"),
     ];
     let same_size = || screen.modes.iter().filter(|m| m.size == mode.size);
     let mut rates: Vec<_> = same_size()
@@ -754,9 +778,17 @@ fn screen_group(
             })
         })
         .map_or_else(|| mode.id.clone(), |m| m.id.clone());
-    let variable = same_size().any(|m| m.variable) && same_size().any(|m| !m.variable);
-    let percent = |s: &f64| Choice::new(format!("{s:.4}"), format!("{:.0} %", s * 100.0));
-    let several_rates = rates.len() > 1;
+    let varies = screen.modes.iter().any(|m| m.variable);
+    let several_rates = !rates.is_empty();
+    let rate_row =
+        |key: String| ComboRow::new(key, "Refresh Rate", rates.clone()).selected(rate.clone());
+    let set_rate = move |t: &mut Tuna, id: String, ev: &mut Event<'_>| {
+        change(i, move |s| {
+            if let Some(mode) = s.modes.iter().position(|m| m.id == id) {
+                s.set_mode(mode);
+            }
+        })(t, ev);
+    };
     group
         .row(
             ComboRow::new(key("turn"), "Orientation", turns)
@@ -779,31 +811,35 @@ fn screen_group(
                 }),
         )
         .row(
-            SwitchRow::new(key("vrr"), "Variable Refresh Rate")
-                .active(mode.variable)
-                .visible(on && variable)
-                .on_toggle(move |t: &mut Tuna, on, ev| {
-                    change(i, move |s| {
-                        let now = s.mode().map(|m| (m.size, m.refresh));
-                        let mode =
-                            now.and_then(|(size, rate)| best(&s.modes, size, Some((rate, on))));
-                        if let Some(mode) = mode {
-                            s.set_mode(mode);
-                        }
-                    })(t, ev);
-                }),
+            rate_row(key("rate"))
+                .visible(on && several_rates && !varies)
+                .on_select(set_rate),
         )
         .row(
-            ComboRow::new(key("rate"), "Refresh Rate", rates)
-                .selected(rate)
-                .visible(on && several_rates)
-                .on_select(move |t: &mut Tuna, id, ev| {
-                    change(i, move |s| {
-                        if let Some(mode) = s.modes.iter().position(|m| m.id == id) {
-                            s.set_mode(mode);
-                        }
-                    })(t, ev);
-                }),
+            ExpanderRow::new(key("rates"), "Refresh Rate")
+                .value(if mode.variable {
+                    format!("Variable (up to {:.2} Hz)", mode.refresh)
+                } else {
+                    format!("{:.2} Hz", mode.refresh)
+                })
+                .visible(on && varies)
+                .row(
+                    SwitchRow::new(key("vrr"), "Variable Refresh Rate")
+                        .active(mode.variable)
+                        .enabled(same_size().any(|m| m.variable))
+                        .on_toggle(move |t: &mut Tuna, on, ev| {
+                            change(i, move |s| {
+                                let now = s.mode().map(|m| (m.size, m.refresh));
+                                let mode = now.and_then(|(size, rate)| {
+                                    best(&s.modes, size, Some((rate, on)))
+                                });
+                                if let Some(mode) = mode {
+                                    s.set_mode(mode);
+                                }
+                            })(t, ev);
+                        }),
+                )
+                .row(rate_row(key("rate-of")).on_select(set_rate)),
         )
         .row(
             SwitchRow::new(key("hdr"), "HDR (High Dynamic Range)")
@@ -819,205 +855,397 @@ fn screen_group(
                     change(i, move |s| s.underscan = Some(on))(t, ev)
                 }),
         )
-        .row(
-            ComboRow::new(key("scale"), "Scale", mode.scales.iter().map(percent))
-                .selected(
-                    mode.scales
-                        .iter()
-                        .min_by(|a, b| {
-                            (*a - screen.scale)
-                                .abs()
-                                .total_cmp(&(*b - screen.scale).abs())
-                        })
-                        .map_or_else(String::new, |s| format!("{s:.4}")),
-                )
-                .visible(on && mode.scales.len() > 1)
-                .on_select(move |t: &mut Tuna, id, ev| {
-                    change(i, move |s| {
-                        // The exact value: the compositor refuses a rounded one.
-                        let exact = s.mode().and_then(|m| {
-                            m.scales.iter().copied().find(|s| format!("{s:.4}") == id)
-                        });
-                        s.scale = exact.unwrap_or(s.scale);
-                    })(t, ev);
-                }),
-        )
+        .row(ScaleRow {
+            i,
+            now: screen.scale,
+            scales: mode.scales.clone(),
+            visible: on && mode.scales.len() > 1,
+        })
 }
 
-/// Whether screen `j` is placed by way of screen `i`.
-fn follows(layout: &Layout, mut j: usize, i: usize) -> bool {
-    for _ in 0..layout.screens.len() {
-        match layout.screens[j].beside {
-            Some((next, ..)) if next == i => return true,
-            Some((next, ..)) => j = next,
-            None => return false,
+/// How large things are, as a few buttons when there is room.
+struct ScaleRow {
+    i: usize,
+    now: f64,
+    scales: Vec<f64>,
+    visible: bool,
+}
+
+impl Row<Tuna> for ScaleRow {
+    fn info(&self) -> adw::RowInfo {
+        adw::RowInfo {
+            key: format!("screen{}-scale", self.i),
+            title: "Scale".into(),
+            subtitle: None,
+            visible: self.visible,
         }
     }
-    false
+
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let (i, now) = (self.i, self.now);
+        let id = |s: &f64| format!("{s:.4}");
+        let nearest = self
+            .scales
+            .iter()
+            .min_by(|a, b| (*a - now).abs().total_cmp(&(*b - now).abs()));
+        let nearest = nearest.map_or_else(String::new, id);
+        let select = move |t: &mut Tuna, id: String, ev: &mut Event<'_>| {
+            change(i, move |s| {
+                // The exact value: the compositor refuses a rounded one.
+                let exact = s
+                    .mode()
+                    .and_then(|m| m.scales.iter().copied().find(|s| format!("{s:.4}") == id));
+                s.scale = exact.unwrap_or(s.scale);
+            })(t, ev);
+        };
+        let named = self
+            .scales
+            .iter()
+            .map(|s| Choice::new(id(s), format!("{} %", (s * 100.0) as i32)));
+        let key = self.info().key;
+        let count = self.scales.len();
+        if count > 5 || (count > 2 && b.width() < 550.0) {
+            let row = ComboRow::new(key, "Scale", named).selected(nearest);
+            return Box::new(row.on_select(select)).build(b);
+        }
+        let choices = ToggleGroup::new(format!("{key}-of"), "Scale", named)
+            .homogeneous()
+            .active(nearest)
+            .on_select(select);
+        Box::new(ActionRow::new(key, "Scale").toggle_group(choices)).build(b)
+    }
 }
 
-/// A picture of how the screens lie.
-struct Arrangement(Layout);
+/// The number of a screen, in a circle.
+struct Number(usize);
 
-impl Widget<Tuna> for Arrangement {
+impl Widget<Tuna> for Number {
     fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
-        const HEIGHT: f32 = 160.0;
-        let s = &b.style;
-        let layout = &self.0;
+        let font = b.style.heading();
+        number(self.0, font)
+    }
+}
+
+fn number(n: usize, font: rune::TextStyle) -> El {
+    let text = text(n.to_string()).font(font).color(rune::Color::BLACK);
+    row()
+        .size(22.0, 22.0)
+        .radius(11.0)
+        .center()
+        .fill(rune::Color::srgb(0xdddddd))
+        .a11y_hidden()
+        .child(text)
+}
+
+/// A picture of how the screens lie, which can be dragged.
+struct Arrangement {
+    layout: Layout,
+    dragged: Option<(usize, f32, f32)>,
+}
+
+impl Row<Tuna> for Arrangement {
+    fn info(&self) -> adw::RowInfo {
+        adw::RowInfo {
+            key: "displays-arrangement".into(),
+            title: "Arrangement".into(),
+            subtitle: None,
+            visible: true,
+        }
+    }
+
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        const HEIGHT: f32 = 179.0;
+        /// Room on each side, in screens.
+        const MARGIN: f32 = 0.66;
+        let s = b.style;
+        let mut large = s.heading();
+        large.size *= 1.2;
+        let layout = &self.layout;
         let at = layout.positions();
         let sizes: Vec<_> = layout
             .screens
             .iter()
             .map(|s| s.size(layout.logical))
             .collect();
-        let ends = |f: fn((i32, i32), (i32, i32)) -> i32| {
-            let on = at
-                .iter()
-                .zip(&sizes)
-                .filter_map(|(p, s)| Some(f((*p)?, *s)));
-            on.max().unwrap_or(1).max(1) as f32
+        let shown = || {
+            let both = at.iter().zip(&sizes);
+            both.filter_map(|(at, size)| Some(((*at)?, *size)))
         };
-        let (w, h) = (ends(|p, s| p.0 + s.0), ends(|p, s| p.1 + s.1));
-        let zoom = (HEIGHT / h).min(420.0 / w);
-        let mut board = el().size(w * zoom, h * zoom);
-        for (i, (at, size)) in at.iter().zip(&sizes).enumerate() {
-            let Some((x, y)) = at else { continue };
-            let primary = i == layout.primary;
-            let (fill, fg) = if primary {
-                (s.accent_bg, s.accent_fg)
-            } else {
-                (s.tint(0.12), s.fg)
+        type Placed = ((i32, i32), (i32, i32));
+        let most = |f: fn(Placed) -> i32| shown().map(f).max().unwrap_or(1).max(1) as f32;
+        let (w, h) = (most(|(p, s)| p.0 + s.0), most(|(p, s)| p.1 + s.1));
+        let (widest, tallest) = (most(|(_, s)| s.0), most(|(_, s)| s.1));
+        let room = adw::style::clamped(b.width()) - 24.0;
+        let zoom = (HEIGHT / (h + 2.0 * MARGIN * tallest)).min(room / (w + 2.0 * MARGIN * widest));
+        let mut board = rune::el().size(w * zoom, h * zoom);
+        let mut screens: Vec<_> = at.iter().zip(&sizes).enumerate().collect();
+        // What is being dragged goes over the others.
+        screens.sort_by_key(|(i, _)| self.dragged.is_some_and(|d| d.0 == *i));
+        for (i, (at, size)) in screens {
+            let Some((x, y)) = *at else { continue };
+            let (dx, dy) = match self.dragged {
+                Some((of, dx, dy)) if of == i => (dx, dy),
+                _ => (0.0, 0.0),
+            };
+            let (x, y) = ((x as f32 * zoom).floor(), (y as f32 * zoom).floor());
+            let (w, h) = (
+                (size.0 as f32 * zoom).floor(),
+                (size.1 as f32 * zoom).floor(),
+            );
+            let mut screen = col()
+                .key(format!("arrange-{i}"))
+                .absolute(x + dx + 1.0, y + dy)
+                .size(w - 1.0, h - 1.0)
+                .radius(5.0)
+                .fill(s.window_bg)
+                .border(1.0, s.tint(0.15))
+                .clip_rounded(5.0);
+            let bar = if i == layout.primary { 8.0 } else { 0.0 };
+            screen = screen
+                .child(rune::el().w_full().h(bar).fill(rune::Color::BLACK))
+                .child(
+                    col()
+                        .w_full()
+                        .grow(1.0)
+                        .center()
+                        .child(number(i + 1, large)),
+                );
+            let release = move |t: &mut Tuna, dx: f32, dy: f32| {
+                let by = |d: f32| (d / zoom).round() as i32;
+                edit(t, |l| l.place(i, by(dx), by(dy)));
             };
             board = board.child(
-                col()
-                    .absolute(*x as f32 * zoom + 1.5, *y as f32 * zoom + 1.5)
-                    .size(size.0 as f32 * zoom - 3.0, size.1 as f32 * zoom - 3.0)
-                    .center()
-                    .radius(6.0)
-                    .fill(fill)
-                    .child(
-                        text((i + 1).to_string())
-                            .font(s.title_2())
-                            .color(fg)
-                            .align(Align::Center),
-                    ),
+                screen.on_drag(move |shell: &mut adw::Shell<Tuna>, drag, tx| {
+                    let (dx, dy, ended) = (drag.dx, drag.dy, matches!(drag.phase, rune::Phase::Up));
+                    let cancelled = drag.cancelled;
+                    shell.act(tx, |t, _| {
+                        t.displays.dragged = (!ended).then_some((i, dx, dy));
+                        if ended && !cancelled && dx.hypot(dy) > 4.0 {
+                            release(t, dx, dy);
+                        }
+                    });
+                }),
             );
         }
-        col().w_full().center().py(18.0).a11y_hidden().child(board)
+        col()
+            .w_full()
+            .h(HEIGHT)
+            .center()
+            .role("image")
+            .label("Arrangement of the screens")
+            .child(board)
     }
-}
-
-/// Hours since midnight as a time of day.
-fn clock(hours: f64) -> String {
-    let minutes = (hours * 60.0).round() as i64;
-    format!(
-        "{:02}:{:02}",
-        minutes.div_euclid(60) % 24,
-        minutes.rem_euclid(60)
-    )
-}
-
-/// A time of day, such as "20:30", "8:30 pm" or "20", as hours since midnight.
-pub fn hours(text: &str) -> Option<f64> {
-    let text = text.trim().to_lowercase();
-    let (digits, add) = match (text.strip_suffix("pm"), text.strip_suffix("am")) {
-        (Some(t), _) => (t, Some(12.0)),
-        (_, Some(t)) => (t, Some(0.0)),
-        _ => (text.as_str(), None),
-    };
-    let (h, m) = digits
-        .trim()
-        .split_once([':', '.'])
-        .unwrap_or((digits.trim(), "0"));
-    let (h, m): (u8, u8) = (h.parse().ok()?, m.parse().ok()?);
-    let limit = if add.is_some() { 12 } else { 23 };
-    (h <= limit && m < 60).then_some(())?;
-    let h = f64::from(if add.is_some() { h % 12 } else { h });
-    Some(h + add.unwrap_or(0.0) + f64::from(m) / 60.0)
 }
 
 pub fn night_light(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let s = &t.settings;
     let on = s.bool(keys::ENABLED);
     let color = t.bus.object(NIGHT_LIGHT, COLOR_PATH, COLOR);
-    let paused = on && color.is_some_and(|c| c.bool("DisabledUntilTomorrow"));
-    let page = if paused {
-        let again = Button::new("night-again", "Restart Filter").on_press(|t: &mut Tuna, _| {
-            let call = Call::set(
-                NIGHT_LIGHT,
-                COLOR_PATH,
-                COLOR,
-                "DisabledUntilTomorrow",
-                false,
-            );
-            t.bus.tell(call, "Couldn’t turn Night Light on again");
-        });
-        page.banner("Temporarily Disabled Until Tomorrow", Some(again))
+    let (_, edited) = shown(t).unzip();
+    let page = asking(page, edited == Some(true));
+    let page = if color.is_some_and(|c| c.bool("DisabledUntilTomorrow")) {
+        page.top_bar(Paused)
     } else {
         page
     };
     let automatic = s.bool(keys::AUTOMATIC);
-    // The sun's times are known once the compositor knows where it is.
-    let sun = color.and_then(|c| Some((c.get::<f64>("Sunset")?, c.get::<f64>("Sunrise")?)));
-    let sun = sun.filter(|(set, rise)| *set >= 0.0 && *rise >= 0.0);
-    let time = |key: Key, title: &str| {
-        EntryRow::new(id(key), title)
-            .text(clock(s.number(key)))
-            .visible(on && !automatic && s.has(key))
-            .enabled(s.is_writable(key))
-            .on_apply(move |t: &mut Tuna, text, ev| match hours(&text) {
-                Some(hours) => t.set(ev, |s| s.set_number(key, hours)),
-                None => ev.toast("Write a time such as 20:30"),
-            })
-    };
-    let warmth = keys::TEMPERATURE;
-    page.group(
-        PreferencesGroup::new()
-            .description(
-                "Night light makes the screen color warmer. This can help to prevent eye strain \
-                 and sleeplessness.",
-            )
-            .row(SwitchRow::new(id(keys::ENABLED), "Night Light").bind(s, keys::ENABLED)),
+    page.description(
+        "Night light makes the screen color warmer. This can help to prevent eye strain and \
+         sleeplessness.",
     )
     .group(
         PreferencesGroup::new()
+            .row(SwitchRow::new(id(keys::ENABLED), "Night Light").bind(s, keys::ENABLED))
             .row(
                 ComboRow::new(
                     id(keys::AUTOMATIC),
                     "Schedule",
                     [("sun", "Sunset to Sunrise"), ("manual", "Manual Schedule")],
                 )
-                .subtitle(match sun {
-                    Some((set, rise)) if automatic => {
-                        format!("From {} to {}", clock(set), clock(rise))
-                    }
-                    _ => String::new(),
-                })
                 .selected(if automatic { "sun" } else { "manual" })
-                .visible(on && s.has(keys::AUTOMATIC))
-                .enabled(s.is_writable(keys::AUTOMATIC))
+                .visible(s.has(keys::AUTOMATIC) && s.bool(crate::keys::location::ENABLED))
+                .enabled(on && s.is_writable(keys::AUTOMATIC))
                 .on_select(|t: &mut Tuna, id, ev| {
                     t.set(ev, |s| s.set_bool(keys::AUTOMATIC, id == "sun"))
                 }),
             )
-            .row(time(keys::FROM, "From"))
-            .row(time(keys::TO, "To"))
             .row(
-                // Warmer to the right, which is a lower temperature.
-                SliderRow::new(id(warmth), "Color Temperature", 1700.0, 4700.0)
-                    .value(1700.0 + 4700.0 - s.number(warmth))
-                    .ends("Less Warm", "More Warm")
-                    .visible(on && s.has(warmth))
-                    .enabled(s.is_writable(warmth))
-                    .on_change(move |t: &mut Tuna, value, ev| {
-                        t.set(ev, |s| s.set_number(warmth, 1700.0 + 4700.0 - value));
-                        // Shows it for a few seconds even in daylight.
-                        let preview =
-                            Call::new(NIGHT_LIGHT, COLOR_PATH, COLOR, "NightLightPreview");
-                        t.bus.call(preview.args((5u32,)), |_, _, _| {});
+                ActionRow::new("night-times", "Times")
+                    .enabled(on)
+                    .visible(s.has(keys::FROM))
+                    .suffix(Times {
+                        times: [(keys::FROM, "From"), (keys::TO, "To")]
+                            .map(|(key, title)| (key, title, s.number(key))),
+                        halves: s.string(crate::keys::interface::CLOCK_FORMAT) == "12h",
+                        // By the sun, they are what they are.
+                        enabled: !automatic && s.is_writable(keys::FROM),
                     }),
-            ),
+            )
+            .row(Warmth {
+                now: s.number(keys::TEMPERATURE),
+                visible: s.has(keys::TEMPERATURE),
+                enabled: on && s.is_writable(keys::TEMPERATURE),
+            }),
     )
+}
+
+/// Says that Night Light is off for now (a `GtkInfoBar`).
+struct Paused;
+
+impl Widget<Tuna> for Paused {
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let s = b.style;
+        let again = Button::new("night-again", "Restart Filter").on_press(|t: &mut Tuna, _| {
+            let off = "DisabledUntilTomorrow";
+            let call = Call::set(NIGHT_LIGHT, COLOR_PATH, COLOR, off, false);
+            t.bus.tell(call, "Couldn’t turn Night Light on again");
+        });
+        let words = text("Temporarily Disabled Until Tomorrow").font(s.heading());
+        let bar = row()
+            .w_full()
+            .h(70.0)
+            .items_center()
+            .gap(16.0)
+            .pl(18.0)
+            .pr(24.0)
+            .role("status")
+            .child(words.grow(1.0).shrink().min_w(0.0).wrap())
+            .child(Box::new(again).build(b));
+        col()
+            .w_full()
+            .fill(s.accent_bg.alpha(0.3))
+            .child(bar)
+            .child(rune::el().w_full().h(1.0).fill(s.border()))
+    }
+}
+
+/// When Night Light starts and ends.
+struct Times {
+    times: [(Key, &'static str, f64); 2],
+    /// Count to twelve twice.
+    halves: bool,
+    enabled: bool,
+}
+
+impl Widget<Tuna> for Times {
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let s = b.style;
+        let mut line = row().items_center().gap(6.0).my(12.0);
+        for (n, (key, title, now)) in self.times.into_iter().enumerate() {
+            let minutes = (now * 60.0).round() as u32 % (24 * 60);
+            let (hour, minute) = (minutes / 60, minutes % 60);
+            let set = move |t: &mut Tuna, ev: &mut Event<'_>, hour: u32, minute: u32| {
+                let time = f64::from(hour) + f64::from(minute) / 60.0;
+                t.set(ev, |s| s.set_number(key, time));
+            };
+            let (shown, range) = if self.halves {
+                ((hour + 11) % 12 + 1, (1, 12))
+            } else {
+                (hour, (0, 23))
+            };
+            let hours = adw::SpinButton::new(
+                format!("{}-hour", id(key)),
+                format!("{title}: Hour"),
+                shown,
+                range,
+            )
+            .enabled(self.enabled)
+            .on_change(move |t: &mut Tuna, to, ev| {
+                let to = if range.0 == 1 {
+                    to % 12 + hour / 12 * 12
+                } else {
+                    to
+                };
+                set(t, ev, to, minute);
+            });
+            let minutes = adw::SpinButton::new(
+                format!("{}-minute", id(key)),
+                format!("{title}: Minute"),
+                minute,
+                (0, 59),
+            )
+            .enabled(self.enabled)
+            .on_change(move |t: &mut Tuna, to, ev| set(t, ev, hour, to));
+            let mut time = row()
+                .items_center()
+                .gap(4.0)
+                .child(Box::new(hours).build(b))
+                .child(text(":").font(s.body()).color(s.fg))
+                .child(Box::new(minutes).build(b));
+            if self.halves {
+                let half = Button::new(
+                    format!("{}-half", id(key)),
+                    if hour < 12 { "AM" } else { "PM" },
+                )
+                .enabled(self.enabled)
+                .on_press(move |t: &mut Tuna, ev| set(t, ev, (hour + 12) % 24, minute));
+                time = time.child(Box::new(half).build(b));
+            }
+            let title = text(title).font(s.body()).color(s.dimmed());
+            line = line
+                .child(title.ml(if n == 0 { 0.0 } else { 6.0 }))
+                .child(time);
+        }
+        line
+    }
+}
+
+/// How warm the screen gets.
+struct Warmth {
+    now: f64,
+    visible: bool,
+    enabled: bool,
+}
+
+impl Row<Tuna> for Warmth {
+    fn info(&self) -> adw::RowInfo {
+        adw::RowInfo {
+            key: id(keys::TEMPERATURE),
+            title: "Color Temperature".into(),
+            subtitle: None,
+            visible: self.visible,
+        }
+    }
+
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        const COLD: f64 = 4700.0;
+        const WARM: f64 = 1700.0;
+        // Warmer to the right, which is a lower temperature.
+        let turned = |k: f64| COLD + WARM - k;
+        let info = self.info();
+        let mut slider = Slider::new(
+            format!("{}-slider", info.key),
+            info.title.clone(),
+            turned(self.now),
+            (WARM, COLD),
+        )
+        .gradient(rune::Color::srgb(0xffe1c4), rune::Color::srgb(0xff7a00))
+        .on_change(move |t: &mut Tuna, value, ev| {
+            t.set(ev, |s| {
+                s.set_number(keys::TEMPERATURE, turned(value).round())
+            });
+            // Shows it for a few seconds even in daylight.
+            let preview = Call::new(NIGHT_LIGHT, COLOR_PATH, COLOR, "NightLightPreview");
+            t.bus.call(preview.args((5u32,)), |_, _, _| {});
+        });
+        for mark in [1700.0, 2700.0, 3700.0, 4700.0] {
+            slider = slider.mark(mark, "");
+        }
+        let s = b.style;
+        let slider = slider.enabled(self.enabled);
+        let title = text(info.title.clone()).font(s.body()).color(s.fg);
+        let title = title.opacity(if self.enabled { 1.0 } else { 0.5 });
+        col()
+            .key(info.key)
+            .role("group")
+            .label(info.title)
+            .w_full()
+            .px(14.0)
+            .py(14.0)
+            .gap(6.0)
+            .child(title.a11y_hidden())
+            .child(Box::new(slider).build(b))
+    }
 }
 
 /// What `GetCurrentState` answers for a laptop with a monitor on its right.
@@ -1150,16 +1378,7 @@ mod tests {
     }
 
     #[test]
-    fn times() {
-        assert_eq!(clock(20.5), "20:30");
-        assert_eq!(clock(23.9999), "00:00");
-        assert_eq!(hours("20:30"), Some(20.5));
-        assert_eq!(hours("8:30 PM"), Some(20.5));
-        assert_eq!(hours("12am"), Some(0.0));
-        assert_eq!(
-            (hours("24:00"), hours("x"), hours("13 pm")),
-            (None, None, None)
-        );
+    fn sizes_are_named() {
         assert_eq!(size_name((1920, 1200)), "1920 × 1200 (16:10)");
     }
 }
