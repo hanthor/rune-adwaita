@@ -1583,7 +1583,7 @@ impl Painting {
                 let paint = self.clone();
                 let arrow = symbolic("pan-end-symbolic", 16.0, s.fg);
                 let arrow = if open {
-                    arrow.icon_rotation(90.0)
+                    arrow.icon_rotation(std::f32::consts::FRAC_PI_2)
                 } else {
                     arrow
                 };

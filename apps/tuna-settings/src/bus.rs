@@ -129,6 +129,52 @@ pub const TIMEDATE: Service = Service {
     side: Side::System,
     objects: Objects::Idle("/org/freedesktop/timedate1", "org.freedesktop.timedate1"),
 };
+/// Whether this computer can sleep and turn off.
+pub const LOGIN: Service = Service {
+    name: "org.freedesktop.login1",
+    side: Side::System,
+    objects: Objects::One("/org/freedesktop/login1", "org.freedesktop.login1.Manager"),
+};
+/// Whether a screen can be dimmed.
+pub const BRIGHTNESS: Service = Service {
+    name: "org.gnome.Shell.Brightness",
+    side: Side::Session,
+    objects: Objects::One("/org/gnome/Shell/Brightness", "org.gnome.Shell.Brightness"),
+};
+/// The light sensor.
+pub const SENSORS: Service = Service {
+    name: "net.hadess.SensorProxy",
+    side: Side::System,
+    objects: Objects::One("/net/hadess/SensorProxy", "net.hadess.SensorProxy"),
+};
+pub const HOUSEKEEPING: Service = Service {
+    name: "org.gnome.SettingsDaemon.Housekeeping",
+    side: Side::Session,
+    objects: Objects::One(
+        "/org/gnome/SettingsDaemon/Housekeeping",
+        "org.gnome.SettingsDaemon.Housekeeping",
+    ),
+};
+pub const USB_PROTECTION: Service = Service {
+    name: "org.gnome.SettingsDaemon.UsbProtection",
+    side: Side::Session,
+    objects: Objects::One(
+        "/org/gnome/SettingsDaemon/UsbProtection",
+        "org.gnome.SettingsDaemon.UsbProtection",
+    ),
+};
+/// Collects reports of crashes.
+pub const PROBLEMS: Service = Service {
+    name: "org.freedesktop.problems.daemon",
+    side: Side::System,
+    objects: Objects::One("/org/freedesktop/problems", "org.freedesktop.problems"),
+};
+/// The screen reader.
+pub const ORCA: Service = Service {
+    name: "org.gnome.Orca1.Service",
+    side: Side::Session,
+    objects: Objects::One("/org/gnome/Orca1/Service", "org.gnome.Orca1.Service"),
+};
 /// What sandboxed apps may do.
 pub const PERMISSIONS: Service = Service {
     name: "org.freedesktop.impl.portal.PermissionStore",
@@ -453,7 +499,6 @@ impl Bus {
     }
 
     /// Whether the service runs.
-    #[cfg(test)]
     pub fn runs(&self, service: Service) -> bool {
         self.services
             .get(service.name)

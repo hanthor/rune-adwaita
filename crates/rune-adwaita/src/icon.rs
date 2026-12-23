@@ -23,7 +23,11 @@ const CONTEXTS: [&str; 9] = [
 ];
 
 /// Drawn for this library, for systems without an icon theme.
-static FALLBACKS: [Icon; 13] = [
+static FALLBACKS: [Icon; 14] = [
+    glyph(
+        "adw-expander-arrow-symbolic",
+        r#"<path d="M3 5.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
     // GTK apps get this one from inside libadwaita, so no theme has it.
     glyph(
         "adw-external-link-symbolic",
@@ -94,6 +98,20 @@ thread_local! {
 /// Folders added by [`add_search_path`]. Shared, as Rune may draw on another thread.
 static EXTRA: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
+/// Icons added by [`add`].
+static OWN: RwLock<Vec<(&'static str, &'static str)>> = RwLock::new(Vec::new());
+
+/// Adds icons that are part of the app itself, as names with their SVG. They come before the
+/// themes, so that an app looks the same everywhere.
+///
+/// ```
+/// adw::icon::add([("my-app-symbolic", r#"<svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg>"#)]);
+/// ```
+pub fn add(icons: impl IntoIterator<Item = (&'static str, &'static str)>) {
+    OWN.write().unwrap_or_else(|e| e.into_inner()).extend(icons);
+    CACHE.with_borrow_mut(HashMap::clear);
+}
+
 /// Also looks for `name.svg` files in `dir`, before the themes. For an app's own icons.
 pub fn add_search_path(dir: impl Into<PathBuf>) {
     EXTRA
@@ -125,17 +143,26 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
             .flat_map(|d| names.map(|name| d.join(format!("{name}.svg"))));
         files.find(|p| !name.contains('/') && p.is_file())
     };
-    let found = own
-        .or_else(|| find(name, &data_dirs()))
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|svg| parse(name, &svg, weight))
-        .map(IconSource::from)
-        .or_else(|| {
-            FALLBACKS
-                .iter()
-                .find(|i| i.name == name)
-                .map(IconSource::from)
-        });
+    let built_in = OWN.read().unwrap_or_else(|e| e.into_inner());
+    let built_in = built_in
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, svg)| *svg);
+    let found = built_in
+        .and_then(|svg| parse(name, svg, weight))
+        .map(IconSource::from);
+    let found = found.or_else(|| {
+        own.or_else(|| find(name, &data_dirs()))
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|svg| parse(name, &svg, weight))
+            .map(IconSource::from)
+    });
+    let found = found.or_else(|| {
+        FALLBACKS
+            .iter()
+            .find(|i| i.name == name)
+            .map(IconSource::from)
+    });
     CACHE.with_borrow_mut(|c| c.insert(key, found.clone()));
     found
 }

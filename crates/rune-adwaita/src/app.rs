@@ -224,6 +224,7 @@ impl<A: App> Shell<A> {
             pane: width,
             maximized: cx.is_maximized() || cx.is_full_screen(),
             focused: cx.window_focused(),
+            enabled: true,
             edges: (true, true),
             back: None,
             corners: [0.0; 4],
@@ -258,6 +259,8 @@ pub struct Build<'a, A> {
     pub(crate) edges: (bool, bool),
     /// What a header bar's back button does.
     pub(crate) back: Option<Action<A>>,
+    /// False while a group that can't be used is built: nothing in it reacts.
+    pub(crate) enabled: bool,
     /// Corner radii (from the top left, clockwise) of the row being built, for its highlight.
     pub corners: [f32; 4],
 }
@@ -268,7 +271,12 @@ impl<A: App> Build<'_, A> {
         &self,
         f: impl Fn(&mut A, &mut Event<'_>) + 'static,
     ) -> impl Fn(&mut Shell<A>, &mut Tx) + 'static {
-        move |s: &mut Shell<A>, tx: &mut Tx| s.event(tx, &f)
+        let enabled = self.enabled;
+        move |s: &mut Shell<A>, tx: &mut Tx| {
+            if enabled {
+                s.event(tx, &f)
+            }
+        }
     }
 }
 

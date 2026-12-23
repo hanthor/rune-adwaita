@@ -75,6 +75,11 @@ fn state(modem: &Object<'_>, cell: Option<&Object<'_>>) -> String {
     text.into()
 }
 
+/// Whether the computer has a modem.
+pub fn has_modem(t: &Tuna) -> bool {
+    t.bus.objects(MODEMS, MODEM).next().is_some()
+}
+
 pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let modems: Vec<_> = t.bus.objects(MODEMS, MODEM).collect();
     if modems.is_empty() {

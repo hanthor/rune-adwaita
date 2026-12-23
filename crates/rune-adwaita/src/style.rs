@@ -30,7 +30,8 @@ pub fn clamped(pane: f32) -> f32 {
     if pane <= TIGHTEN {
         pane
     } else {
-        TIGHTEN + (PAGE_CLAMP - TIGHTEN) * eased
+        // GTK's sizes are whole numbers.
+        (TIGHTEN + (PAGE_CLAMP - TIGHTEN) * eased).floor()
     }
 }
 
@@ -306,6 +307,14 @@ impl Style {
     /// Ordinary text.
     pub fn body(&self) -> TextStyle {
         self.type_(1.0, self.weight, 1.22)
+    }
+    /// Longer texts, such as descriptions, with more room between the lines (`.body`).
+    pub fn paragraph(&self) -> TextStyle {
+        let body = self.body();
+        TextStyle {
+            line_height: body.size * 1.4,
+            ..body
+        }
     }
     /// Group titles, button labels and window titles.
     pub fn heading(&self) -> TextStyle {

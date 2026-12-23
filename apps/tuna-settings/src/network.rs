@@ -312,6 +312,11 @@ pub fn add(
     bus.tell(manage("AddAndActivateConnection").args(args), problem);
 }
 
+/// Whether the computer can use Wi-Fi.
+pub fn has_wifi(t: &Tuna) -> bool {
+    devices(&t.bus, WIFI).next().is_some()
+}
+
 pub fn wifi(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let status = |icon: &str, title: &str, about: &str| {
         Page::status("Wi-Fi", StatusPage::new(icon, title).description(about))

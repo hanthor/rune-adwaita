@@ -51,6 +51,8 @@ keys! {
         TEXT_SCALE "text-scaling-factor"
         CURSOR_SIZE "cursor-size"
         LOCATE_POINTER "locate-pointer"
+        CURSOR_BLINK "cursor-blink"
+        CURSOR_BLINK_TIME "cursor-blink-time"
         OVERLAY_SCROLLING "overlay-scrolling"
         BATTERY_PERCENTAGE "show-battery-percentage"
         CLOCK_FORMAT "clock-format"
@@ -77,6 +79,8 @@ keys! {
         WORKSPACES "num-workspaces"
         AUDIBLE_BELL "audible-bell"
         VISUAL_BELL "visual-bell"
+        VISUAL_BELL_TYPE "visual-bell-type"
+        FOCUS "focus-mode"
     }
     proxy "org.gnome.system.proxy" { MODE "mode" URL "autoconfig-url" IGNORE "ignore-hosts" }
     proxy_http "org.gnome.system.proxy.http" { HOST "host" PORT "port" }
@@ -110,6 +114,7 @@ keys! {
         SPEED "speed"
         ACCELERATION "accel-profile"
         NATURAL_SCROLL "natural-scroll"
+        DOUBLE_CLICK "double-click"
     }
     touchpad "org.gnome.desktop.peripherals.touchpad" {
         SEND_EVENTS "send-events"
@@ -117,14 +122,18 @@ keys! {
         TAP_TO_CLICK "tap-to-click"
         NATURAL_SCROLL "natural-scroll"
         TWO_FINGER_SCROLL "two-finger-scrolling-enabled"
+        EDGE_SCROLL "edge-scrolling-enabled"
         WHILE_TYPING "disable-while-typing"
         CLICK_METHOD "click-method"
+    }
+    pointing_stick "org.gnome.desktop.peripherals.pointingstick" {
+        SPEED "speed"
+        ACCELERATION "accel-profile"
     }
     keyboard "org.gnome.desktop.peripherals.keyboard" {
         REPEAT "repeat"
         DELAY "delay"
         INTERVAL "repeat-interval"
-        NUM_LOCK "remember-numlock-state"
     }
     input_sources "org.gnome.desktop.input-sources" {
         PER_WINDOW "per-window"
@@ -174,14 +183,22 @@ keys! {
     a11y_interface "org.gnome.desktop.a11y.interface" {
         HIGH_CONTRAST "high-contrast"
         STATUS_SHAPES "show-status-shapes"
+        REDUCED_MOTION "reduced-motion"
+        FOCUS_TIMEOUT "keyboard-focus-visible-timeout"
     }
     a11y_keyboard "org.gnome.desktop.a11y.keyboard" {
         BY_KEYBOARD "enable"
         STICKY "stickykeys-enable"
+        STICKY_OFF "stickykeys-two-key-off"
+        STICKY_BEEP "stickykeys-modifier-beep"
         SLOW "slowkeys-enable"
         SLOW_DELAY "slowkeys-delay"
+        SLOW_PRESSED "slowkeys-beep-press"
+        SLOW_ACCEPTED "slowkeys-beep-accept"
+        SLOW_REJECTED "slowkeys-beep-reject"
         BOUNCE "bouncekeys-enable"
         BOUNCE_DELAY "bouncekeys-delay"
+        BOUNCE_REJECTED "bouncekeys-beep-reject"
         MOUSE "mousekeys-enable"
         TOGGLE "togglekeys-enable"
     }
@@ -190,23 +207,42 @@ keys! {
         SECONDARY_DELAY "secondary-click-time"
         HOVER_CLICK "dwell-click-enabled"
         HOVER_DELAY "dwell-time"
+        HOVER_THRESHOLD "dwell-threshold"
+    }
+    a11y_magnifier "org.gnome.desktop.a11y.magnifier" {
+        FACTOR "mag-factor"
+        LENS "lens-mode"
+        EDGES "scroll-at-edges"
+        AREA "screen-position"
+        FOLLOW "mouse-tracking"
+        CROSS "show-cross-hairs"
+        CROSS_CLIP "cross-hairs-clip"
+        CROSS_THICKNESS "cross-hairs-thickness"
+        CROSS_LENGTH "cross-hairs-length"
+        CROSS_COLOR "cross-hairs-color"
+        INVERT "invert-lightness"
+        BRIGHTNESS_RED "brightness-red"
+        BRIGHTNESS_GREEN "brightness-green"
+        BRIGHTNESS_BLUE "brightness-blue"
+        CONTRAST_RED "contrast-red"
+        CONTRAST_GREEN "contrast-green"
+        CONTRAST_BLUE "contrast-blue"
+        SATURATION "color-saturation"
     }
     screensaver "org.gnome.desktop.screensaver" {
         PICTURE "picture-uri"
         LOCK "lock-enabled"
         LOCK_DELAY "lock-delay"
-        LOCK_ON_SUSPEND "ubuntu-lock-on-suspend"
     }
     privacy "org.gnome.desktop.privacy" {
         NO_CAMERA "disable-camera"
-        NO_MICROPHONE "disable-microphone"
-        NO_SOUND "disable-sound-output"
         RECENT "remember-recent-files"
         RECENT_AGE "recent-files-max-age"
         EMPTY_TRASH "remove-old-trash-files"
         EMPTY_TEMP "remove-old-temp-files"
         OLD_AGE "old-files-age"
         USB "usb-protection"
+        SCREEN "privacy-screen"
         TECHNICAL_REPORTS "report-technical-problems"
     }
     location "org.gnome.system.location" { ENABLED "enabled" }

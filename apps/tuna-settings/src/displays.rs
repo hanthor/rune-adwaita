@@ -371,6 +371,19 @@ impl Layout {
     }
 }
 
+/// Whether a screen can hide itself from people beside it, and if so, whether that can be changed.
+pub fn privacy_screen(t: &Tuna) -> Option<bool> {
+    let config = t.bus.objects(DISPLAYS, DISPLAYS.name).next()?;
+    let state: Variant = config.get(crate::bus::ANSWER)?;
+    let monitors = state.try_child_value(1)?;
+    let locks = monitors.iter().filter_map(|m| {
+        let options = dictionary(&m.try_child_value(2)?);
+        let (_, locked): (bool, bool) = options.get("privacy-screen-state")?.get()?;
+        Some(!locked)
+    });
+    locks.reduce(|a, b| a || b)
+}
+
 fn screen(m: &Variant) -> Option<Screen> {
     let spec: Spec = m.try_child_value(0)?.get()?;
     let options = dictionary(&m.try_child_value(2)?);

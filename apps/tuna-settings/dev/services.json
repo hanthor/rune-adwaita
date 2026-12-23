@@ -130,14 +130,36 @@
     },
     "objects": {
       "/org/freedesktop/UPower": {"org.freedesktop.UPower": {"OnBattery": ["b", true]}},
-      "/org/freedesktop/UPower/devices/battery": {"org.freedesktop.UPower.Device": {"Type": ["u", 2], "PowerSupply": ["b", true], "IsPresent": ["b", true], "Percentage": ["d", 61.0], "State": ["u", 2], "TimeToEmpty": ["x", 7500], "ChargeThresholdSupported": ["b", true], "ChargeThresholdEnabled": ["b", false], "ChargeEndThreshold": ["u", 80]}},
-      "/org/freedesktop/UPower/devices/mouse": {"org.freedesktop.UPower.Device": {"Type": ["u", 5], "Model": ["s", "MX Master 3"], "Percentage": ["d", 80.0]}}
+      "/org/freedesktop/UPower/devices/battery": {"org.freedesktop.UPower.Device": {"Type": ["u", 2], "PowerSupply": ["b", true], "IsPresent": ["b", true], "Percentage": ["d", 61.0], "BatteryLevel": ["u", 1], "State": ["u", 2], "TimeToEmpty": ["x", 7500], "ChargeThresholdSupported": ["b", true], "ChargeThresholdEnabled": ["b", false], "ChargeEndThreshold": ["u", 80]}},
+      "/org/freedesktop/UPower/devices/mouse": {"org.freedesktop.UPower.Device": {"Type": ["u", 5], "Model": ["s", "MX Master 3"], "Percentage": ["d", 80.0], "BatteryLevel": ["u", 1]}}
     }
   },
   "org.freedesktop.UPower.PowerProfiles": {
     "methods": {},
     "objects": {
       "/org/freedesktop/UPower/PowerProfiles": {"org.freedesktop.UPower.PowerProfiles": {"ActiveProfile": ["s", "balanced"], "PerformanceDegraded": ["s", ""], "Profiles": ["aa{sv}", [{"Profile": ["s", "power-saver"]}, {"Profile": ["s", "balanced"]}, {"Profile": ["s", "performance"]}]]}}
+    }
+  },
+  "org.freedesktop.login1": {
+    "methods": {
+      "org.freedesktop.login1.Manager": {
+        "CanPowerOff": {"out": ["s"], "answer": ["yes"]},
+        "CanSuspend": {"out": ["s"], "answer": ["yes"]},
+        "CanHibernate": {"out": ["s"], "answer": ["na"]}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/login1": {"org.freedesktop.login1.Manager": {}}
+    }
+  },
+  "org.gnome.Shell.Brightness": {
+    "objects": {
+      "/org/gnome/Shell/Brightness": {"org.gnome.Shell.Brightness": {"HasBrightnessControl": ["b", true]}}
+    }
+  },
+  "net.hadess.SensorProxy": {
+    "objects": {
+      "/net/hadess/SensorProxy": {"net.hadess.SensorProxy": {"HasAmbientLight": ["b", true]}}
     }
   },
   "org.freedesktop.hostname1": {
@@ -199,7 +221,7 @@
   "org.freedesktop.impl.portal.PermissionStore": {
     "methods": {
       "org.freedesktop.impl.portal.PermissionStore": {
-        "Lookup": {"in": ["s", "s"], "out": ["a{sas}", "v"], "answer": [{"org.example.Cheese": ["yes"]}, ["s", ""]]},
+        "Lookup": {"in": ["s", "s"], "out": ["a{sas}", "v"], "answer": [{"org.example.Cheese": ["yes", "1700000000"]}, ["s", ""]]},
         "SetPermission": {"in": ["s", "b", "s", "s", "as"]}
       }
     },

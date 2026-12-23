@@ -13,6 +13,8 @@ pub struct PreferencesGroup<A> {
     title: Option<String>,
     description: Option<String>,
     suffix: Option<Box<dyn Widget<A>>>,
+    enabled: bool,
+    separate: bool,
     extra: Vec<Box<dyn Widget<A>>>,
     rows: Vec<Box<dyn Row<A>>>,
 }
@@ -23,6 +25,8 @@ impl<A: App> Default for PreferencesGroup<A> {
             title: None,
             description: None,
             suffix: None,
+            enabled: true,
+            separate: false,
             extra: Vec::new(),
             rows: Vec::new(),
         }
@@ -59,6 +63,18 @@ impl<A: App> PreferencesGroup<A> {
         self
     }
 
+    /// Whether anything in it can be used.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Gives each row its own card (`separate-rows`).
+    pub fn separate_rows(mut self) -> Self {
+        self.separate = true;
+        self
+    }
+
     /// Adds a row.
     pub fn row(mut self, row: impl Row<A> + 'static) -> Self {
         self.rows.push(Box::new(row));
@@ -80,27 +96,56 @@ impl<A: App> PreferencesGroup<A> {
 
     fn build(self, key: String, b: &mut Build<'_, A>) -> El {
         let s = b.style;
-        let mut group = col().key(key).w_full().gap(12.0);
+        let mut group = col().key(key).w_full().gap(6.0);
         if self.title.is_some() || self.description.is_some() || self.suffix.is_some() {
+            // A heading alone is as tall as a button, so that groups with one line up.
+            let single = self.description.is_none();
             let mut labels = col().grow(1.0).shrink().min_w(0.0).gap(6.0);
             if let Some(title) = self.title {
                 labels = labels.child(text(title).role("heading").font(s.heading()).wrap());
             }
             if let Some(description) = self.description {
-                labels = labels.child(text(description).font(s.body()).color(s.dimmed()).wrap());
+                labels = labels.child(
+                    text(description)
+                        .font(s.paragraph())
+                        .color(s.dimmed())
+                        .wrap(),
+                );
             }
             let mut header = row().w_full().items_center().gap(6.0).child(labels);
             if let Some(suffix) = self.suffix {
                 header = header.child(suffix.build(b));
             }
+            header = if single {
+                header.min_h(s.sp(34.0).max(34.0))
+            } else {
+                header.mb(6.5)
+            };
             group = group.child(header);
         }
-        if let Some(rows) = list(self.rows, b) {
-            group = group.child(s.card(rows.w_full()));
+        // What can't be used is dimmed as a whole, but not its title.
+        let mut body = col().w_full().gap(if self.separate { 12.0 } else { 6.0 });
+        let lists = if self.separate {
+            self.rows.into_iter().map(|r| vec![r]).collect()
+        } else {
+            vec![self.rows]
+        };
+        let outer = b.enabled;
+        b.enabled &= self.enabled;
+        for rows in lists {
+            if let Some(rows) = list(rows, b) {
+                body = body.child(s.card(rows.w_full()));
+            }
         }
-        self.extra
-            .into_iter()
-            .fold(group, |group, w| group.child(w.build(b)))
+        for widget in self.extra {
+            body = body.child(widget.build(b));
+        }
+        b.enabled = outer;
+        group.child(if self.enabled {
+            body
+        } else {
+            body.opacity(0.5)
+        })
     }
 }
 
@@ -141,8 +186,10 @@ pub struct Page<A> {
     pub(crate) header_start: Vec<Box<dyn Widget<A>>>,
     pub(crate) header_end: Vec<Box<dyn Widget<A>>>,
     pub(crate) title_widget: Option<Box<dyn Widget<A>>>,
+    top: Option<Box<dyn Widget<A>>>,
     bottom: Option<Box<dyn Widget<A>>>,
     banner: Option<(String, Option<Button<A>>)>,
+    description: Option<String>,
     body: Body<A>,
 }
 
@@ -155,8 +202,10 @@ impl<A: App> Page<A> {
             header_start: Vec::new(),
             header_end: Vec::new(),
             title_widget: None,
+            top: None,
             bottom: None,
             banner: None,
+            description: None,
             body: Body::Groups(Vec::new()),
         }
     }
@@ -174,6 +223,12 @@ impl<A: App> Page<A> {
         if let Body::Groups(groups) = &mut self.body {
             groups.push(group);
         }
+        self
+    }
+
+    /// Dimmed text above the groups.
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into()).filter(|d| !d.is_empty());
         self
     }
 
@@ -209,6 +264,12 @@ impl<A: App> Page<A> {
         self
     }
 
+    /// Shows a bar under the header bar that doesn't scroll, such as a search field.
+    pub fn top_bar(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.top = Some(Box::new(widget));
+        self
+    }
+
     /// Shows a bar at the bottom that doesn't scroll.
     pub fn bottom_bar(mut self, widget: impl Widget<A> + 'static) -> Self {
         self.bottom = Some(Box::new(widget));
@@ -241,6 +302,9 @@ impl<A: App> Page<A> {
     /// The page below its header bar.
     pub(crate) fn build(self, b: &mut Build<'_, A>) -> El {
         let mut page = col().w_full().grow(1.0).shrink().min_h(0.0);
+        if let Some(top) = self.top {
+            page = page.child(top.build(b));
+        }
         if let Some((message, button)) = self.banner {
             page = page.child(banner(b, message, button));
         }
@@ -257,9 +321,17 @@ impl<A: App> Page<A> {
             Body::Content(content) => scroll.child(content.build(b)),
             Body::Status(status) => scroll.child(status.build(b)),
             Body::Groups(groups) => {
-                let mut content = col().w(clamped(b.pane)).self_center().gap(24.0);
+                let width = clamped(b.pane);
+                // On a whole pixel, as GTK does.
+                let left = ((b.pane - width) / 2.0).floor();
+                let mut content = col().w(width).ml(left).self_start().gap(24.0);
                 content = content.px(12.0).py(24.0);
                 b.corners = [CARD_RADIUS; 4];
+                if let Some(description) = self.description {
+                    let s = b.style;
+                    let text = text(description).font(s.paragraph()).color(s.dimmed());
+                    content = content.child(text.w_full().wrap().pb(0.75));
+                }
                 for (i, group) in groups.into_iter().enumerate() {
                     if group.visible() {
                         content = content.child(group.build(format!("group-{i}"), b));

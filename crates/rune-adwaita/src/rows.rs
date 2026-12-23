@@ -40,6 +40,7 @@ struct Base {
     info: RowInfo,
     icon: Option<String>,
     enabled: bool,
+    property: bool,
 }
 
 impl Base {
@@ -54,6 +55,7 @@ impl Base {
             info,
             icon: None,
             enabled: true,
+            property: false,
         }
     }
 
@@ -61,8 +63,15 @@ impl Base {
     fn layout<A: App>(&self, b: &Build<'_, A>) -> El {
         let s = &b.style;
         // Read out as the row's name and description, not again as text.
+        let (small, big) = ((s.smaller(), s.dimmed()), (s.body(), s.fg));
+        let (above, below) = if self.property {
+            (small, big)
+        } else {
+            (big, small)
+        };
         let title = text(self.info.title.clone())
-            .font(s.body())
+            .font(above.0)
+            .color(above.1)
             .wrap()
             .a11y_hidden();
         let mut labels = col()
@@ -73,7 +82,7 @@ impl Base {
             .py(6.0)
             .child(title);
         if let Some(subtitle) = &self.info.subtitle {
-            let subtitle = text(subtitle.clone()).font(s.smaller()).color(s.dimmed());
+            let subtitle = text(subtitle.clone()).font(below.0).color(below.1);
             labels = labels.child(subtitle.wrap().a11y_hidden());
         }
         let mut e = row()
@@ -103,8 +112,8 @@ impl Base {
     ) -> El {
         let e = self
             .highlight(self.named(e.role(role)), b)
-            .disabled(!self.enabled);
-        if self.enabled {
+            .disabled(!self.enabled || !b.enabled);
+        if self.enabled && b.enabled {
             e.focusable(true).on_press(b.press(f))
         } else {
             e
@@ -121,12 +130,19 @@ impl Base {
 
     fn highlight<A: App>(&self, e: El, b: &Build<'_, A>) -> El {
         let e = e.corners(b.corners);
-        if self.enabled {
+        if self.enabled && b.enabled {
             e.hover(b.style.tint(0.03)).press(b.style.tint(0.08))
         } else {
             e
         }
     }
+}
+
+/// `prefix` beside a row's icon and title. Suffixes go after.
+fn before(prefix: El, title: El) -> El {
+    let title = title.px(0.0).w(0.0).grow(1.0).shrink();
+    let e = row().w_full().items_center().gap(6.0).px(14.0);
+    e.child(prefix.mr(6.0)).child(title)
 }
 
 /// Setters every row has.
@@ -173,6 +189,7 @@ pub struct ActionRow<A> {
     base: Base,
     prefix: Option<Box<dyn Widget<A>>>,
     suffixes: Vec<Suffix<A>>,
+    below: Option<Box<dyn Widget<A>>>,
     on_activated: Option<Action<A>>,
 }
 common!(ActionRow);
@@ -184,8 +201,21 @@ impl<A: App> ActionRow<A> {
             base: Base::new(key, title),
             prefix: None,
             suffixes: Vec::new(),
+            below: None,
             on_activated: None,
         }
+    }
+
+    /// Shows the subtitle as the value of what the title names (`.property`).
+    pub fn property(mut self) -> Self {
+        self.base.property = true;
+        self
+    }
+
+    /// Any widget under the title, over the whole width of the row.
+    pub fn below(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.below = Some(Box::new(widget));
+        self
     }
 
     /// Dimmed text at the end.
@@ -239,14 +269,11 @@ impl<A: App> Row<A> for ActionRow<A> {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let s = b.style;
         let prefix = self.prefix.map(|w| w.build(b));
-        let mut e = self.base.layout(b);
-        if let Some(prefix) = prefix {
-            // Beside the icon, title and suffixes, which keep their own spacing.
-            e = row().w_full().items_center().gap(12.0).px(14.0);
-            e = e
-                .child(prefix)
-                .child(self.base.layout(b).px(0.0).w(0.0).grow(1.0).shrink());
-        }
+        let e = self.base.layout(b);
+        let mut e = match prefix {
+            Some(prefix) => before(prefix, e),
+            None => e,
+        };
         let mut value_text = None;
         for suffix in self.suffixes {
             e = e.child(match suffix {
@@ -288,6 +315,9 @@ impl<A: App> Row<A> for ActionRow<A> {
         if let Some(value) = value_text {
             e = e.a11y_value(value);
         }
+        if let Some(below) = self.below {
+            e = col().w_full().child(e).child(below.build(b));
+        }
         match self.on_activated {
             Some(f) => self
                 .base
@@ -302,7 +332,9 @@ pub struct SwitchRow<A> {
     base: Base,
     active: bool,
     prefix: Option<Box<dyn Widget<A>>>,
-    buttons: Vec<Button<A>>,
+    suffixes: Vec<Box<dyn Widget<A>>>,
+    after: Vec<Box<dyn Widget<A>>>,
+    below: Option<Box<dyn Widget<A>>>,
     on_toggle: Callback<A, bool>,
 }
 common!(SwitchRow);
@@ -314,7 +346,9 @@ impl<A: App> SwitchRow<A> {
             base: Base::new(key, title),
             active: false,
             prefix: None,
-            buttons: Vec::new(),
+            suffixes: Vec::new(),
+            after: Vec::new(),
+            below: None,
             on_toggle: Rc::new(|_, _, _| {}),
         }
     }
@@ -331,9 +365,21 @@ impl<A: App> SwitchRow<A> {
         self
     }
 
-    /// A button before the switch.
-    pub fn button(mut self, button: Button<A>) -> Self {
-        self.buttons.push(button);
+    /// Any widget before the switch, such as a button.
+    pub fn suffix(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.suffixes.push(Box::new(widget));
+        self
+    }
+
+    /// Any widget after the switch, such as a menu.
+    pub fn after(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.after.push(Box::new(widget));
+        self
+    }
+
+    /// Any widget under the title, over the whole width of the row.
+    pub fn below(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.below = Some(Box::new(widget));
         self
     }
 
@@ -353,14 +399,19 @@ impl<A: App> Row<A> for SwitchRow<A> {
         let (active, f) = (self.active, self.on_toggle);
         let mut e = self.base.layout(b);
         if let Some(prefix) = self.prefix {
-            let title = e.px(0.0).w(0.0).grow(1.0).shrink();
-            e = row().w_full().items_center().gap(12.0).px(14.0);
-            e = e.child(prefix.build(b)).child(title);
+            e = before(prefix.build(b), e);
         }
-        for button in self.buttons {
-            e = e.child(button.build(b));
+        for suffix in self.suffixes {
+            e = e.child(suffix.build(b));
         }
-        let e = e.child(switch(active, &b.style)).checked(active);
+        e = e.child(switch(active, &b.style));
+        for widget in self.after {
+            e = e.child(widget.build(b));
+        }
+        if let Some(below) = self.below {
+            e = col().w_full().child(e).child(below.build(b));
+        }
+        let e = e.checked(active);
         self.base
             .pressable(e, "switch", b, move |app, ev| f(app, !active, ev))
     }
@@ -420,7 +471,7 @@ impl<A: App> Row<A> for ComboRow<A> {
         let label = text(label.clone()).font(s.body()).truncate().a11y_hidden();
         let e = self.base.layout(b);
         let e = e.child(label.shrink().max_w(b.width * 0.4));
-        let e = e.child(symbolic("pan-down-symbolic", 16.0, s.fg));
+        let e = e.child(symbolic("pan-down-symbolic", 16.0, s.fg).ml(3.0));
         let mut e = self.base.highlight(e, b);
         if let Some(subtitle) = &info.subtitle {
             e = e.description(subtitle.clone());
@@ -431,7 +482,7 @@ impl<A: App> Row<A> for ComboRow<A> {
             &info.title,
             self.choices,
             Some(&current),
-            self.base.enabled,
+            self.base.enabled && b.enabled,
             e,
             self.on_select,
         )
@@ -519,6 +570,7 @@ impl<A: App> Row<A> for SpinRow<A> {
             let set = set.clone();
             let e = row()
                 .key(format!("{key}-{}", what.to_lowercase()))
+                .mx(2.0)
                 .size(30.0, 30.0);
             let e = e.center().radius(15.0).role("button").label(label);
             let e = e.child(symbolic(icon, 16.0, s.fg)).fill(s.tint(0.1));
@@ -622,7 +674,8 @@ pub struct SliderRow<A> {
     value: f64,
     range: (f64, f64),
     step: f64,
-    ends: Option<(String, String)>,
+    marks: Vec<(f64, Option<String>)>,
+    width: Option<f32>,
     suffixes: Vec<Box<dyn Widget<A>>>,
     on_change: Callback<A, f64>,
 }
@@ -636,7 +689,8 @@ impl<A: App> SliderRow<A> {
             value: min,
             range: (min, max.max(min)),
             step: 0.0,
-            ends: None,
+            marks: Vec::new(),
+            width: None,
             suffixes: Vec::new(),
             on_change: Rc::new(|_, _, _| {}),
         }
@@ -654,9 +708,23 @@ impl<A: App> SliderRow<A> {
         self
     }
 
-    /// Words for the two ends, such as "Slow" and "Fast".
+    /// Words under the two ends, such as "Slow" and "Fast".
     pub fn ends(mut self, low: impl Into<String>, high: impl Into<String>) -> Self {
-        self.ends = Some((low.into(), high.into()));
+        let (first, last) = self.range;
+        self.marks.push((first, Some(low.into())));
+        self.marks.push((last, Some(high.into())));
+        self
+    }
+
+    /// A tick under the bar, usually at the default value.
+    pub fn mark(mut self, value: f64) -> Self {
+        self.marks.push((value, None));
+        self
+    }
+
+    /// Keeps the slider this wide, so that several line up.
+    pub fn slider_width(mut self, width: f32) -> Self {
+        self.width = Some(width);
         self
     }
 
@@ -687,16 +755,13 @@ impl<A: App> Row<A> for SliderRow<A> {
             value: self.value,
             range: self.range,
             step: self.step,
-            enabled: self.base.enabled,
+            marks: self.marks,
+            enabled: self.base.enabled && b.enabled,
             on_change: self.on_change,
+            ..Scale::new("", "")
         };
-        let mut slider = row().w_full().items_center().gap(9.0);
-        let end = |t: String| text(t).font(s.smaller()).color(s.dimmed()).a11y_hidden();
-        let bar = el().grow(1.0).shrink().min_w(60.0).child(scale.build(&s));
-        slider = match self.ends {
-            Some((low, high)) => slider.child(end(low)).child(bar).child(end(high)),
-            None => slider.child(bar),
-        };
+        let scale = el().grow(1.0).shrink().min_w(60.0).child(scale.build(&s));
+        let mut slider = row().w_full().items_center().gap(6.0).child(scale);
         for suffix in self.suffixes {
             slider = slider.child(suffix.build(b));
         }
@@ -705,7 +770,12 @@ impl<A: App> Row<A> for SliderRow<A> {
             let title = self.base.layout(b).px(0.0).min_h(0.0);
             col().w_full().px(14.0).py(4.0).child(title).child(slider)
         } else {
-            self.base.layout(b).child(slider.w(300.0).shrink())
+            // What the title leaves over is shared.
+            let slider = match self.width {
+                Some(width) => slider.w(width),
+                None => slider.w(115.0).grow(1.0),
+            };
+            self.base.layout(b).child(slider.ml(6.0))
         };
         self.base.named(e.role("group"))
     }
@@ -787,6 +857,7 @@ impl<A: App> Row<A> for EntryRow<A> {
             .font(s.smaller())
             .color(s.dimmed())
             .a11y_hidden();
+        let before_empty = before.is_empty();
         let field = if self.base.enabled {
             let shown = before.clone();
             entry(
@@ -810,7 +881,13 @@ impl<A: App> Row<A> for EntryRow<A> {
         } else {
             field
         };
-        let labels = col().grow(1.0).shrink().min_w(0.0).gap(3.0).child(title);
+        // An empty field shows its title in the place of the text.
+        let empty = before_empty && !b.ui.edits.contains_key(&info.key);
+        let title = if empty { title.font(s.body()) } else { title };
+        let mut labels = col().grow(1.0).shrink().min_w(0.0).child(title);
+        if !empty {
+            labels = labels.gap(3.0);
+        }
         let e = row()
             .w_full()
             .items_center()
@@ -818,11 +895,11 @@ impl<A: App> Row<A> for EntryRow<A> {
             .min_h(54.0)
             .px(14.0)
             .py(8.0);
-        let mut e = e.child(
-            labels
-                .key(format!("{}-text", info.key))
-                .child(field.w_full()),
-        );
+        let mut e = e.child(labels.key(format!("{}-text", info.key)).child(if empty {
+            field.absolute(0.0, 0.0).w_full().h_full()
+        } else {
+            field.w_full()
+        }));
         if !b.ui.edits.contains_key(&info.key) {
             e = e.child(
                 row()
@@ -843,6 +920,7 @@ impl<A: App> Row<A> for EntryRow<A> {
 /// A row that leads to another page.
 pub struct NavigationRow<A> {
     base: Base,
+    prefix: Option<Box<dyn Widget<A>>>,
     value: Option<String>,
     external: bool,
     on_activated: Action<A>,
@@ -855,10 +933,17 @@ impl<A: App> NavigationRow<A> {
         let on_activated: Action<A> = Rc::new(|_, _| {});
         Self {
             base: Base::new(key, title),
+            prefix: None,
             value: None,
             external: false,
             on_activated,
         }
+    }
+
+    /// Any widget before the title.
+    pub fn prefix(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.prefix = Some(Box::new(widget));
+        self
     }
 
     /// Dimmed text before the arrow.
@@ -887,7 +972,12 @@ impl<A: App> Row<A> for NavigationRow<A> {
 
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let s = b.style;
-        let mut e = self.base.layout(b);
+        let prefix = self.prefix.map(|w| w.build(b));
+        let e = self.base.layout(b);
+        let mut e = match prefix {
+            Some(prefix) => before(prefix, e),
+            None => e,
+        };
         if let Some(value) = self.value {
             e = e.a11y_value(value.clone());
             e = e.child(text(value).font(s.body()).color(s.dimmed()).a11y_hidden());
@@ -907,6 +997,8 @@ impl<A: App> Row<A> for NavigationRow<A> {
 /// A row that is one big button (`AdwButtonRow`).
 pub struct ButtonRow<A> {
     base: Base,
+    end_icon: Option<String>,
+    suggested: bool,
     destructive: bool,
     on_activated: Action<A>,
 }
@@ -917,9 +1009,23 @@ impl<A: App> ButtonRow<A> {
     pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
             base: Base::new(key, title),
+            end_icon: None,
+            suggested: false,
             destructive: false,
             on_activated: Rc::new(|_, _| {}),
         }
+    }
+
+    /// A symbolic icon after the title.
+    pub fn end_icon(mut self, icon: impl Into<String>) -> Self {
+        self.end_icon = Some(icon.into());
+        self
+    }
+
+    /// Marks the affirmative action.
+    pub fn suggested(mut self) -> Self {
+        self.suggested = true;
+        self
     }
 
     /// Marks an action that destroys something.
@@ -942,10 +1048,10 @@ impl<A: App> Row<A> for ButtonRow<A> {
 
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let s = b.style;
-        let fg = if self.destructive {
-            s.destructive
-        } else {
-            s.fg
+        let fg = match (self.destructive, self.suggested) {
+            (true, _) => s.destructive,
+            (_, true) => s.accent_fg,
+            _ => s.fg,
         };
         let mut e = row().w_full().center().gap(6.0).min_h(44.0).px(14.0);
         if let Some(icon) = &self.base.icon {
@@ -957,6 +1063,12 @@ impl<A: App> Row<A> for ButtonRow<A> {
                 .color(fg)
                 .a11y_hidden(),
         );
+        if let Some(icon) = &self.end_icon {
+            e = e.child(symbolic(icon, 16.0, fg));
+        }
+        if self.suggested {
+            e = e.fill(s.accent_bg).corners(b.corners);
+        }
         if !self.base.enabled {
             e = e.opacity(0.5);
         }
@@ -970,6 +1082,7 @@ impl<A: App> Row<A> for ButtonRow<A> {
 pub struct RadioRow<A> {
     base: Base,
     active: bool,
+    below: Option<Box<dyn Widget<A>>>,
     on_activated: Action<A>,
 }
 common!(RadioRow);
@@ -980,6 +1093,7 @@ impl<A: App> RadioRow<A> {
         Self {
             base: Base::new(key, title),
             active: false,
+            below: None,
             on_activated: Rc::new(|_, _| {}),
         }
     }
@@ -987,6 +1101,12 @@ impl<A: App> RadioRow<A> {
     /// Whether this is the chosen one.
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// Any widget under the title, over the whole width of the row.
+    pub fn below(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.below = Some(Box::new(widget));
         self
     }
 
@@ -1011,13 +1131,16 @@ impl<A: App> Row<A> for RadioRow<A> {
         } else {
             mark.opacity(0.5)
         };
-        let e = row()
+        let mut e = row()
             .w_full()
             .items_center()
             .gap(12.0)
             .px(14.0)
             .child(mark)
             .child(labels);
+        if let Some(below) = self.below {
+            e = col().w_full().child(e).child(below.build(b));
+        }
         self.base
             .pressable(e.checked(active), "radio", b, move |app, ev| {
                 if !active {
@@ -1078,7 +1201,9 @@ impl<A: App> Row<A> for ExpanderRow<A> {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let s = b.style;
         let key = self.base.info.key.clone();
-        let open = b.ui.expanded.contains(&key);
+        // Off, there is nothing to set.
+        let off = matches!(self.toggle, Some((false, _)));
+        let open = b.ui.expanded.contains(&key) && !off;
         let outer = b.corners;
         if open {
             b.corners = [outer[0], outer[1], 0.0, 0.0];
@@ -1092,26 +1217,34 @@ impl<A: App> Row<A> for ExpanderRow<A> {
                 .role("switch")
                 .label(title)
                 .checked(active);
-            let toggle = toggle.key(format!("{key}-enable")).radius(13.0).mr(6.0);
-            header = header.child(if self.base.enabled {
-                toggle
-                    .focusable(true)
-                    .on_press(b.press(move |app, ev| f(app, !active, ev)))
+            let toggle = toggle.key(format!("{key}-enable")).radius(13.0);
+            let of = key.clone();
+            header = header.child(if self.base.enabled && b.enabled {
+                toggle.focusable(true).on_press(b.press(move |app, ev| {
+                    // Turning it on shows what can be set.
+                    if active {
+                        ev.ui.expanded.remove(&of);
+                    } else {
+                        ev.ui.expanded.insert(of.clone());
+                    }
+                    f(app, !active, ev);
+                }))
             } else {
                 toggle
             });
         }
-        let arrow = if open { s.accent } else { s.fg };
-        let arrow = symbolic("pan-down-symbolic", 16.0, arrow);
+        let arrow = if open { s.accent } else { s.dimmed() };
+        let arrow = symbolic("adw-expander-arrow-symbolic", 16.0, arrow).ml(3.0);
+        let arrow = if off { arrow.opacity(0.5) } else { arrow };
         header = header.child(if open {
-            arrow.icon_rotation(180.0)
+            arrow.icon_rotation(std::f32::consts::PI)
         } else {
             arrow
         });
         let header = self
             .base
             .pressable(header.expanded(open), "button", b, move |_, ev| {
-                if !ev.ui.expanded.remove(&key) {
+                if !off && !ev.ui.expanded.remove(&key) {
                     ev.ui.expanded.insert(key.clone());
                 }
             });

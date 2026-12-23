@@ -131,128 +131,262 @@ fn source_name(t: &Tuna, source: &(String, String)) -> String {
 pub fn sources(t: &Tuna) -> PreferencesGroup<Tuna> {
     let all = t.settings.pairs(input_sources::SOURCES);
     let writable = t.settings.is_writable(input_sources::SOURCES);
-    let last = all.len() < 2;
+    let last = all.len().saturating_sub(1);
     let rows = all.iter().enumerate().map(|(i, source)| {
         let key = |what: &str| format!("source-{what}-{}-{}", source.0, source.1);
-        let change =
-            move |t: &mut Tuna, ev: &mut Event<'_>, f: fn(&mut Vec<(String, String)>, usize)| {
+        let change = move |f: fn(&mut Vec<(String, String)>, usize)| {
+            move |t: &mut Tuna, ev: &mut Event<'_>| {
                 let mut all = t.settings.pairs(input_sources::SOURCES);
                 if i < all.len() {
                     f(&mut all, i);
                     t.set(ev, |s| s.set_pairs(input_sources::SOURCES, &all));
                 }
-            };
-        let up = Button::icon(key("up"), "go-up-symbolic", "Move Up")
-            .style(ButtonStyle::Flat)
-            .enabled(i > 0 && writable)
-            .on_press(move |t: &mut Tuna, ev| change(t, ev, |all, i| all.swap(i, i - 1)));
-        let remove = Button::icon(key("remove"), "edit-delete-symbolic", "Remove")
-            .style(ButtonStyle::Flat)
-            .enabled(!last && writable)
-            .on_press(move |t: &mut Tuna, ev| {
-                change(t, ev, |all, i| {
-                    all.remove(i);
-                });
-            });
-        ActionRow::new(key("row"), source_name(t, source))
-            .button(up)
-            .button(remove)
-    });
-    let about = if all.is_empty() {
-        "The system’s layout is used."
-    } else {
-        ""
-    };
-    group("Input Sources").description(about).rows(rows).row(
-        ButtonRow::new("source-add", "Add Input Source…")
-            .enabled(writable)
-            .on_activated(|t: &mut Tuna, _| {
-                let used = t.settings.pairs(input_sources::SOURCES);
-                let mut items: Vec<_> = t
-                    .typing
-                    .known
-                    .iter()
-                    .filter(|(source, _)| !used.contains(source))
-                    .map(|((kind, id), name)| Item::new(format!("{kind}:{id}"), name.clone()))
-                    .collect();
-                items.sort_by(|a, b| a.title.cmp(&b.title));
-                t.picker = Some(Picker::new(
-                    "Add Input Source",
-                    items,
-                    "",
-                    |t, picked, ev| {
-                        if let Some((kind, id)) = picked.split_once(':') {
-                            let mut all = t.settings.pairs(input_sources::SOURCES);
-                            all.push((kind.into(), id.into()));
-                            t.set(ev, |s| s.set_pairs(input_sources::SOURCES, &all));
+            }
+        };
+        let mut menu = Menu::new();
+        if i > 0 {
+            menu = menu.item("Move Up", change(|all, i| all.swap(i, i - 1)));
+        }
+        if i < last {
+            menu = menu.item("Move Down", change(|all, i| all.swap(i, i + 1)));
+        }
+        if source.0 == "xkb" {
+            let layout = source.1.clone();
+            menu = menu
+                .section()
+                .item("View Keyboard Layout", move |_: &mut Tuna, ev| {
+                    let started = std::process::Command::new("tecla").arg(&layout).spawn();
+                    match started {
+                        Ok(mut child) => {
+                            std::thread::spawn(move || child.wait());
                         }
-                    },
-                ));
-            }),
-    )
+                        Err(_) => ev.toast("The keyboard viewer isn’t installed"),
+                    }
+                });
+        }
+        if last > 0 {
+            menu = menu.section().item(
+                "Remove",
+                change(|all, i| {
+                    all.remove(i);
+                }),
+            );
+        }
+        let more = MenuButton::icon(key("more"), "view-more-symbolic", "View More", menu);
+        ActionRow::new(key("row"), source_name(t, source))
+            .icon("list-drag-handle-symbolic")
+            .suffix(more)
+            .enabled(writable)
+    });
+    group("Input Sources")
+        .description("Includes keyboard layouts and input methods")
+        .rows(rows)
+        .row(
+            ButtonRow::new("source-add", "Add Input Source")
+                .icon("list-add-symbolic")
+                .enabled(writable)
+                .on_activated(add_source),
+        )
 }
 
-/// The keys that give more characters, stored as layout options with a common beginning.
-pub fn special(t: &Tuna) -> PreferencesGroup<Tuna> {
-    let row = |start: &'static str, title: &str, about: &str, none: &str, keys: &[(&str, &str)]| {
-        let options = t.settings.strings(input_sources::OPTIONS);
-        let now = options
-            .iter()
-            .find(|o| o.starts_with(start))
-            .cloned()
-            .unwrap_or_default();
-        let choices = std::iter::once(Choice::new("", none)).chain(
-            keys.iter()
-                .map(|(id, name)| Choice::new(format!("{start}{id}"), *name)),
-        );
-        ComboRow::new(format!("option-{start}"), title, choices)
-            .subtitle(about)
-            .selected(now)
-            .visible(t.settings.has(input_sources::OPTIONS))
-            .enabled(t.settings.is_writable(input_sources::OPTIONS))
-            .on_select(move |t: &mut Tuna, option, ev| {
-                let mut all = t.settings.strings(input_sources::OPTIONS);
-                all.retain(|o| !o.starts_with(start));
-                if !option.is_empty() {
-                    all.push(option);
-                }
-                t.set(ev, |s| s.set_strings(input_sources::OPTIONS, &all));
+fn add_source(t: &mut Tuna, _: &mut Event<'_>) {
+    let used = t.settings.pairs(input_sources::SOURCES);
+    let mut items: Vec<_> = t
+        .typing
+        .known
+        .iter()
+        .filter(|(source, _)| !used.contains(source))
+        .map(|((kind, id), name)| Item::new(format!("{kind}:{id}"), name.clone()))
+        .collect();
+    items.sort_by(|a, b| a.title.cmp(&b.title));
+    t.picker = Some(Picker::new(
+        "Add an Input Source",
+        items,
+        "",
+        |t, picked, ev| {
+            if let Some((kind, id)) = picked.split_once(':') {
+                let mut all = t.settings.pairs(input_sources::SOURCES);
+                all.push((kind.into(), id.into()));
+                t.set(ev, |s| s.set_pairs(input_sources::SOURCES, &all));
+            }
+        },
+    ));
+}
+
+/// Whether windows share the input source. Only asked where there are several.
+pub fn switching(t: &Tuna) -> PreferencesGroup<Tuna> {
+    let s = &t.settings;
+    let list = group("Input Source Switching");
+    if !s.has(input_sources::PER_WINDOW) {
+        return list;
+    }
+    let keys = Key::new("org.gnome.desktop.wm.keybindings", "switch-input-source");
+    let keys = s.strings(keys).into_iter().next().unwrap_or_default();
+    let about = if keys.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Input sources can be switched using the {} keyboard shortcut.\nThis can be changed \
+             in the keyboard shortcut settings.",
+            spoken(&keys)
+        )
+    };
+    let choice = |on: bool, key: &str, title: &str| {
+        RadioRow::new(key, title)
+            .active(s.bool(input_sources::PER_WINDOW) == on)
+            .enabled(s.is_writable(input_sources::PER_WINDOW))
+            .on_activated(move |t: &mut Tuna, ev| {
+                t.set(ev, |s| s.set_bool(input_sources::PER_WINDOW, on))
             })
     };
+    list.description(about)
+        .row(choice(
+            false,
+            "same-source",
+            "Use the same source for all windows",
+        ))
+        .row(choice(
+            true,
+            "own-source",
+            "Switch input sources individually for each window",
+        ))
+}
+
+/// `<Super>space` as people say it.
+fn spoken(keys: &str) -> String {
+    let (mods, key) = normal(keys);
+    let word = |w: &str| {
+        let mut w = w.replace('_', " ");
+        if let Some(first) = w.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        match w.as_str() {
+            "Control" | "Primary" => "Ctrl".to_owned(),
+            _ => w,
+        }
+    };
+    let all: Vec<_> = mods
+        .iter()
+        .map(String::as_str)
+        .chain([key.as_str()])
+        .collect();
+    all.into_iter().map(word).collect::<Vec<_>>().join("+")
+}
+
+/// A key that gives more characters, stored as a layout option with this beginning.
+struct Special {
+    page: &'static str,
+    start: &'static str,
+    about: &'static str,
+    /// The switch to not choose any, and what the row reads then.
+    unset: (&'static str, &'static str),
+    /// The switch is on while nothing is chosen.
+    default: bool,
+    keys: &'static [(&'static str, &'static str)],
+}
+
+const ALTERNATE: Special = Special {
+    page: "alternate-characters",
+    start: "lv3:",
+    about: "The alternate characters key can be used to enter additional characters. These are \
+            sometimes printed as a third-option on your keyboard.",
+    unset: ("Layout Default", "Default"),
+    default: true,
+    keys: &[
+        ("ralt_alt", "None"),
+        ("lalt_switch", "Left Alt"),
+        ("ralt_switch", "Right Alt"),
+        ("lwin_switch", "Left Super"),
+        ("rwin_switch", "Right Super"),
+        ("menu_switch", "Menu key"),
+        ("switch", "Right Ctrl"),
+    ],
+};
+const COMPOSE: Special = Special {
+    page: "compose-key",
+    start: "compose:",
+    about: "The compose key allows a wide variety of characters to be entered. To use it, press \
+            compose then a sequence of characters. For example, compose key followed by C and o \
+            will enter ©, a followed by ' will enter á.",
+    unset: ("Compose Key", "Disabled"),
+    default: false,
+    keys: &[
+        ("ralt", "Right Alt"),
+        ("lwin", "Left Super"),
+        ("rwin", "Right Super"),
+        ("menu", "Menu key"),
+        ("lctrl", "Left Ctrl"),
+        ("rctrl", "Right Ctrl"),
+        ("caps", "Caps Lock"),
+        ("sclk", "Scroll Lock"),
+        ("prsc", "Print Screen"),
+        ("ins", "Insert"),
+    ],
+};
+
+impl Special {
+    fn now(&self, t: &Tuna) -> Option<&'static str> {
+        let options = t.settings.strings(input_sources::OPTIONS);
+        let now = options.iter().find_map(|o| o.strip_prefix(self.start))?;
+        self.keys.iter().map(|k| k.0).find(|k| *k == now)
+    }
+
+    fn row(&self, t: &Tuna) -> NavigationRow<Tuna> {
+        let now = self.now(t);
+        let name = self.keys.iter().find(|k| Some(k.0) == now);
+        crate::panels::open(self.page)
+            .value(name.map_or(self.unset.1, |k| k.1))
+            .visible(t.settings.has(input_sources::OPTIONS))
+    }
+
+    fn page(&self, t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+        let start = self.start;
+        let choose = move |t: &mut Tuna, option: Option<&str>, ev: &mut Event<'_>| {
+            let mut all = t.settings.strings(input_sources::OPTIONS);
+            all.retain(|o| !o.starts_with(start));
+            all.extend(option.map(|o| format!("{start}{o}")));
+            t.set(ev, |s| s.set_strings(input_sources::OPTIONS, &all));
+        };
+        let now = self.now(t);
+        let (default, first) = (self.default, self.keys[0].0);
+        let writable = t.settings.is_writable(input_sources::OPTIONS);
+        let rows = self.keys.iter().map(|&(id, name)| {
+            RadioRow::new(format!("option-{id}"), name)
+                .active(now == Some(id))
+                .on_activated(move |t: &mut Tuna, ev| choose(t, Some(id), ev))
+        });
+        page.description(self.about)
+            .group(
+                PreferencesGroup::new().row(
+                    SwitchRow::new("option-on", self.unset.0)
+                        .active(now.is_none() == default)
+                        .enabled(writable)
+                        .on_toggle(move |t: &mut Tuna, on, ev| {
+                            choose(t, (on != default).then_some(first), ev)
+                        }),
+                ),
+            )
+            .group(
+                PreferencesGroup::new()
+                    .enabled(now.is_some() && writable)
+                    .rows(rows),
+            )
+    }
+}
+
+pub fn special(t: &Tuna) -> PreferencesGroup<Tuna> {
     group("Special Character Entry")
-        .row(row(
-            "lv3:",
-            "Alternate Characters Key",
-            "Hold it for the third character printed on a key",
-            "Layout Default",
-            &[
-                ("ralt_alt", "None"),
-                ("lalt_switch", "Left Alt"),
-                ("ralt_switch", "Right Alt"),
-                ("lwin_switch", "Left Super"),
-                ("rwin_switch", "Right Super"),
-                ("menu_switch", "Menu Key"),
-                ("switch", "Right Ctrl"),
-            ],
-        ))
-        .row(row(
-            "compose:",
-            "Compose Key",
-            "Press it, then o and c, to write ©",
-            "Disabled",
-            &[
-                ("ralt", "Right Alt"),
-                ("lwin", "Left Super"),
-                ("rwin", "Right Super"),
-                ("menu", "Menu Key"),
-                ("lctrl", "Left Ctrl"),
-                ("rctrl", "Right Ctrl"),
-                ("caps", "Caps Lock"),
-                ("sclk", "Scroll Lock"),
-                ("prsc", "Print Screen"),
-                ("ins", "Insert"),
-            ],
-        ))
+        .description("Methods for entering symbols and letter variants using the keyboard")
+        .row(ALTERNATE.row(t))
+        .row(COMPOSE.row(t))
+}
+
+pub fn alternate(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    ALTERNATE.page(t, page)
+}
+
+pub fn compose(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    COMPOSE.page(t, page)
 }
 
 const SCHEMAS: [(&str, &str); 6] = [

@@ -4,10 +4,12 @@ use adw::prelude::*;
 use adw::{Accent, Build};
 use rune::{El, col, el, row};
 
+use crate::art::Illustration;
 use crate::keys::*;
 use crate::{
-    Tuna, apps, battery, bluetooth, color, displays, hardware, network, online, printers, proxy,
-    remote, sharing, system, tablet, tuna, typing, users, wallpaper, wellbeing, wwan,
+    Tuna, access, apps, battery, bluetooth, color, displays, hardware, mouse, network, online,
+    printers, privacy, proxy, remote, sharing, system, tablet, tuna, typing, users, wallpaper,
+    wellbeing, wwan,
 };
 
 /// One panel, or a page inside one.
@@ -58,20 +60,20 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "network",
             "Network",
-            "network-wired-symbolic",
+            "org.gnome.Settings-network-symbolic",
             network::network,
         ),
         sub("network", "proxy", "Proxy", proxy::page),
         page(
             "wwan",
             "Mobile Network",
-            "network-cellular-signal-excellent-symbolic",
+            "org.gnome.Settings-mobile-network-symbolic",
             wwan::panel,
         ),
         page(
             "bluetooth",
             "Bluetooth",
-            "bluetooth-active-symbolic",
+            "org.gnome.Settings-bluetooth-symbolic",
             bluetooth::panel,
         ),
     ],
@@ -79,7 +81,7 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "display",
             "Displays",
-            "video-display-symbolic",
+            "org.gnome.Settings-display-symbolic",
             displays::panel,
         ),
         sub(
@@ -91,7 +93,7 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "sound",
             "Sound",
-            "audio-speakers-symbolic",
+            "org.gnome.Settings-sound-symbolic",
             crate::sound::panel,
         ),
         sub(
@@ -107,8 +109,18 @@ pub const SECTIONS: &[&[Panel]] = &[
             "Devices in Quick Settings",
             crate::sound::menu,
         ),
-        page("power", "Power", "battery-good-symbolic", power_page),
-        page("windows", "Multitasking", "focus-windows-symbolic", windows),
+        page(
+            "power",
+            "Power",
+            "org.gnome.Settings-power-symbolic",
+            battery::panel,
+        ),
+        page(
+            "windows",
+            "Multitasking",
+            "org.gnome.Settings-multitasking-symbolic",
+            windows,
+        ),
         sub("windows", "scrolling", "Scrolling Layout", scrolling),
         sub(
             "scrolling",
@@ -120,7 +132,7 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "appearance",
             "Appearance",
-            "preferences-desktop-appearance-symbolic",
+            "org.gnome.Settings-appearance-symbolic",
             appearance,
         ),
         sub("appearance", "wallpaper", "Wallpaper", wallpaper::panel),
@@ -135,7 +147,7 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "applications",
             "Apps",
-            "preferences-desktop-apps-symbolic",
+            "org.gnome.Settings-applications-symbolic",
             apps::panel,
         ),
         sub(
@@ -154,7 +166,7 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "notifications",
             "Notifications",
-            "preferences-system-notifications-symbolic",
+            "org.gnome.Settings-notifications-symbolic",
             apps::notifications_panel,
         ),
         sub(
@@ -163,7 +175,12 @@ pub const SECTIONS: &[&[Panel]] = &[
             "App Notifications",
             apps::app_notifications,
         ),
-        page("search", "Search", "edit-find-symbolic", apps::search),
+        page(
+            "search",
+            "Search",
+            "org.gnome.Settings-search-symbolic",
+            apps::search,
+        ),
         sub(
             "search",
             "search-locations",
@@ -173,7 +190,7 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "online-accounts",
             "Online Accounts",
-            "goa-panel-symbolic",
+            "org.gnome.Settings-online-accounts-symbolic",
             online::panel,
         ),
         sub(
@@ -185,23 +202,30 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "sharing",
             "Sharing",
-            "folder-publicshare-symbolic",
+            "org.gnome.Settings-sharing-symbolic",
             sharing::panel,
         ),
         sub("sharing", "file-sharing", "File Sharing", sharing::files),
         sub("sharing", "media-sharing", "Media Sharing", sharing::media),
+        page(
+            "wellbeing",
+            "Wellbeing",
+            "org.gnome.Settings-wellbeing-symbolic",
+            wellbeing::panel,
+        ),
     ],
     &[
         page(
             "mouse",
             "Mouse & Touchpad",
-            "input-mouse-symbolic",
-            mouse_page,
+            "org.gnome.Settings-mouse-symbolic",
+            mouse::panel,
         ),
+        sub("mouse", "mouse-test", "Test Mouse & Touchpad", mouse::test),
         page(
             "keyboard",
             "Keyboard",
-            "input-keyboard-symbolic",
+            "org.gnome.Settings-keyboard-symbolic",
             keyboard_page,
         ),
         sub(
@@ -210,39 +234,85 @@ pub const SECTIONS: &[&[Panel]] = &[
             "Keyboard Shortcuts",
             typing::shortcuts,
         ),
-        page(
-            "tablet",
-            "Drawing Tablet",
-            "input-tablet-symbolic",
-            tablet::panel,
+        sub(
+            "keyboard",
+            "alternate-characters",
+            "Alternate Characters Key",
+            typing::alternate,
         ),
+        sub("keyboard", "compose-key", "Compose Key", typing::compose),
         page(
             "color",
             "Color Management",
-            "preferences-color-symbolic",
+            "org.gnome.Settings-color-symbolic",
             color::panel,
         ),
-        page("printers", "Printers", "printer-symbolic", printers::panel),
+        page(
+            "printers",
+            "Printers",
+            "org.gnome.Settings-printers-symbolic",
+            printers::panel,
+        ),
         sub("printers", "printer", "Printer", printers::printer),
         sub("printers", "add-printer", "Add Printer", printers::add),
         page(
+            "tablet",
+            "Graphics Tablets",
+            "org.gnome.Settings-wacom-symbolic",
+            tablet::panel,
+        ),
+    ],
+    &[
+        page(
             "accessibility",
             "Accessibility",
-            "preferences-desktop-accessibility-symbolic",
-            accessibility,
+            "org.gnome.Settings-accessibility-symbolic",
+            access::panel,
         ),
-        page(
-            "wellbeing",
-            "Wellbeing",
-            "preferences-system-time-symbolic",
-            wellbeing::panel,
+        sub("accessibility", "seeing", "Seeing", access::seeing),
+        sub("accessibility", "hearing", "Hearing", access::hearing),
+        sub("accessibility", "typing", "Typing", access::typing),
+        sub(
+            "accessibility",
+            "pointing",
+            "Pointing & Clicking",
+            access::pointing,
         ),
+        sub("accessibility", "zoom", "Zoom", access::zoom),
+        sub("seeing", "cursor-size", "Cursor Size", access::cursor_size),
         page(
             "privacy",
             "Privacy & Security",
-            "preferences-system-privacy-symbolic",
-            privacy_page,
+            "org.gnome.Settings-privacy-symbolic",
+            privacy::panel,
         ),
+        sub(
+            "privacy",
+            "screen-lock",
+            "Screen Lock",
+            privacy::screen_lock,
+        ),
+        sub("privacy", "location", "Location", privacy::location),
+        sub(
+            "privacy",
+            "file-history",
+            "File History & Trash",
+            privacy::file_history,
+        ),
+        sub(
+            "privacy",
+            "clipboard",
+            "Clipboard History",
+            privacy::clipboard,
+        ),
+        sub(
+            "privacy",
+            "diagnostics",
+            "Diagnostics",
+            privacy::diagnostics,
+        ),
+        sub("privacy", "cameras", "Cameras", privacy::cameras),
+        sub("privacy", "app-access", "App Access", tuna::app_access),
         sub(
             "privacy",
             "thunderbolt",
@@ -255,11 +325,10 @@ pub const SECTIONS: &[&[Panel]] = &[
             "Device Security",
             hardware::security,
         ),
-        sub("privacy", "app-access", "App Access", tuna::app_access),
         page(
             "system",
             "System",
-            "applications-system-symbolic",
+            "org.gnome.Settings-system-symbolic",
             system::panel,
         ),
         sub("system", "region", "Region & Language", system::region),
@@ -326,36 +395,44 @@ pub fn id(key: Key) -> String {
     format!("{}.{}", key.schema, key.name)
 }
 
-/// A choice of times, in seconds. A value set elsewhere is offered as well.
-fn time(t: &Tuna, key: Key, title: &str, times: &[f64], zero: &str) -> ComboRow<Tuna> {
+/// A choice of times, in seconds, in the order given. `zero` is what no time means, if it is
+/// offered. A value set elsewhere is as well.
+pub fn time(t: &Tuna, key: Key, title: &str, times: &[f64], zero: Option<&str>) -> ComboRow<Tuna> {
     let now = t.settings.number(key);
     let mut times = times.to_vec();
-    if t.settings.has(key) && !times.contains(&now) {
-        times.push(now);
-        times.sort_by(f64::total_cmp);
+    if t.settings.has(key) && now > 0.0 && !times.contains(&now) {
+        let at = times.iter().position(|s| *s > now);
+        let end = times.len() - usize::from(times.len() > 1 && times.last() == Some(&0.0));
+        times.insert(at.unwrap_or(end), now);
     }
-    let choice = |s: &f64| {
-        (
-            s.to_string(),
-            if *s == 0.0 { zero.into() } else { duration(*s) },
-        )
+    let choice = |s: &f64| match zero {
+        Some(zero) if *s == 0.0 => Choice::new("0", zero),
+        _ => Choice::new(s.to_string(), duration(*s)),
     };
-    ComboRow::new(
-        id(key),
-        title,
-        times.iter().map(choice).map(|(i, l)| Choice::new(i, l)),
-    )
-    .bind_number(&t.settings, key)
+    ComboRow::new(id(key), title, times.iter().map(choice)).bind_number(&t.settings, key)
 }
 
-fn duration(seconds: f64) -> String {
-    let (n, unit) = match seconds {
-        s if s >= 86400.0 && s % 86400.0 == 0.0 => (s / 86400.0, "day"),
-        s if s >= 3600.0 && s % 3600.0 == 0.0 => (s / 3600.0, "hour"),
-        s if s >= 60.0 && s % 60.0 == 0.0 => (s / 60.0, "minute"),
-        s => (s, "second"),
+/// "2 hours 5 minutes".
+pub fn duration(seconds: f64) -> String {
+    let seconds = seconds as u64;
+    let one = |n: u64, unit: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {unit}")),
+        n => Some(format!("{n} {unit}s")),
     };
-    format!("{n} {unit}{}", if n == 1.0 { "" } else { "s" })
+    if seconds >= 86400 && seconds.is_multiple_of(86400) {
+        return one(seconds / 86400, "day").unwrap_or_default();
+    }
+    let parts = [
+        one(seconds / 3600, "hour"),
+        one(seconds / 60 % 60, "minute"),
+        one(seconds % 60, "second"),
+    ];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    if parts.is_empty() {
+        return "0 seconds".into();
+    }
+    parts.join(" ")
 }
 
 fn top_bar_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -386,7 +463,7 @@ fn top_bar_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     )
 }
 
-fn caffeine_group(t: &Tuna) -> PreferencesGroup<Tuna> {
+pub fn caffeine_group(t: &Tuna) -> PreferencesGroup<Tuna> {
     group("Caffeine")
         .row(
             switch(t, caffeine::TOGGLE, "Caffeine Toggle")
@@ -421,11 +498,12 @@ fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 t.set(ev, |s| s.set_bool(mutter::DYNAMIC_WORKSPACES, on))
             })
     };
-    let monitors = |on: bool, title: &str| {
+    let monitors = |on: bool, title: &str, picture| {
         RadioRow::new(if on { "primary-only" } else { "all-displays" }, title)
             .active(s.bool(mutter::PRIMARY_ONLY) == on)
             .visible(s.has(mutter::PRIMARY_ONLY))
             .enabled(s.is_writable(mutter::PRIMARY_ONLY))
+            .below(Illustration(picture))
             .on_activated(move |t: &mut Tuna, ev| {
                 t.set(ev, |s| s.set_bool(mutter::PRIMARY_ONLY, on))
             })
@@ -485,13 +563,18 @@ fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     )
     .group(
         group("Screen Edges")
+            .separate_rows()
             .row(
                 switch(t, interface::HOT_CORNERS, "Hot Corner")
-                    .subtitle("Touch the top-left corner to open the Activities Overview"),
+                    .subtitle("Touch the top-left corner to open the Activities Overview")
+                    .below(Illustration("hot-corner")),
             )
             .row(
-                switch(t, mutter::EDGE_TILING, "Active Screen Edges")
-                    .subtitle("Drag windows against the top, left and right edges to resize them"),
+                switch(t, mutter::EDGE_TILING, "Window Resize")
+                    .subtitle(
+                        "Drag windows against the top, left, and right screen edges to resize them",
+                    )
+                    .below(Illustration("active-screen-edges")),
             )
             .row(
                 switch(t, tuna_wm::CORNERS, "Quarter Tiling")
@@ -517,7 +600,7 @@ fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                     "Number of Workspaces",
                     (1.0, 36.0),
                 )
-                .visible(!s.bool(mutter::DYNAMIC_WORKSPACES)),
+                .enabled(!s.bool(mutter::DYNAMIC_WORKSPACES)),
             )
             .row(switch(
                 t,
@@ -527,15 +610,23 @@ fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     )
     .group(
         group("Multi-Monitor")
-            .row(monitors(true, "Workspaces on Primary Display Only"))
-            .row(monitors(false, "Workspaces on All Displays")),
+            .row(monitors(
+                true,
+                "Workspaces on primary display only",
+                "workspaces-primary-display",
+            ))
+            .row(monitors(
+                false,
+                "Workspaces on all displays",
+                "workspaces-span-displays",
+            )),
     )
     .group(
         group("App Switching")
-            .row(switcher(false, "Include Apps From All Workspaces"))
+            .row(switcher(false, "Include apps from all workspaces"))
             .row(switcher(
                 true,
-                "Include Apps From the Current Workspace Only",
+                "Include apps from the current workspace only",
             )),
     )
 }
@@ -706,7 +797,7 @@ fn scrolling(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
 }
 
 /// An entry for a CSS-style hex colour. Anything else is refused.
-fn color(t: &Tuna, key: Key, title: &str) -> EntryRow<Tuna> {
+pub fn color(t: &Tuna, key: Key, title: &str) -> EntryRow<Tuna> {
     EntryRow::new(id(key), title)
         .bind(&t.settings, key)
         .on_apply(move |t: &mut Tuna, text, ev| {
@@ -1100,552 +1191,17 @@ fn appearance(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         .group(PreferencesGroup::new().row(open("wallpaper")))
 }
 
-fn power_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let sleep = [
-        900.0, 1200.0, 1800.0, 2700.0, 3600.0, 4800.0, 5400.0, 6000.0, 7200.0,
-    ];
-    let suspend = |key: Key, title: &str, shown: bool| {
-        let s = t.settings.clone();
-        let on = s.string(key) != "nothing";
-        SwitchRow::new(id(key), title)
-            .active(on)
-            .visible(shown && s.has(key))
-            .enabled(s.is_writable(key))
-            .on_toggle(move |t: &mut Tuna, on, ev| {
-                t.set(ev, |s| {
-                    s.set_string(key, if on { "suspend" } else { "nothing" })
-                });
-            })
-    };
-    let on = |key| t.settings.string(key) != "nothing";
-    let portable = battery::portable(&t.bus);
-    let page = battery::groups(t, page);
-    page.group(
-        group("Power Saving")
-            .row(time(
-                t,
-                session::IDLE_DELAY,
-                "Automatic Screen Blank",
-                &[
-                    60.0, 120.0, 180.0, 240.0, 300.0, 480.0, 600.0, 720.0, 900.0, 0.0,
-                ],
-                "Never",
-            ))
-            .row(
-                switch(t, power::DIM, "Dim Screen")
-                    .subtitle("Reduce brightness when the device is inactive"),
-            )
-            .row(
-                switch(t, power::AMBIENT, "Automatic Screen Brightness")
-                    .subtitle("Adjust brightness to the light around you"),
-            )
-            .row(
-                switch(t, power::SAVER_ON_LOW, "Automatic Power Saver")
-                    .subtitle("Turn on when the battery is low"),
-            )
-            .row(combo(
-                t,
-                brightness::FLOOR,
-                "Lowest Screen Brightness",
-                &[
-                    ("gnome", "Comfortable"),
-                    ("minimum", "As Dim as Possible"),
-                    ("off", "Off"),
-                ],
-            )),
-    )
-    .group(
-        group("Automatic Suspend")
-            .row(suspend(power::BATTERY_TYPE, "On Battery Power", portable))
-            .row(
-                time(
-                    t,
-                    power::BATTERY_TIMEOUT,
-                    "Delay on Battery",
-                    &sleep,
-                    "Never",
-                )
-                .visible(portable && on(power::BATTERY_TYPE)),
-            )
-            .row(suspend(power::AC_TYPE, "When Plugged In", true))
-            .row(
-                time(
-                    t,
-                    power::AC_TIMEOUT,
-                    "Delay When Plugged In",
-                    &sleep,
-                    "Never",
-                )
-                .visible(on(power::AC_TYPE)),
-            ),
-    )
-    .group(
-        group("General")
-            .row(combo(
-                t,
-                power::POWER_BUTTON,
-                "Power Button Behavior",
-                &[
-                    ("suspend", "Suspend"),
-                    ("interactive", "Power Off"),
-                    ("hibernate", "Hibernate"),
-                    ("nothing", "Do Nothing"),
-                ],
-            ))
-            .row(switch(
-                t,
-                interface::BATTERY_PERCENTAGE,
-                "Show Battery Percentage",
-            )),
-    )
-    .group(caffeine_group(t))
-}
-
-fn mouse_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let s = &t.settings;
-    let toggle = |key: Key, title: &str, on: &'static str, off: &'static str| {
-        let row = SwitchRow::new(id(key), title).active(s.string(key) == on);
-        row.visible(s.has(key))
-            .enabled(s.is_writable(key))
-            .on_toggle(move |t: &mut Tuna, set, ev| {
-                t.set(ev, |s| s.set_string(key, if set { on } else { off }));
-            })
-    };
-    let direction = |key: Key, choices: ToggleGroup<Tuna>| {
-        ActionRow::new(format!("{}-row", id(key)), "Scroll Direction")
-            .visible(s.has(key))
-            .toggle_group(choices)
-    };
-    let natural = |key: Key| {
-        let choices = [("traditional", "Traditional"), ("natural", "Natural")];
-        ToggleGroup::new(id(key), "Scroll Direction", choices)
-            .active(if s.bool(key) {
-                "natural"
-            } else {
-                "traditional"
-            })
-            .on_select(move |t: &mut Tuna, id, ev| t.set(ev, |s| s.set_bool(key, id == "natural")))
-    };
-    let hand = ToggleGroup::new(
-        id(mouse::LEFT_HANDED),
-        "Primary Button",
-        [("left", "Left"), ("right", "Right")],
-    )
-    .active(if s.bool(mouse::LEFT_HANDED) {
-        "right"
-    } else {
-        "left"
-    })
-    .on_select(|t: &mut Tuna, id, ev| t.set(ev, |s| s.set_bool(mouse::LEFT_HANDED, id == "right")));
-    page.group(
-        group("General")
-            .row(
-                ActionRow::new("primary-button", "Primary Button")
-                    .subtitle("Order of physical buttons on mice and touchpads")
-                    .visible(s.has(mouse::LEFT_HANDED))
-                    .toggle_group(hand),
-            )
-            .row(switch(t, pointer::SHAKE, "Shake to Find the Pointer"))
-            .row(switch(
-                t,
-                interface::MIDDLE_CLICK_PASTE,
-                "Middle Click Paste",
-            )),
-    )
-    .group(
-        group("Mouse")
-            .row(slider(
-                t,
-                mouse::SPEED,
-                "Pointer Speed",
-                (-1.0, 1.0),
-                ("Slow", "Fast"),
-            ))
-            .row(
-                toggle(mouse::ACCELERATION, "Mouse Acceleration", "default", "flat")
-                    .subtitle("Recommended for most users and applications"),
-            )
-            .row(direction(
-                mouse::NATURAL_SCROLL,
-                natural(mouse::NATURAL_SCROLL),
-            )),
-    )
-    .group(
-        group("Touchpad")
-            .row(toggle(
-                touchpad::SEND_EVENTS,
-                "Touchpad",
-                "enabled",
-                "disabled",
-            ))
-            .row(switch(
-                t,
-                touchpad::WHILE_TYPING,
-                "Disable Touchpad While Typing",
-            ))
-            .row(slider(
-                t,
-                touchpad::SPEED,
-                "Touchpad Speed",
-                (-1.0, 1.0),
-                ("Slow", "Fast"),
-            ))
-            .row(switch(t, touchpad::TAP_TO_CLICK, "Tap to Click"))
-            .row(combo(
-                t,
-                touchpad::CLICK_METHOD,
-                "Secondary Click",
-                &[
-                    ("fingers", "Two Finger Push"),
-                    ("areas", "Corner Push"),
-                    ("default", "Device Default"),
-                    ("none", "Off"),
-                ],
-            ))
-            .row(switch(
-                t,
-                touchpad::TWO_FINGER_SCROLL,
-                "Two Finger Scrolling",
-            ))
-            .row(direction(
-                touchpad::NATURAL_SCROLL,
-                natural(touchpad::NATURAL_SCROLL),
-            )),
-    )
-}
-
 fn keyboard_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    page.group(
-        PreferencesGroup::new().row(open("shortcuts").subtitle("See and change what the keys do")),
-    )
-    .group(typing::sources(t))
-    .group(typing::special(t))
-    .group(tuna::dictation_group(t))
-    .group(
-        group("Typing")
-            .row(
-                switch(t, input_sources::PER_WINDOW, "Input Source for Each Window")
-                    .subtitle("Remember which one a window used"),
-            )
-            .row(switch(t, keyboard::NUM_LOCK, "Remember Num Lock")),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("key-repeat", "Repeat Keys")
-                .subtitle("Keys repeat while they are held down")
-                .bind_enable(&t.settings, keyboard::REPEAT)
-                .row(
-                    slider(
-                        t,
-                        keyboard::DELAY,
-                        "Delay",
-                        (100.0, 2000.0),
-                        ("Short", "Long"),
-                    )
-                    .step(10.0),
-                )
-                .row(
-                    slider(
-                        t,
-                        keyboard::INTERVAL,
-                        "Time Between Repeats",
-                        (10.0, 200.0),
-                        ("Short", "Long"),
-                    )
-                    .step(5.0),
-                ),
-        ),
-    )
-}
-
-fn accessibility(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let s = &t.settings;
-    page.group(
-        PreferencesGroup::new().row(
-            switch(t, a11y::ALWAYS_SHOW, "Always Show Accessibility Menu")
-                .subtitle("Display the accessibility menu in the top bar"),
-        ),
-    )
-    .group(
-        group("Seeing")
-            .row(
-                switch(t, a11y_apps::SCREEN_READER, "Screen Reader")
-                    .subtitle("Reads what is on the screen aloud"),
-            )
-            .row(switch(t, a11y_interface::HIGH_CONTRAST, "High Contrast"))
-            .row(
-                switch(t, a11y_interface::STATUS_SHAPES, "On/Off Shapes")
-                    .subtitle("Switches show their state with shapes, not only color"),
-            )
-            .row(
-                SwitchRow::new("large-text", "Large Text")
-                    .active(s.number(interface::TEXT_SCALE) >= 1.25)
-                    .visible(s.has(interface::TEXT_SCALE))
-                    .enabled(s.is_writable(interface::TEXT_SCALE))
-                    .on_toggle(|t: &mut Tuna, on, ev| {
-                        t.set(ev, |s| {
-                            s.set_number(interface::TEXT_SCALE, if on { 1.25 } else { 1.0 })
-                        })
-                    }),
-            )
-            .row(
-                ComboRow::new(
-                    id(interface::CURSOR_SIZE),
-                    "Pointer Size",
-                    [
-                        ("24", "Default"),
-                        ("32", "Medium"),
-                        ("48", "Large"),
-                        ("64", "Larger"),
-                        ("96", "Largest"),
-                    ],
-                )
-                .bind_number(s, interface::CURSOR_SIZE),
-            )
-            .row(
-                switch(t, interface::LOCATE_POINTER, "Locate Pointer")
-                    .subtitle("Press the left Ctrl key to show where it is"),
-            )
-            .row(
-                SwitchRow::new(id(interface::OVERLAY_SCROLLING), "Always Show Scrollbars")
-                    .bind_inverted(s, interface::OVERLAY_SCROLLING),
-            )
-            .row(switch(t, a11y_apps::MAGNIFIER, "Zoom"))
-            .row(
-                switch(t, magnifier::SCROLL_ZOOM, "Zoom by Scrolling")
-                    .subtitle("Hold Super and scroll"),
+    page.group(typing::sources(t))
+        .group(typing::switching(t))
+        .group(typing::special(t))
+        .group(tuna::dictation_group(t))
+        .group(
+            group("Keyboard Shortcuts").row(
+                NavigationRow::new("open-shortcuts", "View and Customize Shortcuts")
+                    .on_activated(|t: &mut Tuna, ev| t.open("shortcuts", ev)),
             ),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("color-filter", "Color Filter")
-                .subtitle("Make colors easier to tell apart")
-                .bind_enable(s, color_filter::ENABLED)
-                .row(combo(
-                    t,
-                    color_filter::FILTER,
-                    "Filter",
-                    &[
-                        ("protanopia-correction", "Red-Blind"),
-                        ("deuteranopia-correction", "Green-Blind"),
-                        ("tritanopia-correction", "Blue-Blind"),
-                        ("grayscale", "Grayscale"),
-                        ("protanopia-simulation", "Simulate Red-Blind"),
-                        ("deuteranopia-simulation", "Simulate Green-Blind"),
-                        ("tritanopia-simulation", "Simulate Blue-Blind"),
-                    ],
-                )),
-        ),
-    )
-    .group(
-        group("Hearing")
-            .row(switch(t, wm_preferences::AUDIBLE_BELL, "Alert Sound"))
-            .row(
-                switch(t, wm_preferences::VISUAL_BELL, "Visual Alerts")
-                    .subtitle("Flash when an alert sounds"),
-            ),
-    )
-    .group(
-        group("Typing")
-            .row(switch(t, a11y_apps::SCREEN_KEYBOARD, "Screen Keyboard"))
-            .row(
-                switch(t, a11y_keyboard::BY_KEYBOARD, "Turn On by Keyboard")
-                    .subtitle("Hold or tap Shift to use the features below"),
-            )
-            .row(switch(
-                t,
-                a11y_keyboard::TOGGLE,
-                "Sound When Caps Lock or Num Lock Is Used",
-            ))
-            .row(
-                switch(t, a11y_keyboard::STICKY, "Sticky Keys")
-                    .subtitle("Press the keys of a shortcut one at a time"),
-            )
-            .row(
-                switch(t, a11y_keyboard::SLOW, "Slow Keys")
-                    .subtitle("Wait between a press and what it does"),
-            )
-            .row(
-                slider(
-                    t,
-                    a11y_keyboard::SLOW_DELAY,
-                    "Slow Keys Delay",
-                    (0.0, 500.0),
-                    ("Short", "Long"),
-                )
-                .visible(s.bool(a11y_keyboard::SLOW)),
-            )
-            .row(
-                switch(t, a11y_keyboard::BOUNCE, "Bounce Keys")
-                    .subtitle("Ignore quick repeated presses"),
-            )
-            .row(
-                slider(
-                    t,
-                    a11y_keyboard::BOUNCE_DELAY,
-                    "Bounce Keys Delay",
-                    (0.0, 900.0),
-                    ("Short", "Long"),
-                )
-                .visible(s.bool(a11y_keyboard::BOUNCE)),
-            ),
-    )
-    .group(
-        group("Pointing and Clicking")
-            .row(
-                switch(t, a11y_keyboard::MOUSE, "Mouse Keys")
-                    .subtitle("Move the pointer with the number pad"),
-            )
-            .row(
-                switch(t, a11y_mouse::SECONDARY_CLICK, "Simulated Secondary Click")
-                    .subtitle("Hold the primary button"),
-            )
-            .row(
-                slider(
-                    t,
-                    a11y_mouse::SECONDARY_DELAY,
-                    "Secondary Click Delay",
-                    (0.5, 3.0),
-                    ("Short", "Long"),
-                )
-                .visible(s.bool(a11y_mouse::SECONDARY_CLICK)),
-            )
-            .row(
-                switch(t, a11y_mouse::HOVER_CLICK, "Hover Click")
-                    .subtitle("Click by resting the pointer"),
-            )
-            .row(
-                slider(
-                    t,
-                    a11y_mouse::HOVER_DELAY,
-                    "Hover Click Delay",
-                    (0.2, 3.0),
-                    ("Short", "Long"),
-                )
-                .visible(s.bool(a11y_mouse::HOVER_CLICK)),
-            ),
-    )
-}
-
-fn privacy_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let s = &t.settings;
-    let days = |key: Key, title: &str, forever: Option<&str>| {
-        let now = s.number(key);
-        let mut days = vec![1.0, 7.0, 30.0];
-        if s.has(key) && now > 0.0 && !days.contains(&now) {
-            days.push(now);
-        }
-        let all = days
-            .into_iter()
-            .map(|d| Choice::new(d.to_string(), duration(d * 86400.0)));
-        let all = all.chain(forever.map(|f| Choice::new("-1", f)));
-        ComboRow::new(id(key), title, all).bind_number(s, key)
-    };
-    page.group(
-        group("Screen Lock")
-            .row(
-                switch(t, screensaver::LOCK, "Automatic Screen Lock")
-                    .subtitle("Lock the screen after it blanks"),
-            )
-            .row(
-                time(
-                    t,
-                    screensaver::LOCK_DELAY,
-                    "Lock After Blank For",
-                    &[0.0, 30.0, 60.0, 120.0, 180.0, 300.0, 1800.0, 3600.0],
-                    "No Delay",
-                )
-                .visible(s.bool(screensaver::LOCK)),
-            )
-            .row(switch(
-                t,
-                screensaver::LOCK_ON_SUSPEND,
-                "Lock Screen on Suspend",
-            ))
-            .row(
-                switch(t, privacy::USB, "Forbid New USB Devices")
-                    .subtitle("While the screen is locked"),
-            ),
-    )
-    .group(
-        group("Devices")
-            .row(
-                switch(t, location::ENABLED, "Location Services")
-                    .subtitle("Let apps ask where you are"),
-            )
-            .row(
-                SwitchRow::new(id(privacy::NO_CAMERA), "Camera")
-                    .bind_inverted(s, privacy::NO_CAMERA),
-            )
-            .row(
-                SwitchRow::new(id(privacy::NO_MICROPHONE), "Microphone")
-                    .bind_inverted(s, privacy::NO_MICROPHONE),
-            )
-            .row(
-                SwitchRow::new(id(privacy::NO_SOUND), "Sound Output")
-                    .bind_inverted(s, privacy::NO_SOUND),
-            ),
-    )
-    .group(
-        group("File History and Trash")
-            .row(
-                switch(t, privacy::RECENT, "File History").subtitle("Remember recently used files"),
-            )
-            .row(
-                days(privacy::RECENT_AGE, "Keep History For", Some("Forever"))
-                    .visible(s.bool(privacy::RECENT)),
-            )
-            .row(switch(
-                t,
-                privacy::EMPTY_TRASH,
-                "Delete Trash Automatically",
-            ))
-            .row(switch(
-                t,
-                privacy::EMPTY_TEMP,
-                "Delete Temporary Files Automatically",
-            ))
-            .row(
-                days(privacy::OLD_AGE, "Delete After", None)
-                    .visible(s.bool(privacy::EMPTY_TRASH) || s.bool(privacy::EMPTY_TEMP)),
-            ),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("clipboard", "Clipboard History")
-                .subtitle("Press Super+Shift+V to pick something you copied")
-                .bind_enable(&t.settings, clipboard::ENABLED)
-                .row(spin(t, clipboard::MAX_ITEMS, "Items to Keep", (1.0, 100.0)))
-                .row(
-                    spin(t, clipboard::MAX_AGE, "Forget After", (0.0, 1440.0))
-                        .subtitle("Minutes; 0 keeps items until logout"),
-                )
-                .row(
-                    spin(
-                        t,
-                        clipboard::SENSITIVE_AGE,
-                        "Forget Passwords After",
-                        (1.0, 60.0),
-                    )
-                    .subtitle("Minutes"),
-                ),
-        ),
-    )
-    .group(
-        PreferencesGroup::new()
-            .row(open("thunderbolt").subtitle("Which devices may connect"))
-            .row(open("device-security").subtitle("How well the hardware is protected"))
-            .row(
-                open("app-access")
-                    .subtitle("Apps that see windows or the clipboard history")
-                    .visible(s.has(launcher::WINDOWS_YES)),
-            ),
-    )
-    .group(group("Diagnostics").row(switch(
-        t,
-        privacy::TECHNICAL_REPORTS,
-        "Send Error Reports",
-    )))
+        )
 }
 
 #[cfg(test)]
@@ -1655,9 +1211,9 @@ mod tests {
     #[test]
     fn durations() {
         assert_eq!(duration(60.0), "1 minute");
-        assert_eq!(duration(5400.0), "90 minutes");
+        assert_eq!(duration(5400.0), "1 hour 30 minutes");
         assert_eq!(duration(7200.0), "2 hours");
         assert_eq!(duration(86400.0), "1 day");
-        assert_eq!(duration(90.0), "90 seconds");
+        assert_eq!(duration(90.0), "1 minute 30 seconds");
     }
 }

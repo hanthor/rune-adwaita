@@ -56,6 +56,7 @@ pub struct Sidebar<A> {
     searchable: bool,
     header_end: Vec<Box<dyn Widget<A>>>,
     empty: String,
+    row_height: f32,
     on_select: Callback<A, String>,
 }
 
@@ -69,6 +70,7 @@ impl<A: App> Sidebar<A> {
             searchable: false,
             header_end: Vec::new(),
             empty: "No Results Found".into(),
+            row_height: 42.0,
             on_select: Rc::new(|_, _, _| {}),
         }
     }
@@ -95,6 +97,12 @@ impl<A: App> Sidebar<A> {
     /// decides which items to show for it.
     pub fn searchable(mut self) -> Self {
         self.searchable = true;
+        self
+    }
+
+    /// How tall the items are, 42 by default.
+    pub fn row_height(mut self, height: f32) -> Self {
+        self.row_height = height;
         self
     }
 
@@ -132,13 +140,19 @@ impl<A: App> Sidebar<A> {
         let mut first = true;
         for section in self.sections.into_iter().filter(|s| !s.is_empty()) {
             if !first {
-                items = items.child(el().h(1.0).mx(12.0).my(6.0).fill(s.border()));
+                items = items.child(el().h(1.0).mx(6.0).my(6.0).fill(s.border()));
             }
             first = false;
             for item in section {
                 // One pane at a time has no lasting selection.
                 let selected = !last && self.selected.as_deref() == Some(&item.id);
-                items = items.child(nav_row(b, item, selected, self.on_select.clone()));
+                items = items.child(nav_row(
+                    b,
+                    item,
+                    selected,
+                    self.row_height,
+                    self.on_select.clone(),
+                ));
             }
         }
         if empty {
@@ -169,6 +183,7 @@ fn nav_row<A: App>(
     b: &Build<'_, A>,
     item: SidebarItem,
     selected: bool,
+    height: f32,
     f: Callback<A, String>,
 ) -> El {
     let s = b.style;
@@ -199,10 +214,10 @@ fn nav_row<A: App>(
     };
     let mut e = e
         .child(labels)
-        .min_h(40.0)
+        .min_h(height)
         .mx(6.0)
         .mb(2.0)
-        .px(12.0)
+        .px(14.0)
         .radius(MENU_RADIUS);
     e = e
         .fill(s.tint(fill))

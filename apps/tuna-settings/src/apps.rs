@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use adw::Raw;
+use adw::Build;
 use adw::prelude::*;
 use gio::glib;
 use gio::{DesktopAppInfo, prelude::*};
-use rune::{Pixels, SurfaceFit, el};
+use rune::{El, Pixels, SurfaceFit, el};
 
 use crate::Tuna;
 use crate::bus::{Call, PERMISSIONS};
@@ -37,6 +37,7 @@ pub struct State {
     /// What sandboxed apps may do, by table and kind, then by app.
     allowed: HashMap<(&'static str, &'static str), HashMap<String, Vec<String>>>,
     clearing: bool,
+    bookmarks: Vec<(PathBuf, String)>,
 }
 
 /// An installed app that people see.
@@ -45,7 +46,7 @@ pub struct App {
     /// The name of its desktop file, without the ending.
     pub id: String,
     name: String,
-    icon: Option<Pixels>,
+    icon: Option<Icon>,
     /// Its sandbox's name for it.
     flatpak: Option<String>,
     notifies: bool,
@@ -96,15 +97,34 @@ fn load() -> (Vec<App>, Vec<Provider>) {
     (apps, providers(&glib::system_data_dirs()))
 }
 
-fn icon(names: &[String]) -> Option<Pixels> {
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let (w, h, rgba) = match names.first() {
-        Some(path) if path.starts_with('/') => {
-            rune::image::app_icon_rgba(Path::new(path), 64).ok()?
+/// An app's icon. A theme without one for it may have a symbolic one, which takes the color of
+/// text.
+#[derive(Clone)]
+enum Icon {
+    Picture(Pixels),
+    Symbol(String),
+}
+
+fn icon(names: &[String]) -> Option<Icon> {
+    let themed = |name: &str| rune::image::themed_icon_rgba(&[name], None, 32, 2).ok()?;
+    let pixels = |(w, h, rgba)| Some(Icon::Picture(Pixels::from_rgba(w, h, rgba)));
+    if let Some(path) = names.first().filter(|n| n.starts_with('/')) {
+        let found = rune::image::app_icon_rgba(Path::new(path), 64).ok();
+        return found.or_else(|| themed("image-missing")).and_then(pixels);
+    }
+    for name in names {
+        let symbol = format!("{}-symbolic", name.trim_end_matches("-symbolic"));
+        let found = themed(name);
+        if found.is_none() || found == themed(&symbol) {
+            if adw::icon::lookup(&symbol).is_some() {
+                return Some(Icon::Symbol(symbol));
+            }
         }
-        _ => rune::image::themed_icon_rgba(&names, None, 32, 2).ok()??,
-    };
-    Some(Pixels::from_rgba(w, h, rgba))
+        if let Some(found) = found {
+            return pixels(found);
+        }
+    }
+    themed("image-missing").and_then(pixels)
 }
 
 fn providers(dirs: &[PathBuf]) -> Vec<Provider> {
@@ -189,8 +209,16 @@ pub fn enter(t: &mut Tuna) {
         t.apps.apps = apps;
         t.apps.providers = providers;
     });
+    if t.panel.id == "search-locations" {
+        t.bus
+            .background(bookmarks, |t, all, _| t.apps.bookmarks = all);
+    }
     if t.panel.id == "default-apps" {
         refresh_openers(t);
+    }
+    if matches!(t.panel.id, "location" | "cameras") {
+        t.bus.follow(&[PERMISSIONS]);
+        look_up_permissions(t);
     }
     if t.panel.id == "app-details" {
         t.bus.follow(&[PERMISSIONS]);
@@ -274,14 +302,7 @@ const ASKED: [Asked; 8] = [
 /// Asks what the open app may do, opens and takes up.
 fn look_up(t: &mut Tuna) {
     let app = t.app().cloned().unwrap_or_default();
-    for (table, ..) in ASKED {
-        let call = Call::new(PERMISSIONS, STORE_PATH, STORE, "Lookup").args(table);
-        t.bus.call(call, move |t, answer, _| {
-            // It fails when nobody has asked for this yet.
-            let found = answer.ok().and_then(|a| a.try_child_value(0)?.get());
-            t.apps.allowed.insert(table, found.unwrap_or_default());
-        });
-    }
+    look_up_permissions(t);
     t.apps.details = Details::default();
     t.bus.background(
         move || details(&app),
@@ -291,6 +312,17 @@ fn look_up(t: &mut Tuna) {
             }
         },
     );
+}
+
+fn look_up_permissions(t: &mut Tuna) {
+    for (table, ..) in ASKED {
+        let call = Call::new(PERMISSIONS, STORE_PATH, STORE, "Lookup").args(table);
+        t.bus.call(call, move |t, answer, _| {
+            // It fails when nobody has asked for this yet.
+            let found = answer.ok().and_then(|a| a.try_child_value(0)?.get());
+            t.apps.allowed.insert(table, found.unwrap_or_default());
+        });
+    }
 }
 
 fn details(app: &App) -> Details {
@@ -443,70 +475,77 @@ impl Tuna {
     }
 }
 
-fn picture(app: &App, size: f32) -> Raw {
-    let picture = el().size(size, size).a11y_hidden();
-    Raw(match &app.icon {
-        Some(icon) => picture.pixels_fit(icon, SurfaceFit::Fit),
-        None => picture,
-    })
+fn picture(app: &App, size: f32) -> Picture {
+    Picture(app.icon.clone(), size)
 }
 
-fn app_row(app: &App, panel: &'static str) -> ActionRow<Tuna> {
+/// An app's icon, this many points tall.
+struct Picture(Option<Icon>, f32);
+
+impl Widget<Tuna> for Picture {
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let empty = el().size(self.1, self.1);
+        let picture = match &self.0 {
+            Some(Icon::Picture(pixels)) => empty.pixels_fit(pixels, SurfaceFit::Fit),
+            Some(Icon::Symbol(name)) => adw::icon::symbolic(name, self.1, b.style.fg),
+            None => empty,
+        };
+        picture.a11y_hidden()
+    }
+}
+
+fn app_row(app: &App, panel: &'static str) -> NavigationRow<Tuna> {
     let open = app.id.clone();
-    ActionRow::new(format!("app-{}", app.id), app.name.clone())
+    NavigationRow::new(format!("app-{}", app.id), app.name.clone())
         .prefix(picture(app, 32.0))
         .on_activated(move |t: &mut Tuna, ev| t.open_app(&open, panel, ev))
 }
 
 pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let search = t.apps.search.to_lowercase();
-    let found: Vec<_> = t
+    let found = t
         .apps
         .apps
         .iter()
-        .filter(|a| a.name.to_lowercase().contains(&search))
-        .collect();
-    let next = || Image::new("go-next-symbolic");
-    let list = PreferencesGroup::new()
-        .description(match (found.is_empty(), t.apps.apps.is_empty()) {
-            (_, true) => "Looking for apps…",
-            (true, _) => "No apps found",
-            _ => "",
-        })
-        .rows(
-            found
-                .into_iter()
-                .map(|a| app_row(a, "app-details").suffix(next())),
-        );
-    page.group(
-        PreferencesGroup::new().row(
-            NavigationRow::new("open-default-apps", "Default Apps")
-                .subtitle("Set which apps open links, files, and media")
-                .on_activated(|t: &mut Tuna, ev| t.open("default-apps", ev)),
-        ),
-    )
-    .group(
-        group("Tuna Desktop")
-            .row(switch(t, restore::APPS, "Reopen Apps After Login"))
-            .row(
-                switch(t, app_menu::STORE_PAGES, "Open Store Pages")
-                    .subtitle("App Details shows a Flatpak app’s own store page"),
-            )
-            .row(switch(t, screenshot::GRADIA, "Edit Screenshots in Gradia"))
-            .row(
-                crate::panels::open("extensions")
-                    .subtitle("Small programs that add to the shell")
-                    .visible(t.settings.has(extensions::ENABLED)),
+        .filter(|a| a.name.to_lowercase().contains(&search));
+    let rows: Vec<_> = found.map(|a| app_row(a, "app-details")).collect();
+    let field = SearchField {
+        key: "app-search",
+        about: "Search apps",
+        text: t.apps.search.clone(),
+        change: |t, text| t.apps.search = text,
+    };
+    if !search.is_empty() && rows.is_empty() {
+        return Page::status(
+            "Apps",
+            StatusPage::new("edit-find-symbolic", "No Results Found")
+                .description("Try a different search"),
+        )
+        .top_bar(field);
+    }
+    page.top_bar(field)
+        .group(
+            PreferencesGroup::new().row(
+                NavigationRow::new("open-default-apps", "Default Apps")
+                    .subtitle("Set which apps open links, files, and media")
+                    .on_activated(|t: &mut Tuna, ev| t.open("default-apps", ev)),
             ),
-    )
-    .group(
-        PreferencesGroup::new().title("Installed Apps").row(
-            EntryRow::new("app-search", "Search Apps")
-                .text(t.apps.search.clone())
-                .on_change(|t: &mut Tuna, text, _| t.apps.search = text),
-        ),
-    )
-    .group(list)
+        )
+        .group(
+            group("Tuna Desktop")
+                .row(switch(t, restore::APPS, "Reopen Apps After Login"))
+                .row(
+                    switch(t, app_menu::STORE_PAGES, "Open Store Pages")
+                        .subtitle("App Details shows a Flatpak app’s own store page"),
+                )
+                .row(switch(t, screenshot::GRADIA, "Edit Screenshots in Gradia"))
+                .row(
+                    crate::panels::open("extensions")
+                        .subtitle("Small programs that add to the shell")
+                        .visible(t.settings.has(extensions::ENABLED)),
+                ),
+        )
+        .group(PreferencesGroup::new().rows(rows))
 }
 
 fn opener_row(t: &Tuna, kind: &'static str, title: &str) -> Option<ComboRow<Tuna>> {
@@ -583,7 +622,7 @@ pub fn defaults(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         )
     });
     page.group(
-        PreferencesGroup::new()
+        group("Default Apps")
             .rows(kinds)
             .row(crate::tuna::store(t))
             .row(crate::tuna::agent(t)),
@@ -591,8 +630,8 @@ pub fn defaults(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     .group(
         group("Removable Media")
             .row(
-                SwitchRow::new(id(media::NEVER), "Automatic Launch")
-                    .subtitle("Start apps when media are connected")
+                SwitchRow::new(id(media::NEVER), "Media Autostart")
+                    .subtitle("Start apps or prompt when media is connected")
                     .bind_inverted(s, media::NEVER),
             )
             .rows(media_rows),
@@ -619,6 +658,64 @@ fn set_opener(app: &str, kind: &str, also: &[&str]) -> bool {
 /// "1.5 MB".
 fn bytes(n: u64) -> String {
     glib::format_size(n).into()
+}
+
+/// A switch for one thing a sandboxed app may do.
+fn allow(
+    key: String,
+    table: (&'static str, &'static str),
+    of: &str,
+    title: &str,
+    yes: &'static [&'static str],
+    no: &'static str,
+    now: Option<&Vec<String>>,
+) -> SwitchRow<Tuna> {
+    let on = now.and_then(|p| p.first()).is_none_or(|p| p != no);
+    let of = of.to_owned();
+    SwitchRow::new(key, title)
+        .active(on)
+        .on_toggle(move |t: &mut Tuna, on, _| {
+            let value: Vec<String> = if on {
+                yes.iter().map(ToString::to_string).collect()
+            } else {
+                vec![no.into()]
+            };
+            let args = (table.0, true, table.1, of.as_str(), &value);
+            let call = Call::new(PERMISSIONS, STORE_PATH, STORE, "SetPermission").args(args);
+            let of = of.clone();
+            t.bus.call(call, move |t, answer, ev| match answer {
+                Ok(_) => {
+                    t.apps.allowed.entry(table).or_default().insert(of, value);
+                }
+                Err(_) => ev.toast("Couldn’t change the permission"),
+            });
+        })
+}
+
+/// The sandboxed apps that have asked for something, unless it is off for everything.
+pub fn permitted(t: &Tuna, table: (&'static str, &'static str), on: bool) -> Vec<SwitchRow<Tuna>> {
+    let Some((.., yes, no)) = ASKED.iter().find(|a| a.0 == table).copied() else {
+        return Vec::new();
+    };
+    let asked = t.apps.allowed.get(&table);
+    let row = |app: &App| {
+        let flatpak = app.flatpak.as_ref()?;
+        let now = asked?.get(flatpak)?;
+        // Where an app may know the location, the time it last did is there too.
+        if table.0 == "location" && now.len() < 2 {
+            return None;
+        }
+        let key = format!("may-{flatpak}");
+        let row = allow(key, table, flatpak, &app.name, yes, no, Some(now));
+        let row = row.prefix(picture(app, 32.0));
+        // Off for everything is off for each.
+        Some(if on {
+            row
+        } else {
+            row.active(false).enabled(false)
+        })
+    };
+    t.apps.apps.iter().filter_map(row).collect()
 }
 
 pub fn app(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -670,29 +767,17 @@ pub fn app(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             if now.is_none() && table.0 != "background" {
                 continue;
             }
-            let on = now.and_then(|p| p.first()).is_none_or(|p| p != no);
-            let of = flatpak.clone();
             can = can.row(
-                SwitchRow::new(format!("may-{}", table.1), title)
-                    .subtitle(about)
-                    .active(on)
-                    .on_toggle(move |t: &mut Tuna, on, _| {
-                        let value: Vec<String> = if on {
-                            yes.iter().map(ToString::to_string).collect()
-                        } else {
-                            vec![no.into()]
-                        };
-                        let args = (table.0, true, table.1, of.as_str(), &value);
-                        let call =
-                            Call::new(PERMISSIONS, STORE_PATH, STORE, "SetPermission").args(args);
-                        let of = of.clone();
-                        t.bus.call(call, move |t, answer, ev| match answer {
-                            Ok(_) => {
-                                t.apps.allowed.entry(table).or_default().insert(of, value);
-                            }
-                            Err(_) => ev.toast("Couldn’t change the permission"),
-                        });
-                    }),
+                allow(
+                    format!("may-{}", table.1),
+                    table,
+                    flatpak,
+                    title,
+                    yes,
+                    no,
+                    now,
+                )
+                .subtitle(about),
             );
         }
     }
@@ -860,7 +945,7 @@ pub fn app_notifications(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         group("Lock Screen")
             .row(row(
                 "show-in-lock-screen",
-                "Show on Lock Screen",
+                "Show Banners",
                 "Show notifications on lock screen",
                 on && locked,
             ))
@@ -919,114 +1004,239 @@ pub fn search(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let order = t.settings.strings(search_providers::ORDER);
     let all = ordered(t, &order);
     let ids: Vec<_> = all.iter().map(|a| format!("{}.desktop", a.id)).collect();
-    let off = t.settings.bool(search_providers::DISABLE_EXTERNAL);
+    let last = all.len().saturating_sub(1);
     let rows = all.iter().enumerate().filter_map(|(i, app)| {
         let row = provider_switch(t, &app.id, &app.name)?;
-        let ids = ids.clone();
-        let up = Button::icon(format!("up-{}", app.id), "go-up-symbolic", "Move Up")
-            .style(ButtonStyle::Flat)
-            .enabled(i > 0 && !off)
-            .on_press(move |t: &mut Tuna, ev| {
-                let mut ids = ids.clone();
-                ids.swap(i, i - 1);
-                t.set(ev, |s| s.set_strings(search_providers::ORDER, &ids));
-            });
-        Some(row.prefix(picture(app, 32.0)).button(up))
+        let ids = &ids;
+        let to = |to: usize| {
+            let mut ids = ids.clone();
+            ids.swap(i, to);
+            move |t: &mut Tuna, ev: &mut Event<'_>| {
+                t.set(ev, |s| s.set_strings(search_providers::ORDER, &ids))
+            }
+        };
+        let mut menu = Menu::new();
+        if i > 0 {
+            menu = menu.item("Move Up", to(i - 1));
+        }
+        if i < last {
+            menu = menu.item("Move Down", to(i + 1));
+        }
+        let more = MenuButton::icon(
+            format!("more-{}", app.id),
+            "view-more-symbolic",
+            "View More",
+            menu,
+        );
+        let start = hbox(12.0)
+            .child(Image::new("list-drag-handle-symbolic").dimmed())
+            .child(picture(app, 32.0));
+        Some(row.prefix(start).after(Separator::vertical()).after(more))
     });
+    let rows: Vec<_> = rows.collect();
+    let results =
+        group("Search Results").description("Results are displayed according to the list order");
     page.group(
         PreferencesGroup::new()
             .row(
                 SwitchRow::new(id(search_providers::DISABLE_EXTERNAL), "App Search")
-                    .subtitle("Include results from apps in the Activities Overview")
+                    .subtitle("Include app-provided search results")
                     .bind_inverted(&t.settings, search_providers::DISABLE_EXTERNAL),
+            )
+            .row(
+                NavigationRow::new("open-locations", "Search Locations")
+                    .subtitle("Filesystem locations which are searched by system apps")
+                    .visible(t.settings.has(indexing::RECURSIVE))
+                    .on_activated(|t: &mut Tuna, ev| t.open("search-locations", ev)),
             )
             .row(
                 switch(t, tuna_search::FUZZY, "Forgiving App Search")
                     .subtitle("Find apps despite typing mistakes"),
-            )
-            .row(
-                NavigationRow::new("open-locations", "Search Locations")
-                    .subtitle("Folders that are searched by system apps")
-                    .visible(t.settings.has(indexing::RECURSIVE))
-                    .on_activated(|t: &mut Tuna, ev| t.open("search-locations", ev)),
             ),
     )
-    .group(
-        group("Search Results")
-            .description("Results are shown in this order.")
-            .rows(rows),
-    )
+    .group(if rows.is_empty() {
+        results.row(crate::art::placeholder("no-providers", "No Apps Found"))
+    } else {
+        results.rows(rows)
+    })
 }
 
 /// The folders everybody has, as the indexer writes them.
-const FOLDERS: [(&str, &str); 6] = [
-    ("&DOCUMENTS", "Documents"),
-    ("&DOWNLOAD", "Downloads"),
-    ("&MUSIC", "Music"),
-    ("&PICTURES", "Pictures"),
-    ("&VIDEOS", "Videos"),
-    ("&DESKTOP", "Desktop"),
+const FOLDERS: [(&str, glib::UserDirectory); 5] = [
+    ("&DOCUMENTS", glib::UserDirectory::Documents),
+    ("&DOWNLOAD", glib::UserDirectory::Downloads),
+    ("&MUSIC", glib::UserDirectory::Music),
+    ("&PICTURES", glib::UserDirectory::Pictures),
+    ("&VIDEOS", glib::UserDirectory::Videos),
 ];
 
+/// Where a folder the indexer names is.
+fn folder(name: &str) -> PathBuf {
+    let known = FOLDERS.iter().find(|f| f.0 == name).map(|f| f.1);
+    match (name, known) {
+        ("$HOME", _) => glib::home_dir(),
+        ("&DESKTOP", _) => glib::user_special_dir(glib::UserDirectory::Desktop).unwrap_or_default(),
+        (_, Some(known)) => glib::user_special_dir(known).unwrap_or_default(),
+        _ => PathBuf::from(name),
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned())
+}
+
+/// Adds a folder to those searched, or removes it.
+fn index(t: &mut Tuna, ev: &mut Event<'_>, key: Key, folder: &str, on: bool) {
+    let mut all = t.settings.strings(key);
+    all.retain(|f| f != folder);
+    if on {
+        all.push(folder.into());
+    }
+    t.set(ev, |s| s.set_strings(key, &all));
+}
+
 pub fn locations(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let deep = t.settings.strings(indexing::RECURSIVE);
-    let listed = |t: &mut Tuna, ev: &mut Event<'_>, key: Key, folder: &str, on: bool| {
-        let mut all = t.settings.strings(key);
-        all.retain(|f| f != folder);
-        if on {
-            all.push(folder.into());
-        }
-        t.set(ev, |s| s.set_strings(key, &all));
-    };
-    let known = FOLDERS.iter().map(|&(folder, title)| {
-        SwitchRow::new(format!("index-{folder}"), title)
-            .active(deep.iter().any(|f| f == folder))
-            .on_toggle(move |t: &mut Tuna, on, ev| listed(t, ev, indexing::RECURSIVE, folder, on))
-    });
-    let home = t
+    let (deep, single) = (
+        t.settings.strings(indexing::RECURSIVE),
+        t.settings.strings(indexing::SINGLE),
+    );
+    let on = |name: &str| deep.iter().chain(&single).any(|f| f == name);
+    let shallow: Vec<String> = t
         .settings
-        .strings(indexing::SINGLE)
+        .default_value(indexing::SINGLE)
+        .and_then(|v| v.get())
+        .unwrap_or_default();
+    let place = |name: String, title: String| {
+        let key = if single.contains(&name) || shallow.contains(&name) {
+            indexing::SINGLE
+        } else {
+            indexing::RECURSIVE
+        };
+        let row = SwitchRow::new(format!("index-{name}"), title).active(on(&name));
+        let row = if key == indexing::SINGLE {
+            row.subtitle("Subfolders must be manually added for this location")
+        } else {
+            row
+        };
+        row.on_toggle(move |t: &mut Tuna, on, ev| index(t, ev, key, &name, on))
+    };
+    let home = glib::home_dir();
+    let mut known: Vec<_> = FOLDERS
         .iter()
-        .any(|f| f == "$HOME");
+        .map(|(name, _)| (*name, folder(name)))
+        .filter(|(_, path)| *path != home && !path.as_os_str().is_empty())
+        .map(|(name, path)| (name, file_name(&path)))
+        .collect();
+    known.sort_by(|a, b| a.1.cmp(&b.1));
+    let marked: Vec<_> = t
+        .apps
+        .bookmarks
+        .iter()
+        .filter(|(path, _)| *path != home && !FOLDERS.iter().any(|f| folder(f.0) == *path))
+        .collect();
     let others = deep
         .iter()
-        .filter(|f| !FOLDERS.iter().any(|(k, _)| k == f))
-        .map(|folder| {
-            let gone = folder.clone();
-            ActionRow::new(format!("index-{folder}"), folder.clone()).button(
-                Button::icon(
-                    format!("unindex-{folder}"),
-                    "edit-delete-symbolic",
-                    "Remove",
-                )
-                .style(ButtonStyle::Flat)
-                .on_press(move |t: &mut Tuna, ev| listed(t, ev, indexing::RECURSIVE, &gone, false)),
-            )
-        });
-    page.group(
-        group("Default Locations")
-            .row(
-                SwitchRow::new("index-home", "Home")
-                    .subtitle("Subfolders must be added on their own")
-                    .active(home)
-                    .on_toggle(move |t: &mut Tuna, on, ev| {
-                        listed(t, ev, indexing::SINGLE, "$HOME", on)
+        .map(|f| (f, indexing::RECURSIVE))
+        .chain(single.iter().map(|f| (f, indexing::SINGLE)))
+        .filter(|(f, _)| *f != "$HOME" && !FOLDERS.iter().any(|(k, _)| k == f))
+        .filter(|(f, _)| !marked.iter().any(|(path, _)| *path == folder(f)));
+    let others = others.map(|(name, key)| {
+        let (path, gone) = (folder(name), name.clone());
+        let there = path.is_dir();
+        let row = ActionRow::new(format!("index-{name}"), file_name(&path));
+        let row = match (there, key == indexing::SINGLE) {
+            (false, _) => row.subtitle("Location not found"),
+            (_, true) => row.subtitle("Subfolders must be manually added for this location"),
+            _ => row,
+        };
+        let flat = |id: &str, icon: &str, about: &str| {
+            Button::icon(format!("{id}-{name}"), icon, about).style(ButtonStyle::Flat)
+        };
+        row.button(
+            flat("open", "folder-open-symbolic", "Open Folder").on_press(
+                move |_: &mut Tuna, ev| {
+                    let uri = gio::File::for_path(&path).uri();
+                    let none = None::<&gio::AppLaunchContext>;
+                    if gio::AppInfo::launch_default_for_uri(&uri, none).is_err() {
+                        ev.toast("Couldn’t open the folder");
+                    }
+                },
+            ),
+        )
+        .button(
+            flat("unindex", "edit-delete-symbolic", "Remove Folder")
+                .on_press(move |t: &mut Tuna, ev| index(t, ev, key, &gone, false)),
+        )
+    });
+    page.description("Filesystem locations which are searched by system apps, such as Files")
+        .group(
+            group("Default Locations")
+                .row(place("$HOME".into(), "Home".into()))
+                .rows(
+                    known
+                        .into_iter()
+                        .map(|(name, title)| place(name.into(), title)),
+                ),
+        )
+        .group(
+            group("Bookmarked Locations").rows(
+                marked
+                    .iter()
+                    .map(|(path, title)| place(path.to_string_lossy().into(), title.clone())),
+            ),
+        )
+        .group(
+            group("Custom Locations").rows(others).row(
+                ButtonRow::new("index-add", "Add Location")
+                    .icon("list-add-symbolic")
+                    .on_activated(|_: &mut Tuna, ev| {
+                        ev.open_folder("Select Location", |t: &mut Tuna, path, ev| {
+                            let path = path.to_string_lossy();
+                            index(t, ev, indexing::RECURSIVE, &path, true);
+                        });
                     }),
-            )
-            .rows(known),
-    )
-    .group(group("Custom Locations").rows(others).row(
-        EntryRow::new("index-add", "Add a Folder, such as /data/papers").on_apply(
-            move |t: &mut Tuna, text, ev| {
-                let path = Path::new(text.trim());
-                if path.is_absolute() && path.is_dir() {
-                    listed(t, ev, indexing::RECURSIVE, &path.to_string_lossy(), true);
-                } else {
-                    ev.toast("There is no such folder");
-                }
-            },
-        ),
-    ))
+            ),
+        )
+}
+
+/// The folders bookmarked in Files: where they are, and what they are called.
+fn bookmarks() -> Vec<(PathBuf, String)> {
+    let file = glib::user_config_dir().join("gtk-3.0/bookmarks");
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let one = |line: &str| {
+        let (uri, name) = line.split_once(' ').unwrap_or((line, ""));
+        let path = gio::File::for_uri(uri).path()?;
+        let name = if name.is_empty() {
+            file_name(&path)
+        } else {
+            name.to_owned()
+        };
+        Some((path, name))
+    };
+    let mut all: Vec<_> = text.lines().filter_map(one).collect();
+    all.sort_by(|a, b| a.1.cmp(&b.1));
+    all
+}
+
+/// A field to search a list with, over it.
+pub struct SearchField {
+    pub key: &'static str,
+    pub about: &'static str,
+    pub text: String,
+    pub change: fn(&mut Tuna, String),
+}
+
+impl Widget<Tuna> for SearchField {
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let change = self.change;
+        let entry = Entry::new(self.key, self.about, self.text)
+            .placeholder(self.about)
+            .icon("edit-find-symbolic")
+            .on_change(move |t: &mut Tuna, text, _| change(t, text));
+        let field = Box::new(Clamp::new(entry).max_width(402.0)).build(b);
+        rune::col().w_full().pb(6.0).child(field)
+    }
 }
 
 /// A sandboxed app with a camera permission, and one that isn't.

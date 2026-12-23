@@ -145,6 +145,11 @@ impl Settings {
         self.value(key)
     }
 
+    /// The value it has until somebody changes it.
+    pub fn default_value(&self, key: Key) -> Option<Variant> {
+        self.open(key)?.default_value(key.name)
+    }
+
     /// Stores any value; false if the key is missing, locked, or can't hold it.
     pub fn set_variant(&self, key: Key, value: &Variant) -> bool {
         self.set(key, value)

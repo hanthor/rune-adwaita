@@ -3,21 +3,26 @@
 //! `tuna-settings [PANEL]` opens a panel, e.g. `tuna-settings dock`.
 
 mod about;
+mod access;
 mod agent;
 mod apps;
+mod art;
 mod battery;
 mod bluetooth;
 mod bus;
 mod color;
 mod displays;
 mod hardware;
+mod input;
 mod ipp;
 mod keys;
+mod mouse;
 mod network;
 mod online;
 mod panels;
 mod picker;
 mod printers;
+mod privacy;
 mod proxy;
 mod remote;
 mod sharing;
@@ -31,6 +36,8 @@ mod wallpaper;
 mod wellbeing;
 mod wwan;
 
+use std::collections::HashMap;
+
 use adw::prelude::*;
 use adw::{Accent, Preferences};
 use rune::edit::{Key as Pressed, KeyEvent};
@@ -43,11 +50,17 @@ pub struct Tuna {
     settings: Settings,
     bus: Bus,
     panel: &'static Panel,
+    /// The devices that point.
+    input: input::Devices,
+    /// The view that is open where a panel has several.
+    tabs: HashMap<&'static str, String>,
     bluetooth: bluetooth::State,
     apps: apps::State,
     displays: displays::State,
+    mouse: mouse::State,
     network: network::State,
     online: online::State,
+    power: battery::State,
     printers: printers::State,
     sharing: sharing::State,
     sound: sound::State,
@@ -63,6 +76,19 @@ pub struct Tuna {
     wellbeing: wellbeing::State,
     /// The open list to pick from, over any other dialog.
     picker: Option<picker::Picker>,
+    /// What to delete, once it is confirmed.
+    clearing: Option<privacy::Clear>,
+    /// The window of the main menu that is open.
+    window: Option<Shown>,
+    /// The size of text being tried out.
+    text_size: Option<f64>,
+}
+
+/// What the main menu shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    Shortcuts,
+    About,
 }
 
 impl Tuna {
@@ -72,11 +98,15 @@ impl Tuna {
             settings,
             bus,
             panel,
+            input: input::Devices::plugged_in(),
+            tabs: HashMap::new(),
             bluetooth: bluetooth::State::default(),
             apps: apps::State::default(),
             displays: displays::State::default(),
+            mouse: mouse::State::default(),
             network: network::State::default(),
             online: online::State::default(),
+            power: battery::State::default(),
             printers: printers::State::default(),
             sharing: sharing::State::default(),
             sound: sound::State::default(),
@@ -91,7 +121,39 @@ impl Tuna {
             wallpaper: wallpaper::State::default(),
             wellbeing: wellbeing::State::default(),
             picker: None,
+            clearing: None,
+            window: None,
+            text_size: None,
         }
+    }
+
+    /// Whether this is Tuna Desktop, which has more to set than GNOME.
+    fn is_tuna(&self) -> bool {
+        self.settings.has(keys::tuna_wm::LAYOUT)
+    }
+
+    /// Gives a page with several views a switcher, and tells which one is open.
+    fn views(
+        &self,
+        page: Page<Self>,
+        of: &'static str,
+        views: impl IntoIterator<Item = View>,
+    ) -> (Page<Self>, String) {
+        let views: Vec<_> = views.into_iter().collect();
+        let first = views.first().map(|v| v.id.clone()).unwrap_or_default();
+        let open = self
+            .tabs
+            .get(of)
+            .filter(|o| views.iter().any(|v| v.id == **o));
+        let open = open.cloned().unwrap_or(first);
+        if views.len() < 2 {
+            return (page, open);
+        }
+        let switcher =
+            ViewSwitcher::new(views, open.clone()).on_select(move |t: &mut Self, id, _| {
+                t.tabs.insert(of, id);
+            });
+        (page.title_widget(switcher), open)
     }
 
     fn open(&mut self, id: &str, ev: &mut Event<'_>) {
@@ -116,7 +178,7 @@ impl Tuna {
                 bluetooth::scan(self, true);
             }
             "applications" | "default-apps" | "app-details" | "notifications"
-            | "app-notifications" | "search" => apps::enter(self),
+            | "search-locations" | "app-notifications" | "search" => apps::enter(self),
             "extensions" => tuna::enter(self),
             "wwan" => self.bus.follow(&[MODEMS, NETWORK]),
             "thunderbolt" => self.bus.follow(&[BOLT]),
@@ -136,7 +198,11 @@ impl Tuna {
             "dock-behavior" => self.bus.follow(&[DISPLAYS]),
             "sound" | "volume-levels" | "sound-menu" => sound::enter(self),
             "display" | "night-light" => self.bus.follow(&[DISPLAYS, NIGHT_LIGHT]),
-            "power" => self.bus.follow(&[UPOWER, PROFILES]),
+            "power" => battery::enter(self),
+            "mouse" => self.input = input::Devices::plugged_in(),
+            "privacy" => self.bus.follow(&[BOLT, PROBLEMS]),
+            "screen-lock" => self.bus.follow(&[USB_PROTECTION, DISPLAYS]),
+            "location" | "cameras" => apps::enter(self),
             "region" => {
                 self.bus.follow(&[LOCALE, ACCOUNTS]);
                 system::refresh(self);
@@ -193,6 +259,41 @@ impl Tuna {
         }
     }
 
+    /// What was opened from the main menu.
+    fn window(&self) -> Option<adw::Dialog<Self>> {
+        let close = |t: &mut Self, _: &mut Event<'_>| t.window = None;
+        Some(match self.window? {
+            Shown::Shortcuts => ShortcutsDialog::new()
+                .section(
+                    "General",
+                    [("Search", "<Control>f"), ("Quit", "<Control>q")],
+                )
+                .on_close(close)
+                .into(),
+            Shown::About => AboutDialog::new(
+                "Settings",
+                "org.gnome.Settings-symbolic",
+                "Tuna Desktop",
+                env!("CARGO_PKG_VERSION"),
+            )
+            .comments("The settings of Tuna Desktop, after those of GNOME")
+            .link("Website", env!("CARGO_PKG_REPOSITORY"))
+            .license("GNU General Public License, version 3 or later")
+            .on_close(close)
+            .into(),
+        })
+    }
+
+    /// Whether there is anything for a panel to be about.
+    fn has(&self, panel: &str) -> bool {
+        match panel {
+            "wifi" => network::has_wifi(self),
+            "wwan" => wwan::has_modem(self),
+            "tablet" => self.input.tablet,
+            _ => true,
+        }
+    }
+
     fn page(&self, panel: &'static Panel) -> Page<Self> {
         (panel.build)(self, Page::new(panel.title))
     }
@@ -206,7 +307,8 @@ impl Tuna {
             words.iter().all(|w| text.contains(w))
         };
         let (mut titles, mut settings) = (Vec::new(), Vec::new());
-        for panel in SECTIONS.iter().copied().flatten() {
+        let panels = SECTIONS.iter().copied().flatten();
+        for panel in panels.filter(|p| self.has(panels::root(p).id)) {
             let icon = panels::root(panel).icon;
             if found(panel.title) {
                 titles.push(SidebarItem::new(panel.id, panel.title).icon(icon));
@@ -232,7 +334,27 @@ impl Tuna {
 
 impl App for Tuna {
     fn view(&self, cx: &ViewCx) -> Window<Self> {
+        let menu = Menu::new()
+            .item("Keyboard Shortcuts", |t: &mut Self, _| {
+                t.window = Some(Shown::Shortcuts);
+            })
+            .item("Help", |_, ev| {
+                let none = None::<&gio::AppLaunchContext>;
+                if gio::AppInfo::launch_default_for_uri("help:gnome-help/prefs", none).is_err() {
+                    ev.toast("The help isn’t installed");
+                }
+            })
+            .item("About Settings", |t: &mut Self, _| {
+                t.window = Some(Shown::About)
+            });
         let sidebar = Sidebar::new("Settings")
+            .header_end(MenuButton::icon(
+                "main-menu",
+                "open-menu-symbolic",
+                "Main Menu",
+                menu,
+            ))
+            .row_height(43.0)
             .searchable()
             .selected(panels::root(self.panel).id)
             .on_select(|t: &mut Tuna, id, ev| {
@@ -240,7 +362,9 @@ impl App for Tuna {
             });
         let sidebar = if cx.search.trim().is_empty() {
             SECTIONS.iter().fold(sidebar, |sidebar, section| {
-                let own = section.iter().filter(|p| p.parent.is_none());
+                let own = section
+                    .iter()
+                    .filter(|p| p.parent.is_none() && self.has(p.id));
                 sidebar.section(own.map(|p| SidebarItem::new(p.id, p.title).icon(p.icon)))
             })
         } else {
@@ -258,13 +382,16 @@ impl App for Tuna {
             .dialog(users::dialog(self))
             .dialog(sound::dialog(self))
             .dialog(typing::dialog(self))
+            .dialog(access::dialog(self))
             .dialog(picker::dialog(self))
+            .dialog(self.window())
             .alert(
                 bluetooth::question(self)
                     .or_else(|| network::question(self))
                     .or_else(|| users::question(self))
                     .or_else(|| online::question(self))
-                    .or_else(|| printers::question(self)),
+                    .or_else(|| printers::question(self))
+                    .or_else(|| privacy::question(self)),
             )
     }
 
@@ -318,6 +445,7 @@ fn main() {
     Application::new("org.tunaos.Settings", "Settings")
         .size(980.0, 640.0)
         .run(move |handle| {
+            adw::icon::add(art::ICONS.iter().copied());
             let settings = Settings::system();
             settings.watch(handle.clone(), keys::SCHEMAS.iter().copied());
             let mut tuna = Tuna::new(settings, Bus::system(handle), first.as_deref());

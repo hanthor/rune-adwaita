@@ -129,23 +129,35 @@ impl<A: App> Widget<A> for Container<A> {
 }
 
 /// Keeps a widget from growing wider than a page (`AdwClamp`).
-pub struct Clamp<A>(Box<dyn Widget<A>>);
+pub struct Clamp<A> {
+    child: Box<dyn Widget<A>>,
+    max: Option<f32>,
+}
 
 impl<A: App> Clamp<A> {
     /// Clamps `child`.
     pub fn new(child: impl Widget<A> + 'static) -> Self {
-        Self(Box::new(child))
+        Self {
+            child: Box::new(child),
+            max: None,
+        }
+    }
+
+    /// The most it can be wide, instead of as much as a page's groups.
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max = Some(width);
+        self
     }
 }
 
 impl<A: App> Widget<A> for Clamp<A> {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
-        let child = self.0.build(b);
-        col()
-            .w(clamped(b.pane))
-            .self_center()
-            .px(12.0)
-            .child(child.w_full())
+        let child = self.child.build(b);
+        let width = match self.max {
+            Some(max) => b.pane.min(max + 24.0),
+            None => clamped(b.pane),
+        };
+        col().w(width).self_center().px(12.0).child(child.w_full())
     }
 }
 
@@ -600,19 +612,28 @@ impl<A: App> Slider<A> {
         range: (f64, f64),
     ) -> Self {
         Self(Scale {
-            key: key.into(),
-            label: label.into(),
             value,
             range,
-            step: 0.0,
-            enabled: true,
-            on_change: Rc::new(|_, _, _| {}),
+            ..Scale::new(key, label)
         })
     }
 
     /// Snaps to multiples of `step`.
     pub fn step(mut self, step: f64) -> Self {
         self.0.step = step;
+        self
+    }
+
+    /// A tick under the bar at `value`, over `word` unless that is empty.
+    pub fn mark(mut self, value: f64, word: &str) -> Self {
+        let word = Some(word.to_owned()).filter(|w| !w.is_empty());
+        self.0.marks.push((value, word));
+        self
+    }
+
+    /// Fills the bar from one color to another, rather than up to the value.
+    pub fn gradient(mut self, from: rune::Color, to: rune::Color) -> Self {
+        self.0.gradient = Some((from, to));
         self
     }
 
@@ -646,6 +667,7 @@ pub struct Entry<A> {
     icon: Option<String>,
     secret: bool,
     enabled: bool,
+    on_change: Option<Callback<A, String>>,
     on_apply: Callback<A, String>,
 }
 
@@ -660,6 +682,7 @@ impl<A: App> Entry<A> {
             icon: None,
             secret: false,
             enabled: true,
+            on_change: None,
             on_apply: Rc::new(|_, _, _| {}),
         }
     }
@@ -688,6 +711,12 @@ impl<A: App> Entry<A> {
         self
     }
 
+    /// Runs `f` with the text whenever it changes.
+    pub fn on_change(mut self, f: impl Fn(&mut A, String, &mut Event<'_>) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
+        self
+    }
+
     /// Runs `f` with the text on Enter, or when the field loses focus.
     pub fn on_apply(mut self, f: impl Fn(&mut A, String, &mut Event<'_>) + 'static) -> Self {
         self.on_apply = Rc::new(f);
@@ -700,9 +729,13 @@ impl<A: App> Widget<A> for Entry<A> {
         let s = b.style;
         let f = self.on_apply;
         let field = if self.enabled {
-            let field = entry(b, &self.key, &self.text, None, move |app, t, ev| {
-                f(app, t, ev)
-            });
+            let field = entry(
+                b,
+                &self.key,
+                &self.text,
+                self.on_change,
+                move |app, t, ev| f(app, t, ev),
+            );
             field
                 .label(self.label)
                 .placeholder(self.placeholder, s.dimmed())
@@ -1080,6 +1113,8 @@ impl<A: App> Widget<A> for ViewSwitcher<A> {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let s = b.style;
         let mut e = row().gap(3.0).role("tablist").focus_group();
+        // Every tab is as wide as the widest, by holding the titles of all of them.
+        let titles: Vec<_> = self.views.iter().map(|v| v.title.clone()).collect();
         for v in self.views {
             let selected = v.id == self.active;
             let (fill, hover, press) = if selected {
@@ -1107,15 +1142,37 @@ impl<A: App> Widget<A> for ViewSwitcher<A> {
             } else {
                 s.heading()
             };
-            tab = tab.child(
-                text(v.title.clone())
-                    .font(font)
-                    .color(s.fg)
-                    .truncate()
-                    .a11y_hidden(),
-            );
+            let title = text(v.title.clone())
+                .font(font)
+                .color(s.fg)
+                .truncate()
+                .a11y_hidden();
+            tab = tab.child(title);
             if self.narrow {
                 tab = tab.grow(1.0).shrink().min_w(0.0);
+            } else {
+                let room = titles.iter().map(|t| {
+                    let icon = v.icon.as_ref().map(|_| el().w(16.0));
+                    let title = text(t.clone()).font(s.heading()).a11y_hidden();
+                    row()
+                        .h(0.0)
+                        .gap(6.0)
+                        .opacity(0.0)
+                        .children(icon)
+                        .child(title)
+                });
+                tab = tab.px(0.0).min_h(0.0).h(34.0);
+                tab = col()
+                    .key(format!("view-{}", v.id))
+                    .center()
+                    .h(34.0)
+                    .px(12.0)
+                    .radius(BUTTON_RADIUS)
+                    .fill(s.tint(fill))
+                    .hover(s.tint(hover))
+                    .press(s.tint(press))
+                    .child(tab.key(format!("view-{}-title", v.id)).fill(s.tint(0.0)))
+                    .children(room);
             }
             let (id, f) = (v.id, self.on_select.clone());
             let tab = tab
