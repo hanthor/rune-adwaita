@@ -1,0 +1,284 @@
+//! The app trait, its runtime state, and the context handlers get.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::marker::PhantomData;
+use std::rc::Rc;
+
+use rune::edit::KeyEvent;
+use rune::{AppHandle, AppSpec, Cx, El, TextEdit, Titlebar, Tx};
+
+use crate::style::{HEADER_HEIGHT, Preferences, Style};
+use crate::window::Window;
+
+const TOAST_SECONDS: f64 = 5.0;
+
+/// An Adwaita app.
+pub trait App: Sized + 'static {
+    /// Describes the window for the current state. Runs after every change.
+    fn view(&self, cx: &ViewCx) -> Window<Self>;
+
+    /// Adjusts what the system asked for, e.g. to honour a setting this app is editing before
+    /// the desktop has applied it.
+    fn preferences(&self, system: Preferences) -> Preferences {
+        system
+    }
+
+    /// Hears keys no widget used. True consumes the key.
+    fn key(&mut self, _key: &KeyEvent, _ev: &mut Event<'_>) -> bool {
+        false
+    }
+
+    /// Runs at the start of a frame, for housekeeping. True redraws.
+    fn poll(&mut self) -> bool {
+        false
+    }
+
+    /// Runs as the window closes.
+    fn closing(&mut self) {}
+}
+
+/// What a view can read about its window.
+#[derive(Clone, Debug)]
+pub struct ViewCx {
+    /// The look of this frame.
+    pub style: Style,
+    /// Width in points.
+    pub width: f32,
+    /// Height in points.
+    pub height: f32,
+    /// What is typed in the search bar of a [`crate::Sidebar::searchable`] sidebar.
+    pub search: String,
+}
+
+/// A handler taking a value.
+pub(crate) type Callback<A, T> = Rc<dyn Fn(&mut A, T, &mut Event<'_>)>;
+/// A handler for a plain press.
+pub(crate) type Action<A> = Rc<dyn Fn(&mut A, &mut Event<'_>)>;
+
+/// What a handler can do besides changing the app.
+pub struct Event<'a> {
+    pub(crate) ui: &'a mut UiState,
+    /// Rune's transaction, for anything this library doesn't wrap.
+    pub tx: &'a mut Tx,
+}
+
+impl Event<'_> {
+    /// Shows a toast for five seconds, after any already waiting.
+    pub fn toast(&mut self, message: impl Into<String>) {
+        self.ui.toasts.push_back(message.into());
+        if self.ui.toasts.len() == 1 {
+            self.ui.show_toast(self.tx);
+        }
+    }
+
+    /// In a narrow window, shows the content pane (true) or the sidebar (false).
+    pub fn show_content(&mut self, shown: bool) {
+        self.ui.show_content = shown;
+    }
+
+    /// Opens or closes the sidebar's search bar, emptying it.
+    pub fn set_searching(&mut self, on: bool) {
+        self.ui.set_searching(on);
+    }
+
+    /// Closes the window.
+    pub fn close(&mut self) {
+        self.tx.close_window();
+    }
+}
+
+/// State widgets need while they are being used.
+#[derive(Default)]
+pub(crate) struct UiState {
+    /// The one open popover, by widget key.
+    pub popup: Option<String>,
+    pub expanded: HashSet<String>,
+    /// Text being edited, by widget key.
+    pub edits: HashMap<String, TextEdit>,
+    pub toasts: VecDeque<String>,
+    toast_due: f64,
+    pub show_content: bool,
+    pub searching: bool,
+}
+
+impl UiState {
+    pub(crate) const SEARCH: &str = "sidebar-search";
+
+    fn search_text(&self) -> &str {
+        match self.edits.get(Self::SEARCH) {
+            Some(edit) if self.searching => edit.text.as_str(),
+            _ => "",
+        }
+    }
+
+    pub(crate) fn set_searching(&mut self, on: bool) {
+        self.searching = on;
+        self.edits.remove(Self::SEARCH);
+    }
+
+    fn show_toast(&mut self, tx: &mut Tx) {
+        self.toast_due = tx.clock() + TOAST_SECONDS;
+        tx.wake_at(self.toast_due);
+    }
+
+    pub(crate) fn dismiss_toast(&mut self, tx: &mut Tx) {
+        self.toasts.pop_front();
+        if !self.toasts.is_empty() {
+            self.show_toast(tx);
+        }
+    }
+}
+
+/// The state Rune holds: the app, and what its widgets need. Seen in scenes and tests.
+pub struct Shell<A> {
+    /// The app.
+    pub app: A,
+    pub(crate) ui: UiState,
+}
+
+impl<A: App> Shell<A> {
+    /// Wraps `app`, for a headless `rune::Runtime` in tests (see [`view`](Self::view)).
+    pub fn new(app: A) -> Self {
+        Self { app, ui: UiState::default() }
+    }
+
+    pub(crate) fn event(&mut self, tx: &mut Tx, f: impl FnOnce(&mut A, &mut Event<'_>)) {
+        f(&mut self.app, &mut Event { ui: &mut self.ui, tx });
+    }
+
+    /// Runs `f` as a handler would, for scenes and tests.
+    pub fn act(&mut self, tx: &mut Tx, f: impl FnOnce(&mut A, &mut Event<'_>)) {
+        self.event(tx, f);
+    }
+
+    /// The Rune view of the app.
+    pub fn view(&self, cx: &mut Cx<Self>) -> El {
+        let style = Style::new(self.app.preferences(Preferences::system(cx)));
+        cx.reduced_motion(style.prefs.reduced_motion);
+        cx.foreground(style.fg);
+        cx.focus_ring(2.0, -2.0, style.focus());
+        cx.titlebar_height(HEADER_HEIGHT);
+        let (width, height) = cx.window_size();
+        let search = self.ui.search_text().to_owned();
+        let view = ViewCx { style, width, height, search };
+        let window = self.app.view(&view);
+        let mut build = Build {
+            style,
+            ui: &self.ui,
+            overlays: Vec::new(),
+            width,
+            pane: width,
+            maximized: cx.is_maximized() || cx.is_full_screen(),
+            focused: cx.window_focused(),
+            corners: [0.0; 4],
+            _app: PhantomData,
+        };
+        window.build(&mut build)
+    }
+
+    fn poll(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = self.app.poll();
+        if !self.ui.toasts.is_empty() && tx.clock() >= self.ui.toast_due {
+            self.ui.dismiss_toast(tx);
+            changed = true;
+        }
+        changed
+    }
+}
+
+/// What widgets are built with. Custom [`crate::Row`]s get one.
+pub struct Build<'a, A> {
+    /// The look of this frame.
+    pub style: Style,
+    pub(crate) ui: &'a UiState,
+    /// Popovers and dialogs, drawn over the window in order.
+    pub overlays: Vec<El>,
+    pub(crate) width: f32,
+    /// Width of the pane a page is in.
+    pub(crate) pane: f32,
+    pub(crate) maximized: bool,
+    pub(crate) focused: bool,
+    /// Corner radii (from the top left, clockwise) of the row being built, for its highlight.
+    pub corners: [f32; 4],
+    _app: PhantomData<fn(&mut A)>,
+}
+
+impl<A: App> Build<'_, A> {
+    /// Turns an app handler into one Rune can call.
+    pub fn press(
+        &self,
+        f: impl Fn(&mut A, &mut Event<'_>) + 'static,
+    ) -> impl Fn(&mut Shell<A>, &mut Tx) + 'static {
+        move |s: &mut Shell<A>, tx: &mut Tx| s.event(tx, &f)
+    }
+}
+
+/// Reaches a running app from another thread.
+pub struct Handle<A: App>(AppHandle<Shell<A>>);
+
+impl<A: App> Clone for Handle<A> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<A: App> Handle<A> {
+    /// Runs `f` on the UI thread and redraws.
+    pub fn update(&self, f: impl FnOnce(&mut A, &mut Event<'_>) + Send + 'static) {
+        self.0.update(move |s, tx| s.event(tx, f));
+    }
+}
+
+/// A named state for `--scene`.
+pub type Scene<A> = (&'static str, fn(&mut Shell<A>));
+
+/// Starts an [`App`].
+pub struct Application<A: App> {
+    id: String,
+    title: String,
+    size: (f32, f32),
+    scenes: &'static [Scene<A>],
+}
+
+impl<A: App> Application<A> {
+    /// An app with a reverse-DNS `id` matching its desktop file, and a window title.
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { id: id.into(), title: title.into(), size: (800.0, 600.0), scenes: &[] }
+    }
+
+    /// The window's first size, in points.
+    pub fn size(mut self, width: f32, height: f32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    /// States that `--snap out.png --scene NAME` can render.
+    pub fn scenes(mut self, scenes: &'static [Scene<A>]) -> Self {
+        self.scenes = scenes;
+        self
+    }
+
+    /// Opens the window and runs until it closes. `init` makes the app; the handle it gets
+    /// reaches the app from other threads.
+    pub fn run(self, init: impl FnOnce(Handle<A>) -> A + 'static) {
+        rune::set_app_id(self.id.clone());
+        let spec = AppSpec::<Shell<A>> {
+            min_size: Some((360.0, 294.0)),
+            scenes: self.scenes,
+            families: ("Adwaita Sans, Inter", "Adwaita Mono, ui-monospace"),
+            poll: Some(|s, _, tx| s.poll(tx)),
+            on_key: Some(|s, key, tx| {
+                let mut used = false;
+                s.event(tx, |app, ev| used = app.key(key, ev));
+                used
+            }),
+            ..AppSpec::without_init(self.title, self.size, |s: &Shell<A>, cx| s.view(cx))
+        };
+        let app = rune::App::new(spec)
+            .app_id(self.id)
+            .titlebar(Titlebar::new(HEADER_HEIGHT).controls(false).own_frame(true))
+            .on_close(|s, _| s.app.closing());
+        let handle = Handle(app.handle());
+        app.init(move || Shell::new(init(handle))).run();
+    }
+}

@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/rune-adwaita", "apps/tuna-settings"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.99"
+
+[workspace.dependencies]
+# Rune has no releases yet: every Rune line must share this one URL and rev.
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+rune-adwaita = { path = "crates/rune-adwaita" }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

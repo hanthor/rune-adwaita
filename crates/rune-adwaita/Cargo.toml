@@ -1,0 +1,20 @@
+[package]
+name = "rune-adwaita"
+description = "Adwaita widgets and app shell for the Rune UI framework"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+rust-version.workspace = true
+
+[lib]
+name = "adw"
+
+[features]
+default = ["gsettings"]
+# Rows that bind straight to a GSettings key (links GIO).
+gsettings = ["dep:gio"]
+
+[dependencies]
+gio = { version = "0.21", optional = true }
+rune = { workspace = true }
+rune-headless = { workspace = true }
