@@ -77,15 +77,17 @@ It covers the first screen of each page, not hovering, animations or dialogs.
 Tuna Desktop's own settings inside the ones they belong to: the dock, top bar and blur in
 Appearance, window layouts in Multitasking, Caffeine in Power, and so on.
 
-Every panel of GNOME Settings is made here, except Wacom tablets, mobile broadband and
-Thunderbolt. They follow changes other programs make. Settings that aren't installed are hidden.
+Every panel of GNOME Settings is made here. They follow changes other programs make, and settings
+that aren't installed are hidden.
 
 Not yet: connecting an online account opens GNOME Settings, whose library is registered with the
-providers; VPNs can be imported from a file but not typed in; and there is no Remote Desktop, screen
-calibration or firmware security.
+providers; VPNs can be imported from a file but not typed in; Remote Desktop shares a session but
+can't offer a login screen; and screens and tablets can't be calibrated. A tablet's pens with a
+serial number appear once GNOME Settings has noted them.
 
 Sound was tried with a real PipeWire and made-up sound cards, and Printers with a real CUPS and
-printers that aren't there. The others were tried with imitations of the system's services, and none
+printers that aren't there. VPN import was tried with a real NetworkManager (WireGuard only), and
+Remote Desktop's login with a real keyring, but not the sharing itself. The others were tried with imitations of the system's services, and none
 on real hardware yet:
 `apps/tuna-settings/dev/mock-services.py cargo run -p tuna-settings -- display`.
 

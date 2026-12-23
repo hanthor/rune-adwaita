@@ -112,6 +112,15 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 .visible(t.settings.has(updates::ENABLED)),
             )
             .row(
+                go(
+                    "remote-desktop",
+                    "Remote Desktop",
+                    "See and use this screen from elsewhere",
+                )
+                .icon("preferences-desktop-remote-desktop-symbolic")
+                .visible(t.settings.has(crate::keys::remote_desktop::ENABLED)),
+            )
+            .row(
                 go("secure-shell", "Secure Shell", "SSH network access")
                     .icon("network-server-symbolic")
                     .visible(t.system.ssh.is_some()),
@@ -195,7 +204,7 @@ pub fn secure_shell(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     )
 }
 
-fn hostname(t: &Tuna) -> String {
+pub fn hostname(t: &Tuna) -> String {
     let host = t
         .bus
         .object(HOSTNAME, HOST_PATH, HOST)

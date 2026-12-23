@@ -609,13 +609,13 @@ pub fn dock_details(t: &Tuna) -> [PreferencesGroup<Tuna>; 2] {
     let monitor = dock::MONITOR;
     let now = s.string(monitor);
     let mut screens = vec![Choice::new("primary", "Primary Screen")];
-    let known = crate::displays::connectors(&t.bus);
+    let known = crate::displays::screens(&t.bus);
     screens.extend(
         known
             .iter()
-            .map(|(id, name)| Choice::new(id.clone(), name.clone())),
+            .map(|(spec, name)| Choice::new(spec[3].clone(), name.clone())),
     );
-    if now != "primary" && !now.is_empty() && !known.iter().any(|k| k.0 == now) {
+    if now != "primary" && !now.is_empty() && !known.iter().any(|k| k.0[3] == now) {
         screens.push(Choice::new(now.clone(), format!("{now} (Not Connected)")));
     }
     [

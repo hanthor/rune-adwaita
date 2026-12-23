@@ -334,6 +334,14 @@ keys! {
         ENABLED "enabled-extensions"
         REVOKED "revoked-capabilities"
     }
+    remote_desktop "org.gnome.desktop.remote-desktop.rdp" {
+        ENABLED "enable"
+        VIEW_ONLY "view-only"
+        PORT "port"
+        OTHER_PORT "negotiate-port"
+        CERTIFICATE "tls-cert"
+        KEY "tls-key"
+    }
     tuna_shell "org.tuna.shell" { AGENT "default-agent" }
     dictation "org.tuna.dictation" {
         SERVER "endpoint"

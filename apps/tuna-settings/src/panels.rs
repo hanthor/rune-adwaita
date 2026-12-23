@@ -6,8 +6,8 @@ use rune::{El, col, el, row};
 
 use crate::keys::*;
 use crate::{
-    Tuna, apps, battery, bluetooth, color, displays, network, online, printers, proxy, sharing,
-    system, tuna, typing, users, wallpaper, wellbeing,
+    Tuna, apps, battery, bluetooth, color, displays, hardware, network, online, printers, proxy,
+    remote, sharing, system, tablet, tuna, typing, users, wallpaper, wellbeing, wwan,
 };
 
 /// One panel, or a page inside one.
@@ -62,6 +62,12 @@ pub const SECTIONS: &[&[Panel]] = &[
             network::network,
         ),
         sub("network", "proxy", "Proxy", proxy::page),
+        page(
+            "wwan",
+            "Mobile Network",
+            "network-cellular-signal-excellent-symbolic",
+            wwan::panel,
+        ),
         page(
             "bluetooth",
             "Bluetooth",
@@ -205,6 +211,12 @@ pub const SECTIONS: &[&[Panel]] = &[
             typing::shortcuts,
         ),
         page(
+            "tablet",
+            "Drawing Tablet",
+            "input-tablet-symbolic",
+            tablet::panel,
+        ),
+        page(
             "color",
             "Color Management",
             "preferences-color-symbolic",
@@ -231,6 +243,18 @@ pub const SECTIONS: &[&[Panel]] = &[
             "preferences-system-privacy-symbolic",
             privacy_page,
         ),
+        sub(
+            "privacy",
+            "thunderbolt",
+            "Thunderbolt",
+            hardware::thunderbolt,
+        ),
+        sub(
+            "privacy",
+            "device-security",
+            "Device Security",
+            hardware::security,
+        ),
         sub("privacy", "app-access", "App Access", tuna::app_access),
         page(
             "system",
@@ -241,6 +265,7 @@ pub const SECTIONS: &[&[Panel]] = &[
         sub("system", "region", "Region & Language", system::region),
         sub("system", "datetime", "Date & Time", system::date_time),
         sub("system", "users", "Users", users::panel),
+        sub("system", "remote-desktop", "Remote Desktop", remote::page),
         sub("system", "updates", "Updates", system::updates_page),
         sub(
             "system",
@@ -1607,11 +1632,14 @@ fn privacy_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         ),
     )
     .group(
-        PreferencesGroup::new().row(
-            open("app-access")
-                .subtitle("Apps that see windows or the clipboard history")
-                .visible(s.has(launcher::WINDOWS_YES)),
-        ),
+        PreferencesGroup::new()
+            .row(open("thunderbolt").subtitle("Which devices may connect"))
+            .row(open("device-security").subtitle("How well the hardware is protected"))
+            .row(
+                open("app-access")
+                    .subtitle("Apps that see windows or the clipboard history")
+                    .visible(s.has(launcher::WINDOWS_YES)),
+            ),
     )
     .group(group("Diagnostics").row(switch(
         t,

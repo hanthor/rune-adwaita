@@ -10,6 +10,7 @@ mod bluetooth;
 mod bus;
 mod color;
 mod displays;
+mod hardware;
 mod ipp;
 mod keys;
 mod network;
@@ -18,14 +19,17 @@ mod panels;
 mod picker;
 mod printers;
 mod proxy;
+mod remote;
 mod sharing;
 mod sound;
 mod system;
+mod tablet;
 mod tuna;
 mod typing;
 mod users;
 mod wallpaper;
 mod wellbeing;
+mod wwan;
 
 use adw::prelude::*;
 use adw::{Accent, Preferences};
@@ -49,6 +53,10 @@ pub struct Tuna {
     sound: sound::State,
     system: system::State,
     tuna: tuna::State,
+    hardware: hardware::State,
+    remote: remote::State,
+    tablet: tablet::State,
+    wwan: wwan::State,
     typing: typing::State,
     users: users::State,
     wallpaper: wallpaper::State,
@@ -74,6 +82,10 @@ impl Tuna {
             sound: sound::State::default(),
             system: system::State::default(),
             tuna: tuna::State::default(),
+            hardware: hardware::State::default(),
+            remote: remote::State::default(),
+            tablet: tablet::State::default(),
+            wwan: wwan::State::default(),
             typing: typing::State::default(),
             users: users::State::default(),
             wallpaper: wallpaper::State::default(),
@@ -106,6 +118,20 @@ impl Tuna {
             "applications" | "default-apps" | "app-details" | "notifications"
             | "app-notifications" | "search" => apps::enter(self),
             "extensions" => tuna::enter(self),
+            "wwan" => self.bus.follow(&[MODEMS, NETWORK]),
+            "thunderbolt" => self.bus.follow(&[BOLT]),
+            "device-security" => {
+                self.bus.follow(&[FWUPD]);
+                hardware::enter(self);
+            }
+            "remote-desktop" => {
+                self.bus.follow(&[HOSTNAME]);
+                remote::enter(self);
+            }
+            "tablet" => {
+                self.bus.follow(&[DISPLAYS]);
+                tablet::enter(self);
+            }
             "blur-apps" | "app-access" | "window-rules" => apps::enter(self),
             "dock-behavior" => self.bus.follow(&[DISPLAYS]),
             "sound" | "volume-levels" | "sound-menu" => sound::enter(self),
@@ -755,5 +781,69 @@ mod tests {
             left.contains("'later': <true>") && !left.contains("title"),
             "{left}"
         );
+    }
+
+    fn methods(t: &Tester<Tuna>) -> Vec<&'static str> {
+        t.app().bus.calls().iter().map(|c| c.method).collect()
+    }
+
+    #[test]
+    fn mobile_network() {
+        let mut t = start("wwan");
+        t.act(|app, _| wwan::sample(&mut app.bus, true));
+        t.click("sim-pin");
+        t.type_text("0000");
+        t.click("sim-unlock");
+        assert_eq!(methods(&t), ["SendPin"]);
+        t.act(|app, _| wwan::sample(&mut app.bus, false));
+        assert!(t.reads("Example Mobile · 4G · Signal 72%"));
+        t.click("roaming-/s/wwan");
+        let calls = t.app().bus.calls();
+        let args = calls[0].args.as_ref().expect("arguments").print(false);
+        assert!(
+            args.contains("'home-only': <false>") && args.contains("'apn': <'internet'>"),
+            "{args}"
+        );
+    }
+
+    #[test]
+    fn thunderbolt_devices() {
+        let mut t = start("thunderbolt");
+        t.act(|app, _| hardware::sample(app));
+        t.click("bolt-u1");
+        t.click("bolt-allow-u1");
+        t.click("bolt-u2");
+        t.click("bolt-forget-u2");
+        t.click("bolt-access");
+        assert_eq!(methods(&t), ["EnrollDevice", "ForgetDevice", "Set"]);
+    }
+
+    #[test]
+    fn hardware_checks() {
+        let mut t = start("device-security");
+        assert!(t.reads("Checking…"));
+        t.act(|app, _| hardware::sample(app));
+        assert!(t.has("check-org.fwupd.hsi.Uefi.SecureBoot") && !t.has("check-x.old"));
+    }
+
+    #[test]
+    fn tablets_are_set_up() {
+        let mut t = start("tablet");
+        t.act(|app, _| tablet::sample(app));
+        let s = t.app().settings.clone();
+        let path = "/org/gnome/desktop/peripherals/tablets/056a:0375/";
+        let key = |name| Key {
+            schema: "org.gnome.desktop.peripherals.tablet",
+            path: Some(keys::kept(path)),
+            name,
+        };
+        if !s.has(key("mapping")) {
+            return println!("not checked: the settings aren't installed");
+        }
+        assert!(t.reads("Wacom Intuos M"));
+        t.click("tablet-absolute-056a:0375");
+        assert_eq!(s.string(key("mapping")), "relative");
+        t.click("tablet-left-056a:0375");
+        assert!(s.bool(key("left-handed")));
     }
 }

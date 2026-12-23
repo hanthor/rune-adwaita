@@ -182,6 +182,27 @@ pub const CUPS: Service = Service {
     objects: Objects::Idle("/", "org.opensuse.CupsPkHelper.Mechanism"),
 };
 
+pub const MODEMS: Service = Service {
+    name: "org.freedesktop.ModemManager1",
+    side: Side::System,
+    objects: Objects::Managed("/org/freedesktop/ModemManager1"),
+};
+/// Thunderbolt.
+pub const BOLT: Service = Service {
+    name: "org.freedesktop.bolt",
+    side: Side::System,
+    objects: Objects::Listed(
+        crate::hardware::BOLT_ROOT,
+        crate::hardware::BOLT_MANAGER,
+        &[("ListDevices", crate::hardware::BOLT_DEVICE)],
+    ),
+};
+pub const FWUPD: Service = Service {
+    name: "org.freedesktop.fwupd",
+    side: Side::System,
+    objects: Objects::Idle("/", crate::hardware::FIRMWARE),
+};
+
 const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 /// Not a real interface: NetworkManager only tells what is in a saved connection when asked, so
 /// the answer is kept here, as `section.key`.
@@ -631,7 +652,12 @@ fn send(call: Call, handle: Handle<Tuna>, then: Then) {
         call.args.as_ref(),
         None,
         gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-        TIMEOUT,
+        // A modem looks for networks for minutes.
+        if call.method == "Scan" {
+            5 * TIMEOUT
+        } else {
+            TIMEOUT
+        },
         gio::Cancellable::NONE,
         move |result| answer(result.map_err(|e| e.message().to_owned())),
     );

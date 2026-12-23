@@ -37,6 +37,8 @@ struct Editing {
 enum What {
     /// One of the desktop's.
     Setting(Key, String),
+    /// Keys to send, which may be in use elsewhere.
+    Sent(Key, String),
     /// One the person made: where it is stored, unless it is new.
     Own {
         path: Option<String>,
@@ -403,6 +405,11 @@ fn start(t: &mut Tuna, what: What, ev: &mut Event<'_>) {
     ev.tx.set_inhibit_shortcuts(true);
 }
 
+/// Asks for keys that a button sends, for a setting that holds one accelerator.
+pub fn choose_keys(t: &mut Tuna, key: Key, title: &str, ev: &mut Event<'_>) {
+    start(t, What::Sent(key, title.to_owned()), ev);
+}
+
 fn stop(t: &mut Tuna, ev: &mut Event<'_>) {
     t.typing.editing = None;
     ev.tx.set_inhibit_shortcuts(false);
@@ -547,11 +554,14 @@ pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
     let editing = t.typing.editing.as_ref()?;
     let (heading, old, but) = match &editing.what {
         What::Setting(key, title) => (title.clone(), assigned(t, *key), Some(*key)),
+        What::Sent(key, title) => (title.clone(), t.settings.string(*key), None),
         What::Own { path: None, .. } => ("Add Shortcut".into(), String::new(), None),
         What::Own { old, .. } => ("Change Shortcut".into(), old.clone(), None),
     };
     let keys = editing.keys.clone().unwrap_or(old);
-    let other = taken(t, &keys, but).filter(|_| !keys.is_empty() && editing.keys.is_some());
+    let sent = matches!(editing.what, What::Sent(..));
+    let other =
+        taken(t, &keys, but).filter(|_| !sent && !keys.is_empty() && editing.keys.is_some());
     let mut groups = Vec::new();
     let mut ready = editing.keys.is_some();
     if let What::Own { name, command, .. } = &editing.what {
@@ -615,6 +625,10 @@ fn save(t: &mut Tuna, ev: &mut Event<'_>) {
         return;
     };
     let but = match &what {
+        What::Sent(key, _) => {
+            let (key, keys) = (*key, keys.unwrap_or_default());
+            return t.set(ev, |s| s.set_string(key, &keys));
+        }
         What::Setting(key, _) => Some(*key),
         What::Own { .. } => None,
     };
@@ -626,6 +640,7 @@ fn save(t: &mut Tuna, ev: &mut Event<'_>) {
         t.set(ev, |s| s.set_strings(other, &left));
     }
     match what {
+        What::Sent(..) => {}
         What::Setting(key, _) => {
             let keys: Vec<_> = keys.into_iter().filter(|k| !k.is_empty()).collect();
             t.set(ev, |s| s.set_strings(key, &keys));

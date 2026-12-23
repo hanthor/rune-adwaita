@@ -60,7 +60,7 @@
     },
     "objects": {
       "/org/freedesktop/NetworkManager": {
-        "org.freedesktop.NetworkManager": {"WirelessEnabled": ["b", true], "WirelessHardwareEnabled": ["b", true]}
+        "org.freedesktop.NetworkManager": {"WwanEnabled": ["b", true], "WirelessEnabled": ["b", true], "WirelessHardwareEnabled": ["b", true]}
       },
       "/d/1": {
         "org.freedesktop.NetworkManager.Device": {"DeviceType": ["u", 2], "State": ["u", 100], "Interface": ["s", "wlan0"], "HwAddress": ["s", "02:00:00:00:01:00"], "ActiveConnection": ["o", "/a/1"], "Ip4Config": ["o", "/i/1"], "Managed": ["b", true]},
@@ -250,5 +250,53 @@
       }
     },
     "objects": {"/org/gnome/SettingsDaemon/Sharing": {"org.gnome.SettingsDaemon.Sharing": {"SharingStatus": ["u", 3], "CurrentNetwork": ["s", "home"], "CurrentNetworkName": ["s", "Home"]}}}
+  },
+  "org.freedesktop.ModemManager1": {
+    "root": "/org/freedesktop/ModemManager1",
+    "methods": {
+      "org.freedesktop.ModemManager1.Modem": {"SetCurrentModes": {"in": ["(uu)"]}},
+      "org.freedesktop.ModemManager1.Modem.Modem3gpp": {
+        "Scan": {"out": ["aa{sv}"], "answer": [[]]},
+        "Register": {"in": ["s"]}
+      },
+      "org.freedesktop.ModemManager1.Sim": {"SendPin": {"in": ["s"]}, "SendPuk": {"in": ["s", "s"]}, "EnablePin": {"in": ["s", "b"]}, "ChangePin": {"in": ["s", "s"]}}
+    },
+    "objects": {
+      "/org/freedesktop/ModemManager1/Modem/0": {
+        "org.freedesktop.ModemManager1.Modem": {"Manufacturer": ["s", "Quectel"], "Model": ["s", "EM05-G"], "Revision": ["s", "EM05GFAR07A07M1G"], "EquipmentIdentifier": ["s", "350000000000006"], "OwnNumbers": ["as", ["+15555550100"]], "State": ["i", 11], "SignalQuality": ["(ub)", [72, true]], "AccessTechnologies": ["u", 16384], "SupportedModes": ["a(uu)", [[4, 0], [8, 0], [12, 8]]], "CurrentModes": ["(uu)", [12, 8]], "Sim": ["o", "/org/freedesktop/ModemManager1/SIM/0"]},
+        "org.freedesktop.ModemManager1.Modem.Modem3gpp": {"OperatorName": ["s", "Example Mobile"], "EnabledFacilityLocks": ["u", 0]}
+      },
+      "/org/freedesktop/ModemManager1/SIM/0": {"org.freedesktop.ModemManager1.Sim": {"SimIdentifier": ["s", "8949000000000000000"]}}
+    }
+  },
+  "org.freedesktop.bolt": {
+    "methods": {
+      "org.freedesktop.bolt1.Manager": {
+        "ListDevices": {"out": ["ao"], "answer": [["/org/freedesktop/bolt/devices/dock", "/org/freedesktop/bolt/devices/disk"]]},
+        "EnrollDevice": {"in": ["s", "s", "s"], "out": ["o"], "answer": ["/org/freedesktop/bolt/devices/dock"]},
+        "ForgetDevice": {"in": ["s"]}
+      },
+      "org.freedesktop.bolt1.Device": {"Authorize": {"in": ["s"]}}
+    },
+    "objects": {
+      "/org/freedesktop/bolt": {"org.freedesktop.bolt1.Manager": {"AuthMode": ["s", "enabled"], "SecurityLevel": ["s", "user"]}},
+      "/org/freedesktop/bolt/devices/dock": {"org.freedesktop.bolt1.Device": {"Uid": ["s", "c4010000-0000-0000-0000-000000000001"], "Name": ["s", "Thunderbolt Dock"], "Vendor": ["s", "Example"], "Type": ["s", "peripheral"], "Status": ["s", "connected"], "Stored": ["b", false]}},
+      "/org/freedesktop/bolt/devices/disk": {"org.freedesktop.bolt1.Device": {"Uid": ["s", "c4010000-0000-0000-0000-000000000002"], "Name": ["s", "Fast Disk"], "Vendor": ["s", "Example"], "Type": ["s", "peripheral"], "Status": ["s", "authorized"], "Stored": ["b", true]}}
+    }
+  },
+  "org.freedesktop.fwupd": {
+    "methods": {
+      "org.freedesktop.fwupd": {
+        "GetHostSecurityAttrs": {"out": ["aa{sv}"], "answer": [[
+          {"AppstreamId": ["s", "org.fwupd.hsi.Uefi.SecureBoot"], "Summary": ["s", "UEFI secure boot"], "Description": ["s", "UEFI Secure Boot prevents malicious software from being loaded when the device starts."], "HsiLevel": ["u", 1], "HsiResult": ["u", 1], "Flags": ["t", 1]},
+          {"AppstreamId": ["s", "org.fwupd.hsi.Tpm.Version20"], "Summary": ["s", "TPM v2.0"], "HsiLevel": ["u", 1], "HsiResult": ["u", 11], "Flags": ["t", 1]},
+          {"AppstreamId": ["s", "org.fwupd.hsi.Iommu"], "Summary": ["s", "IOMMU"], "HsiLevel": ["u", 2], "HsiResult": ["u", 12], "Flags": ["t", 0]}
+        ]]},
+        "GetHostSecurityEvents": {"in": ["u"], "out": ["aa{sv}"], "answer": [[
+          {"AppstreamId": ["s", "org.fwupd.hsi.Uefi.SecureBoot"], "Summary": ["s", "UEFI secure boot"], "HsiResult": ["u", 1], "HsiResultFallback": ["u", 2], "Flags": ["t", 1], "Created": ["t", 1766000000]}
+        ]]}
+      }
+    },
+    "objects": {"/": {"org.freedesktop.fwupd": {"HostSecurityId": ["s", "HSI:1 (v2.0.1)"]}}}
   }
 }

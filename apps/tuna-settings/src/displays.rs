@@ -450,10 +450,14 @@ fn current(bus: &Bus) -> Option<Layout> {
     Layout::read(bus.object(DISPLAYS, PATH, INTERFACE)?.raw(ANSWER)?)
 }
 
-/// Every screen's connector and name.
-pub fn connectors(bus: &Bus) -> Vec<(String, String)> {
+/// Every screen, as settings name it (vendor, product, serial number, connector), and its name.
+pub fn screens(bus: &Bus) -> Vec<(Vec<String>, String)> {
     let screens = current(bus).map(|l| l.screens).unwrap_or_default();
-    let one = |s: Screen| (s.spec.0.clone(), format!("{} ({})", s.name, s.spec.0));
+    let one = |s: Screen| {
+        let (connector, vendor, product, serial) = s.spec;
+        let name = format!("{} ({connector})", s.name);
+        (vec![vendor, product, serial, connector], name)
+    };
     screens.into_iter().map(one).collect()
 }
 

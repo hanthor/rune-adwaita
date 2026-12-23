@@ -8,8 +8,8 @@ use gio::glib::{Variant, prelude::*};
 use crate::Tuna;
 use crate::bus::{Answer, Bus, Call, NETWORK, Object, PROFILE, RFKILL, path};
 
-const MANAGER: &str = "org.freedesktop.NetworkManager";
-const ROOT: &str = "/org/freedesktop/NetworkManager";
+pub const MANAGER: &str = "org.freedesktop.NetworkManager";
+pub const ROOT: &str = "/org/freedesktop/NetworkManager";
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const WIRED: &str = "org.freedesktop.NetworkManager.Device.Wired";
@@ -26,7 +26,7 @@ const WIFI: u32 = 2;
 const UNAVAILABLE: u32 = 20;
 const ACTIVATED: u32 = 100;
 
-type Sections = HashMap<String, HashMap<String, Variant>>;
+pub type Sections = HashMap<String, HashMap<String, Variant>>;
 
 /// What the panels remember between frames.
 #[derive(Default)]
@@ -178,16 +178,16 @@ struct Network<'a> {
     saved: Option<Object<'a>>,
 }
 
-fn manager(bus: &Bus) -> Option<Object<'_>> {
+pub fn manager(bus: &Bus) -> Option<Object<'_>> {
     bus.object(NETWORK, ROOT, MANAGER)
 }
 
-fn devices(bus: &Bus, kind: u32) -> impl Iterator<Item = Object<'_>> {
+pub fn devices(bus: &Bus, kind: u32) -> impl Iterator<Item = Object<'_>> {
     bus.objects(NETWORK, DEVICE)
         .filter(move |d| d.uint("DeviceType") == kind)
 }
 
-fn saved(bus: &Bus) -> impl Iterator<Item = Object<'_>> {
+pub fn saved(bus: &Bus) -> impl Iterator<Item = Object<'_>> {
     bus.objects(NETWORK, PROFILE)
 }
 
@@ -301,7 +301,13 @@ fn deactivate(bus: &Bus, connection: &str) {
     }
 }
 
-fn add(bus: &Bus, sections: Sections, device: &str, point: Option<&str>, problem: &'static str) {
+pub fn add(
+    bus: &Bus,
+    sections: Sections,
+    device: &str,
+    point: Option<&str>,
+    problem: &'static str,
+) {
     let args = (sections, path(device), path(point.unwrap_or("/")));
     bus.tell(manage("AddAndActivateConnection").args(args), problem);
 }
@@ -619,7 +625,7 @@ fn import_vpn(file: &std::path::Path) -> Result<(), String> {
 }
 
 /// A saved connection with its switch and options.
-fn connection_row(t: &Tuna, c: &Object<'_>, device: &str, subtitle: &str) -> ActionRow<Tuna> {
+pub fn connection_row(t: &Tuna, c: &Object<'_>, device: &str, subtitle: &str) -> ActionRow<Tuna> {
     let name = c.string("connection.id");
     let live = active(&t.bus, c.path);
     let (of, on, options) = (c.path.to_owned(), device.to_owned(), c.path.to_owned());
@@ -805,7 +811,7 @@ impl Addresses {
 }
 
 /// Saves a changed copy of a connection. Passwords aren't in it; NetworkManager keeps them.
-fn update(t: &mut Tuna, of: &str, change: impl FnOnce(&mut Sections)) {
+pub fn update(t: &mut Tuna, of: &str, change: impl FnOnce(&mut Sections)) {
     let Some(mut sections) = t.bus.object(NETWORK, of, PROFILE).map(|c| c.sections()) else {
         return;
     };
@@ -814,7 +820,7 @@ fn update(t: &mut Tuna, of: &str, change: impl FnOnce(&mut Sections)) {
     t.bus.tell(call, "Couldn’t save this connection");
 }
 
-fn set(sections: &mut Sections, section: &str, key: &str, value: impl ToVariant) {
+pub fn set(sections: &mut Sections, section: &str, key: &str, value: impl ToVariant) {
     sections
         .entry(section.into())
         .or_default()
@@ -928,7 +934,7 @@ fn join_dialog(join: &Join) -> Dialog<Tuna> {
 }
 
 /// Twelve letters and digits without look-alikes.
-fn random_password() -> String {
+pub fn random_password() -> String {
     const LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
     let random = gio::glib::uuid_string_random().replace('-', "");
     // Two hex digits give 256 values: near enough to even over 31 letters for a password this long.
@@ -1300,7 +1306,15 @@ pub fn sample(bus: &mut Bus) {
     let text = |s: &str| s.to_variant();
     let yes = true.to_variant();
     let paths = |all: &[&str]| all.iter().map(|p| path(p)).collect::<Vec<_>>().to_variant();
-    bus.put(NETWORK, ROOT, MANAGER, [("WirelessEnabled", yes.clone())]);
+    bus.put(
+        NETWORK,
+        ROOT,
+        MANAGER,
+        [
+            ("WirelessEnabled", yes.clone()),
+            ("WwanEnabled", yes.clone()),
+        ],
+    );
     let device = [
         ("DeviceType", WIFI.to_variant()),
         ("State", ACTIVATED.to_variant()),
