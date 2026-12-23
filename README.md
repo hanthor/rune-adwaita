@@ -78,12 +78,12 @@ Tuna Desktop's own settings inside the ones they belong to: the dock, top bar an
 Appearance, window layouts in Multitasking, Caffeine in Power, and so on.
 
 Made here: Wi-Fi, Network, Proxy, Bluetooth, Displays, Night Light, Sound, Power, Multitasking,
-Appearance, Notifications, Search, Mouse & Touchpad, Keyboard, Accessibility, Privacy & Security
+Appearance, Apps, Notifications, Search, Mouse & Touchpad, Keyboard, Accessibility, Privacy & Security
 and System, with languages, date and time, users, updates, Secure Shell and About. They follow
 changes other programs make. Settings that aren't installed are hidden.
 
 Not yet: Online Accounts, Sharing, Color and Printers, which open GNOME Settings, as do
-parts of a few others. Apps has only Tuna's settings, and VPNs can't be added. Sound was
+parts of a few others. VPNs can't be added. Sound was
 tried with a real PipeWire and made-up sound cards, the others with imitations of the system's
 services; none on real hardware yet:
 `apps/tuna-settings/dev/mock-services.py cargo run -p tuna-settings -- display`.

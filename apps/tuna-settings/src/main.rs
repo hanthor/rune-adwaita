@@ -4,6 +4,7 @@
 
 mod about;
 mod agent;
+mod apps;
 mod battery;
 mod bluetooth;
 mod bus;
@@ -30,6 +31,7 @@ pub struct Tuna {
     bus: Bus,
     panel: &'static Panel,
     bluetooth: bluetooth::State,
+    apps: apps::State,
     displays: displays::State,
     network: network::State,
     sound: sound::State,
@@ -47,6 +49,7 @@ impl Tuna {
             bus,
             panel,
             bluetooth: bluetooth::State::default(),
+            apps: apps::State::default(),
             displays: displays::State::default(),
             network: network::State::default(),
             sound: sound::State::default(),
@@ -77,6 +80,8 @@ impl Tuna {
                 self.bus.follow(&[BLUEZ, RFKILL]);
                 bluetooth::scan(self, true);
             }
+            "applications" | "default-apps" | "app-details" | "notifications"
+            | "app-notifications" | "search" => apps::enter(self),
             "sound" | "volume-levels" | "sound-menu" => sound::enter(self),
             "display" | "night-light" => self.bus.follow(&[DISPLAYS, NIGHT_LIGHT]),
             "power" => self.bus.follow(&[UPOWER, PROFILES]),
@@ -503,6 +508,47 @@ mod tests {
                 .as_ref()
                 .map(|a| a.print(false).to_string()),
             Some("(4242, false)".into())
+        );
+    }
+
+    #[test]
+    fn apps_are_limited() {
+        let mut t = start("applications");
+        t.act(|t, _| apps::sample(t));
+        t.click("app-org.a.Cheese");
+        t.click("may-camera");
+        let calls = t.app().bus.calls();
+        let last = calls.last().and_then(|c| c.args.as_ref()).expect("a call");
+        assert_eq!(
+            last.print(false),
+            "('devices', true, 'camera', 'org.a.Cheese', ['no'])"
+        );
+        t.act(|t, ev| t.open("applications", ev));
+        t.click("app-org.b.Files");
+        assert!(t.reads("Not sandboxed") && !t.has("may-background"));
+    }
+
+    #[test]
+    fn search_results_are_ordered() {
+        let mut t = start("search");
+        t.act(|t, _| apps::sample(t));
+        if !t.app().settings.has(keys::search_providers::ORDER) {
+            return;
+        }
+        t.click("up-org.b.Files");
+        t.click("results-org.b.Files");
+        t.click("results-org.a.Cheese");
+        let s = &t.app().settings;
+        let first = s.strings(keys::search_providers::ORDER)[0].clone();
+        assert_eq!(first, "org.b.Files.desktop");
+        let listed = |key| s.strings(key).join(" ");
+        assert_eq!(
+            listed(keys::search_providers::DISABLED),
+            "org.b.Files.desktop"
+        );
+        assert_eq!(
+            listed(keys::search_providers::ENABLED),
+            "org.a.Cheese.desktop"
         );
     }
 

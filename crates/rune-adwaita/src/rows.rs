@@ -242,10 +242,10 @@ impl<A: App> Row<A> for ActionRow<A> {
         let mut e = self.base.layout(b);
         if let Some(prefix) = prefix {
             // Beside the icon, title and suffixes, which keep their own spacing.
-            e = row().w_full().items_center().gap(12.0).pl(14.0);
+            e = row().w_full().items_center().gap(12.0).px(14.0);
             e = e
                 .child(prefix)
-                .child(self.base.layout(b).pl(0.0).w(0.0).grow(1.0).shrink());
+                .child(self.base.layout(b).px(0.0).w(0.0).grow(1.0).shrink());
         }
         let mut value_text = None;
         for suffix in self.suffixes {
@@ -301,6 +301,8 @@ impl<A: App> Row<A> for ActionRow<A> {
 pub struct SwitchRow<A> {
     base: Base,
     active: bool,
+    prefix: Option<Box<dyn Widget<A>>>,
+    buttons: Vec<Button<A>>,
     on_toggle: Callback<A, bool>,
 }
 common!(SwitchRow);
@@ -311,6 +313,8 @@ impl<A: App> SwitchRow<A> {
         Self {
             base: Base::new(key, title),
             active: false,
+            prefix: None,
+            buttons: Vec::new(),
             on_toggle: Rc::new(|_, _, _| {}),
         }
     }
@@ -318,6 +322,18 @@ impl<A: App> SwitchRow<A> {
     /// Whether the switch is on.
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// Any widget before the title.
+    pub fn prefix(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.prefix = Some(Box::new(widget));
+        self
+    }
+
+    /// A button before the switch.
+    pub fn button(mut self, button: Button<A>) -> Self {
+        self.buttons.push(button);
         self
     }
 
@@ -335,11 +351,16 @@ impl<A: App> Row<A> for SwitchRow<A> {
 
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let (active, f) = (self.active, self.on_toggle);
-        let e = self
-            .base
-            .layout(b)
-            .child(switch(active, &b.style))
-            .checked(active);
+        let mut e = self.base.layout(b);
+        if let Some(prefix) = self.prefix {
+            let title = e.px(0.0).w(0.0).grow(1.0).shrink();
+            e = row().w_full().items_center().gap(12.0).px(14.0);
+            e = e.child(prefix.build(b)).child(title);
+        }
+        for button in self.buttons {
+            e = e.child(button.build(b));
+        }
+        let e = e.child(switch(active, &b.style)).checked(active);
         self.base
             .pressable(e, "switch", b, move |app, ev| f(app, !active, ev))
     }

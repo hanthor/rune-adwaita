@@ -195,5 +195,14 @@
       "/org/freedesktop/Accounts/User0": {"org.freedesktop.Accounts.User": {"Uid": ["t", 0], "UserName": ["s", "ada"], "RealName": ["s", "Ada"], "AccountType": ["i", 1], "Language": ["s", "en_US.UTF-8"]}},
       "/org/freedesktop/Accounts/User1001": {"org.freedesktop.Accounts.User": {"Uid": ["t", 1001], "UserName": ["s", "grace"], "RealName": ["s", "Grace"], "AccountType": ["i", 0], "PasswordMode": ["i", 1]}}
     }
+  },
+  "org.freedesktop.impl.portal.PermissionStore": {
+    "methods": {
+      "org.freedesktop.impl.portal.PermissionStore": {
+        "Lookup": {"in": ["s", "s"], "out": ["a{sas}", "v"], "answer": [{"org.example.Cheese": ["yes"]}, ["s", ""]]},
+        "SetPermission": {"in": ["s", "b", "s", "s", "as"]}
+      }
+    },
+    "objects": {"/org/freedesktop/impl/portal/PermissionStore": {"org.freedesktop.impl.portal.PermissionStore": {}}}
   }
 }

@@ -5,7 +5,7 @@ use adw::{Accent, Build};
 use rune::{El, col, el, row};
 
 use crate::keys::*;
-use crate::{Tuna, battery, bluetooth, displays, network, proxy, system, users};
+use crate::{Tuna, apps, battery, bluetooth, displays, network, proxy, system, users};
 
 /// One panel, or a page inside one.
 pub struct Panel {
@@ -139,15 +139,34 @@ pub const SECTIONS: &[&[Panel]] = &[
             "applications",
             "Apps",
             "preferences-desktop-apps-symbolic",
-            applications,
+            apps::panel,
         ),
+        sub(
+            "applications",
+            "default-apps",
+            "Default Apps",
+            apps::defaults,
+        ),
+        sub("applications", "app-details", "App Settings", apps::app),
         page(
             "notifications",
             "Notifications",
             "preferences-system-notifications-symbolic",
-            notifications_page,
+            apps::notifications_panel,
         ),
-        page("search", "Search", "edit-find-symbolic", search),
+        sub(
+            "notifications",
+            "app-notifications",
+            "App Notifications",
+            apps::app_notifications,
+        ),
+        page("search", "Search", "edit-find-symbolic", apps::search),
+        sub(
+            "search",
+            "search-locations",
+            "Search Locations",
+            apps::locations,
+        ),
         gnome(
             "online-accounts",
             "Online Accounts",
@@ -293,22 +312,6 @@ fn duration(seconds: f64) -> String {
         s => (s, "second"),
     };
     format!("{n} {unit}{}", if n == 1.0 { "" } else { "s" })
-}
-
-fn applications(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    page.group(
-        group("Tuna Desktop")
-            .row(switch(t, restore::APPS, "Reopen Apps After Login"))
-            .row(
-                switch(t, app_menu::STORE_PAGES, "Open Store Pages")
-                    .subtitle("App Details shows a Flatpak app’s own store page"),
-            )
-            .row(switch(t, screenshot::GRADIA, "Edit Screenshots in Gradia"))
-            .row(
-                SwitchRow::new(id(extensions::DISABLE_USER), "User Extensions")
-                    .bind_inverted(&t.settings, extensions::DISABLE_USER),
-            ),
-    )
 }
 
 fn top_bar_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -1115,52 +1118,6 @@ fn power_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             )),
     )
     .group(caffeine_group(t))
-}
-
-fn notifications_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    page.group(
-        PreferencesGroup::new()
-            .row(
-                SwitchRow::new(id(notifications::BANNERS), "Do Not Disturb")
-                    .bind_inverted(&t.settings, notifications::BANNERS),
-            )
-            .row(switch(
-                t,
-                notifications::LOCK_SCREEN,
-                "Lock Screen Notifications",
-            )),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            NavigationRow::new("app-notifications", "App Notifications")
-                .subtitle("Opens GNOME Settings")
-                .external()
-                .on_activated(|t: &mut Tuna, ev| t.open_gnome("notifications", ev)),
-        ),
-    )
-}
-
-fn search(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    page.group(
-        PreferencesGroup::new()
-            .row(
-                SwitchRow::new(id(search_providers::DISABLE_EXTERNAL), "App Search")
-                    .subtitle("Include results from apps in the Activities Overview")
-                    .bind_inverted(&t.settings, search_providers::DISABLE_EXTERNAL),
-            )
-            .row(
-                switch(t, tuna_search::FUZZY, "Forgiving App Search")
-                    .subtitle("Find apps despite typing mistakes"),
-            ),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            NavigationRow::new("search-results", "Search Results and Locations")
-                .subtitle("Opens GNOME Settings")
-                .external()
-                .on_activated(|t: &mut Tuna, ev| t.open_gnome("search", ev)),
-        ),
-    )
 }
 
 fn mouse_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {

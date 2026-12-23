@@ -129,6 +129,15 @@ pub const TIMEDATE: Service = Service {
     side: Side::System,
     objects: Objects::Idle("/org/freedesktop/timedate1", "org.freedesktop.timedate1"),
 };
+/// What sandboxed apps may do.
+pub const PERMISSIONS: Service = Service {
+    name: "org.freedesktop.impl.portal.PermissionStore",
+    side: Side::Session,
+    objects: Objects::One(
+        "/org/freedesktop/impl/portal/PermissionStore",
+        "org.freedesktop.impl.portal.PermissionStore",
+    ),
+};
 pub const ACCOUNTS: Service = Service {
     name: "org.freedesktop.Accounts",
     side: Side::System,

@@ -72,8 +72,24 @@ keys! {
     notifications "org.gnome.desktop.notifications" {
         BANNERS "show-banners"
         LOCK_SCREEN "show-in-lock-screen"
+        CHILDREN "application-children"
     }
-    search_providers "org.gnome.desktop.search-providers" { DISABLE_EXTERNAL "disable-external" }
+    search_providers "org.gnome.desktop.search-providers" {
+        DISABLE_EXTERNAL "disable-external"
+        DISABLED "disabled"
+        ENABLED "enabled"
+        ORDER "sort-order"
+    }
+    indexing "org.freedesktop.Tracker3.Miner.Files" {
+        RECURSIVE "index-recursive-directories"
+        SINGLE "index-single-directories"
+    }
+    media "org.gnome.desktop.media-handling" {
+        NEVER "autorun-never"
+        START "autorun-x-content-start-app"
+        IGNORE "autorun-x-content-ignore"
+        FOLDER "autorun-x-content-open-folder"
+    }
     mouse "org.gnome.desktop.peripherals.mouse" {
         LEFT_HANDED "left-handed"
         SPEED "speed"
