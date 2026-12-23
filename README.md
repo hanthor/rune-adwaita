@@ -88,11 +88,22 @@ tried with a real PipeWire and made-up sound cards, the others with imitations o
 services; none on real hardware yet:
 `apps/tuna-settings/dev/mock-services.py cargo run -p tuna-settings -- display`.
 
+## Desktop shells
+
+`adw::shell` has the look of GNOME Shell 51: the top bar and its buttons, quick settings, the
+calendar, notifications, the overview's search, app tiles and dash, what goes over windows there,
+the window switcher and on-screen displays. Its functions give plain elements with sizes, colours
+and accessible names; the shell brings the state and the layer-shell surfaces.
+`adw::icon::picture` loads apps' icons, and `adw::icon::bundle` adds icons of your own.
+
+Runa Tuna, a proof of concept of Tuna Desktop's shell, is made with it, and is compared there with
+the GTK shell pixel by pixel. Sizes and colours come from that comparison.
+
 ## Menus from a panel
 
 Rune can't yet open popup menus from a layer-shell surface, such as a desktop's top bar.
-`patches/rune-layer-popups.patch` adds that, with tests and an example. Nothing here needs it. To
-use it, apply it to a checkout of Rune:
+`patches/rune-layer-popups.patch` adds that, with tests and an example. `adw::shell` works without it, but the
+menus of a real panel need it. To use it, apply it to a checkout of Rune:
 
 ```sh
 git apply path/to/rune-layer-popups.patch

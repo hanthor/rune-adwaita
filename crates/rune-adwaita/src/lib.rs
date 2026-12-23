@@ -44,6 +44,7 @@ pub mod gsettings;
 pub mod icon;
 mod page;
 mod rows;
+pub mod shell;
 mod status;
 pub mod style;
 pub mod testing;

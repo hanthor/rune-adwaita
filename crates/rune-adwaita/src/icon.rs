@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
-use rune::{Color, El, Icon, IconSource, OwnedIcon, el, icon};
+use rune::image::{ImageLimits, raster_rgba_contain, svg_rgba, themed_icon_rgba};
+use rune::{Color, El, Icon, IconSource, OwnedIcon, Pixels, el, icon};
 
 const CONTEXTS: [&str; 9] = [
     "actions",
@@ -98,6 +99,19 @@ pub fn add_search_path(dir: impl Into<PathBuf>) {
     CACHE.with_borrow_mut(HashMap::clear);
 }
 
+/// Icons added by [`bundle`].
+static BUNDLED: RwLock<Vec<(&str, &str)>> = RwLock::new(Vec::new());
+
+/// Adds icons that come with the program: names and the text of their SVG files, as from
+/// `include_str!`. They go before the themes'. Call it before anything is drawn.
+pub fn bundle(icons: impl IntoIterator<Item = (&'static str, &'static str)>) {
+    BUNDLED
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .extend(icons);
+    CACHE.with_borrow_mut(HashMap::clear);
+}
+
 /// The icon called `name`, or `None` when no theme has it.
 pub fn lookup(name: &str) -> Option<IconSource> {
     load(name, REGULAR)
@@ -120,9 +134,16 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
             .flat_map(|d| names.map(|name| d.join(format!("{name}.svg"))));
         files.find(|p| !name.contains('/') && p.is_file())
     };
+    let read = |path: PathBuf| std::fs::read_to_string(path).ok();
+    let bundled = || {
+        let icons = BUNDLED.read().unwrap_or_else(|e| e.into_inner());
+        let found = icons.iter().find(|(own, _)| *own == name);
+        found.map(|(_, svg)| (*svg).to_owned())
+    };
     let found = own
-        .or_else(|| find(name, &data_dirs()))
-        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(read)
+        .or_else(bundled)
+        .or_else(|| find(name, &data_dirs()).and_then(read))
         .and_then(|svg| parse(name, &svg, weight))
         .map(IconSource::from)
         .or_else(|| {
@@ -138,6 +159,39 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
 /// `name` drawn `size` points square in `color`; an empty box of that size when it is missing.
 pub fn symbolic(name: &str, size: f32, color: Color) -> El {
     draw(lookup(name), size, color)
+}
+
+/// A full-colour icon at `points` square and `scale` pixels per point: an app's `Icon` key, which
+/// is a name in the icon themes or a path to a file. Drawn with [`El::pixels`]. Some apps name a
+/// symbolic icon, which is drawn in `color`.
+///
+/// This reads and rasterizes a file each time, so load icons once, off the thread that draws.
+pub fn picture(name: &str, points: u32, scale: u32, color: Color) -> Option<Pixels> {
+    // `foo` finds `foo-symbolic` too, but not as well as it finds a picture.
+    let symbolic = name.trim_end_matches(".svg").ends_with("-symbolic");
+    let made = if name.starts_with('/') {
+        let bytes = std::fs::read(name).ok()?;
+        let pixels = points.checked_mul(scale)?;
+        match Path::new(name).extension().is_some_and(|e| e == "svg") {
+            true => svg_rgba(&bytes, pixels).ok()?,
+            false => raster_rgba_contain(&bytes, pixels, pixels, ImageLimits::default()).ok()?,
+        }
+    } else {
+        // Some desktop files name the file rather than the icon.
+        let plain = [".png", ".svg", ".xpm"]
+            .iter()
+            .find_map(|e| name.strip_suffix(e));
+        themed_icon_rgba(&[plain.unwrap_or(name)], Some("Adwaita"), points, scale).ok()??
+    };
+    let (width, height, mut rgba) = made;
+    if symbolic {
+        let hex = color.hex();
+        let rgb = u32::from_str_radix(hex.get(1..7).unwrap_or_default(), 16).unwrap_or(0);
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel[..3].copy_from_slice(&rgb.to_be_bytes()[1..]);
+        }
+    }
+    Some(Pixels::from_rgba(width, height, rgba))
 }
 
 /// Like [`symbolic`] with thinner lines, for big pictures (`-gtk-icon-weight`).
@@ -339,6 +393,32 @@ mod tests {
         assert!(find("y-symbolic", &dirs).is_none());
         assert!(find("../actions/x-symbolic", &dirs).is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bundled_icons_are_found() {
+        const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg>"#;
+        assert!(lookup("adw-test-bundled-symbolic").is_none());
+        bundle([("adw-test-bundled-symbolic", SVG)]);
+        assert!(lookup("adw-test-bundled-symbolic").is_some());
+    }
+
+    #[test]
+    fn pictures_from_files() {
+        let file = std::env::temp_dir().join(format!("adw-picture-{}.svg", std::process::id()));
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#f00"/></svg>"##;
+        std::fs::write(&file, svg).unwrap();
+        let found = picture(file.to_str().unwrap(), 16, 2, Color::BLACK);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(found.map(|p| p.size()), Some((32, 32)));
+        let red = rune::hex("#ff0000").unwrap();
+        assert_eq!(
+            red.hex(),
+            "#ff0000ff",
+            "picture() reads the colour from this"
+        );
+        assert!(picture("/no/such/file.png", 16, 1, Color::BLACK).is_none());
+        assert!(picture("no-such-icon-anywhere", 16, 1, Color::BLACK).is_none());
     }
 
     #[test]
