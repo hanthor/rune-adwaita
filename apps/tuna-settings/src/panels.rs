@@ -5,7 +5,7 @@ use adw::{Accent, Build};
 use rune::{El, col, el, row};
 
 use crate::keys::*;
-use crate::{Tuna, about, bluetooth, network, proxy};
+use crate::{Tuna, battery, bluetooth, displays, network, proxy, system, users};
 
 /// One panel, or a page inside one.
 pub struct Panel {
@@ -69,7 +69,7 @@ const fn gnome(
     }
 }
 
-/// The panels, in the sidebar's sections.
+/// The panels, in the order and sections GNOME Settings has them.
 pub const SECTIONS: &[&[Panel]] = &[
     &[
         page("wifi", "Wi-Fi", "network-wireless-symbolic", network::wifi),
@@ -89,30 +89,17 @@ pub const SECTIONS: &[&[Panel]] = &[
         ),
     ],
     &[
-        page("tuna", "Tuna Desktop", "applications-system-symbolic", tuna),
         page(
-            "windows",
-            "Windows & Workspaces",
-            "focus-windows-symbolic",
-            windows,
-        ),
-        sub("windows", "scrolling", "Scrolling Layout", scrolling),
-        page("dock", "Dock", "view-app-grid-symbolic", dock),
-        sub("dock", "dock-behavior", "Dock Behavior", dock_behavior),
-        page(
-            "appearance",
-            "Appearance",
-            "preferences-desktop-appearance-symbolic",
-            appearance,
-        ),
-        sub("appearance", "blur", "Blur", blur_page),
-    ],
-    &[
-        gnome(
             "display",
             "Displays",
             "video-display-symbolic",
-            "screens, resolution and night light",
+            displays::panel,
+        ),
+        sub(
+            "display",
+            "night-light",
+            "Night Light",
+            displays::night_light,
         ),
         gnome(
             "sound",
@@ -121,13 +108,25 @@ pub const SECTIONS: &[&[Panel]] = &[
             "speakers, microphones and volume",
         ),
         page("power", "Power", "battery-good-symbolic", power_page),
+        page("windows", "Multitasking", "focus-windows-symbolic", windows),
+        sub("windows", "scrolling", "Scrolling Layout", scrolling),
+        page(
+            "appearance",
+            "Appearance",
+            "preferences-desktop-appearance-symbolic",
+            appearance,
+        ),
+        sub("appearance", "dock", "Dock", dock),
+        sub("dock", "dock-behavior", "Dock Behavior", dock_behavior),
+        sub("appearance", "top-bar", "Top Bar", top_bar_page),
+        sub("appearance", "blur", "Blur", blur_page),
     ],
     &[
-        gnome(
+        page(
             "applications",
             "Apps",
             "preferences-desktop-apps-symbolic",
-            "app permissions and default apps",
+            applications,
         ),
         page(
             "notifications",
@@ -175,8 +174,6 @@ pub const SECTIONS: &[&[Panel]] = &[
             "printer-symbolic",
             "printers and print jobs",
         ),
-    ],
-    &[
         page(
             "accessibility",
             "Accessibility",
@@ -190,18 +187,22 @@ pub const SECTIONS: &[&[Panel]] = &[
             privacy_page,
         ),
         page(
-            "datetime",
-            "Date & Time",
-            "preferences-system-time-symbolic",
-            date_time,
+            "system",
+            "System",
+            "applications-system-symbolic",
+            system::panel,
         ),
-        gnome(
-            "users",
-            "Users",
-            "system-users-symbolic",
-            "accounts and passwords",
+        sub("system", "region", "Region & Language", system::region),
+        sub("system", "datetime", "Date & Time", system::date_time),
+        sub("system", "users", "Users", users::panel),
+        sub("system", "updates", "Updates", system::updates_page),
+        sub(
+            "system",
+            "secure-shell",
+            "Secure Shell",
+            system::secure_shell,
         ),
-        page("about", "About", "help-about-symbolic", about_page),
+        sub("system", "about", "About", system::about_page),
     ],
 ];
 
@@ -210,28 +211,23 @@ pub fn find(id: &str) -> Option<&'static Panel> {
     SECTIONS.iter().copied().flatten().find(|p| p.id == id)
 }
 
-/// What `gnome-control-center` calls a panel, where it differs.
-pub fn gnome_name(id: &str) -> &str {
-    if id == "users" { "system" } else { id }
-}
-
-fn group(title: &str) -> PreferencesGroup<Tuna> {
+pub fn group(title: &str) -> PreferencesGroup<Tuna> {
     PreferencesGroup::new().title(title)
 }
 
-fn switch(t: &Tuna, key: Key, title: &str) -> SwitchRow<Tuna> {
+pub fn switch(t: &Tuna, key: Key, title: &str) -> SwitchRow<Tuna> {
     SwitchRow::new(id(key), title).bind(&t.settings, key)
 }
 
-fn combo(t: &Tuna, key: Key, title: &str, choices: &[(&str, &str)]) -> ComboRow<Tuna> {
+pub fn combo(t: &Tuna, key: Key, title: &str, choices: &[(&str, &str)]) -> ComboRow<Tuna> {
     ComboRow::new(id(key), title, choices.iter().copied()).bind(&t.settings, key)
 }
 
-fn spin(t: &Tuna, key: Key, title: &str, range: (f64, f64)) -> SpinRow<Tuna> {
+pub fn spin(t: &Tuna, key: Key, title: &str, range: (f64, f64)) -> SpinRow<Tuna> {
     SpinRow::new(id(key), title, range.0, range.1).bind(&t.settings, key)
 }
 
-fn slider(
+pub fn slider(
     t: &Tuna,
     key: Key,
     title: &str,
@@ -286,80 +282,9 @@ fn duration(seconds: f64) -> String {
     format!("{n} {unit}{}", if n == 1.0 { "" } else { "s" })
 }
 
-fn tuna(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    if !t.settings.has(tuna_wm::LAYOUT) {
-        return Page::status(
-            "Tuna Desktop",
-            StatusPage::new(
-                "applications-system-symbolic",
-                "Tuna Desktop Isn’t Installed",
-            )
-            .description("Its settings appear here and in the other panels once it is."),
-        );
-    }
+fn applications(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     page.group(
-        PreferencesGroup::new()
-            .row(open("windows").subtitle("Tiling, scrolling and workspaces"))
-            .row(open("dock").subtitle("Keep apps at the edge of the screen"))
-            .row(open("blur").subtitle("Blur what is behind the shell")),
-    )
-    .group(
-        group("Top Bar and Quick Settings")
-            .row(
-                switch(t, tray::ENABLED, "Tray Icons")
-                    .subtitle("Show the icons of apps running in the background"),
-            )
-            .row(switch(t, top_bar::BATTERY_GAUGE, "Battery Gauge"))
-            .row(
-                switch(t, quick_settings::EDITABLE, "Editable Quick Settings")
-                    .subtitle("Reorder and hide toggles"),
-            )
-            .row(switch(
-                t,
-                quick_settings::AUTO_BRIGHTNESS,
-                "Automatic Brightness Toggle",
-            ))
-            .row(
-                switch(t, caffeine::TOGGLE, "Caffeine Toggle")
-                    .subtitle("Keep the screen on for a while"),
-            )
-            .row(combo(
-                t,
-                caffeine::INDICATOR,
-                "Caffeine Icon",
-                &[
-                    ("only-active", "While Active"),
-                    ("always", "Always"),
-                    ("never", "Never"),
-                ],
-            ))
-            .row(switch(t, caffeine::TIMER, "Caffeine Countdown"))
-            .row(switch(t, caffeine::NOTIFY, "Caffeine Notifications"))
-            .row(switch(t, caffeine::RESTORE, "Keep Caffeine On After Login")),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("clipboard", "Clipboard History")
-                .subtitle("Press Super+Shift+V to pick something you copied")
-                .bind_enable(&t.settings, clipboard::ENABLED)
-                .row(spin(t, clipboard::MAX_ITEMS, "Items to Keep", (1.0, 100.0)))
-                .row(
-                    spin(t, clipboard::MAX_AGE, "Forget After", (0.0, 1440.0))
-                        .subtitle("Minutes; 0 keeps items until logout"),
-                )
-                .row(
-                    spin(
-                        t,
-                        clipboard::SENSITIVE_AGE,
-                        "Forget Passwords After",
-                        (1.0, 60.0),
-                    )
-                    .subtitle("Minutes"),
-                ),
-        ),
-    )
-    .group(
-        group("Apps and Session")
+        group("Tuna Desktop")
             .row(switch(t, restore::APPS, "Reopen Apps After Login"))
             .row(
                 switch(t, app_menu::STORE_PAGES, "Open Store Pages")
@@ -371,25 +296,55 @@ fn tuna(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                     .bind_inverted(&t.settings, extensions::DISABLE_USER),
             ),
     )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("updates", "Show Waiting Updates")
-                .bind_enable(&t.settings, updates::ENABLED)
-                .row(
-                    ComboRow::new(
-                        id(updates::INTERVAL),
-                        "Check",
-                        [
-                            ("60", "Every Hour"),
-                            ("360", "Every 6 Hours"),
-                            ("1440", "Every Day"),
-                            ("10080", "Every Week"),
-                        ],
-                    )
-                    .bind_number(&t.settings, updates::INTERVAL),
-                ),
-        ),
+}
+
+fn top_bar_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
+    page.group(
+        PreferencesGroup::new()
+            .row(
+                switch(t, tray::ENABLED, "Tray Icons")
+                    .subtitle("Show the icons of apps running in the background"),
+            )
+            .row(switch(t, top_bar::BATTERY_GAUGE, "Battery Gauge"))
+            .row(switch(
+                t,
+                interface::BATTERY_PERCENTAGE,
+                "Battery Percentage",
+            )),
     )
+    .group(
+        group("Quick Settings")
+            .row(
+                switch(t, quick_settings::EDITABLE, "Editable Quick Settings")
+                    .subtitle("Reorder and hide toggles"),
+            )
+            .row(switch(
+                t,
+                quick_settings::AUTO_BRIGHTNESS,
+                "Automatic Brightness Toggle",
+            )),
+    )
+}
+
+fn caffeine_group(t: &Tuna) -> PreferencesGroup<Tuna> {
+    group("Caffeine")
+        .row(
+            switch(t, caffeine::TOGGLE, "Caffeine Toggle")
+                .subtitle("Keep the screen on for a while"),
+        )
+        .row(combo(
+            t,
+            caffeine::INDICATOR,
+            "Caffeine Icon",
+            &[
+                ("only-active", "While Active"),
+                ("always", "Always"),
+                ("never", "Never"),
+            ],
+        ))
+        .row(switch(t, caffeine::TIMER, "Caffeine Countdown"))
+        .row(switch(t, caffeine::NOTIFY, "Caffeine Notifications"))
+        .row(switch(t, caffeine::RESTORE, "Keep Caffeine On After Login"))
 }
 
 fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -1022,6 +977,16 @@ fn appearance(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         .group(
             PreferencesGroup::new()
                 .row(
+                    open("dock")
+                        .subtitle("Keep apps at the edge of the screen")
+                        .visible(s.has(dock::ENABLED)),
+                )
+                .row(
+                    open("top-bar")
+                        .subtitle("Tray icons, battery and quick settings")
+                        .visible(s.has(tray::ENABLED)),
+                )
+                .row(
                     open("blur")
                         .subtitle("Blur what is behind the shell")
                         .visible(s.has(blur::ENABLED)),
@@ -1042,12 +1007,12 @@ fn power_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let sleep = [
         900.0, 1200.0, 1800.0, 2700.0, 3600.0, 4800.0, 5400.0, 6000.0, 7200.0,
     ];
-    let suspend = |key: Key, title: &str| {
+    let suspend = |key: Key, title: &str, shown: bool| {
         let s = t.settings.clone();
         let on = s.string(key) != "nothing";
         SwitchRow::new(id(key), title)
             .active(on)
-            .visible(s.has(key))
+            .visible(shown && s.has(key))
             .enabled(s.is_writable(key))
             .on_toggle(move |t: &mut Tuna, on, ev| {
                 t.set(ev, |s| {
@@ -1056,6 +1021,8 @@ fn power_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             })
     };
     let on = |key| t.settings.string(key) != "nothing";
+    let portable = battery::portable(&t.bus);
+    let page = battery::groups(t, page);
     page.group(
         group("Power Saving")
             .row(time(
@@ -1092,7 +1059,7 @@ fn power_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     )
     .group(
         group("Automatic Suspend")
-            .row(suspend(power::BATTERY_TYPE, "On Battery Power"))
+            .row(suspend(power::BATTERY_TYPE, "On Battery Power", portable))
             .row(
                 time(
                     t,
@@ -1101,9 +1068,9 @@ fn power_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                     &sleep,
                     "Never",
                 )
-                .visible(on(power::BATTERY_TYPE)),
+                .visible(portable && on(power::BATTERY_TYPE)),
             )
-            .row(suspend(power::AC_TYPE, "When Plugged In"))
+            .row(suspend(power::AC_TYPE, "When Plugged In", true))
             .row(
                 time(
                     t,
@@ -1134,6 +1101,7 @@ fn power_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 "Show Battery Percentage",
             )),
     )
+    .group(caffeine_group(t))
 }
 
 fn notifications_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -1628,59 +1596,32 @@ fn privacy_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                     .visible(s.bool(privacy::EMPTY_TRASH) || s.bool(privacy::EMPTY_TEMP)),
             ),
     )
+    .group(
+        PreferencesGroup::new().row(
+            ExpanderRow::new("clipboard", "Clipboard History")
+                .subtitle("Press Super+Shift+V to pick something you copied")
+                .bind_enable(&t.settings, clipboard::ENABLED)
+                .row(spin(t, clipboard::MAX_ITEMS, "Items to Keep", (1.0, 100.0)))
+                .row(
+                    spin(t, clipboard::MAX_AGE, "Forget After", (0.0, 1440.0))
+                        .subtitle("Minutes; 0 keeps items until logout"),
+                )
+                .row(
+                    spin(
+                        t,
+                        clipboard::SENSITIVE_AGE,
+                        "Forget Passwords After",
+                        (1.0, 60.0),
+                    )
+                    .subtitle("Minutes"),
+                ),
+        ),
+    )
     .group(group("Diagnostics").row(switch(
         t,
         privacy::TECHNICAL_REPORTS,
         "Send Error Reports",
     )))
-}
-
-fn date_time(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    page.group(
-        PreferencesGroup::new()
-            .row(
-                switch(t, datetime::AUTOMATIC_ZONE, "Automatic Time Zone")
-                    .subtitle("Needs location services and an internet connection"),
-            )
-            .row(
-                NavigationRow::new("set-time", "Set Date, Time and Time Zone")
-                    .subtitle("Opens GNOME Settings")
-                    .external()
-                    .on_activated(|t: &mut Tuna, ev| t.open_gnome("system", ev)),
-            ),
-    )
-    .group(
-        group("Clock and Calendar")
-            .row(combo(
-                t,
-                interface::CLOCK_FORMAT,
-                "Time Format",
-                &[("24h", "24-hour"), ("12h", "AM / PM")],
-            ))
-            .row(switch(t, interface::CLOCK_WEEKDAY, "Week Day"))
-            .row(switch(t, interface::CLOCK_DATE, "Date"))
-            .row(switch(t, interface::CLOCK_SECONDS, "Seconds"))
-            .row(switch(t, calendar::WEEK_NUMBERS, "Week Numbers")),
-    )
-}
-
-fn about_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let _ = t;
-    let facts = about::facts();
-    let rows = facts
-        .iter()
-        .map(|(name, value)| ActionRow::new(format!("about-{name}"), *name).value(value.clone()));
-    let copied: Vec<_> = facts
-        .iter()
-        .map(|(name, value)| format!("{name}: {value}"))
-        .collect();
-    page.group(PreferencesGroup::new().rows(rows))
-        .group(PreferencesGroup::new().row(
-            ButtonRow::new("copy-about", "Copy System Details").on_activated(move |_, ev| {
-                ev.tx.copy(copied.join("\n"));
-                ev.toast("Copied");
-            }),
-        ))
 }
 
 #[cfg(test)]

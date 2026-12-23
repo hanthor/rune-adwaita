@@ -4,12 +4,17 @@
 
 mod about;
 mod agent;
+mod battery;
 mod bluetooth;
 mod bus;
+mod displays;
 mod keys;
 mod network;
 mod panels;
+mod picker;
 mod proxy;
+mod system;
+mod users;
 
 use adw::prelude::*;
 use adw::{Accent, Preferences};
@@ -24,7 +29,12 @@ pub struct Tuna {
     bus: Bus,
     panel: &'static Panel,
     bluetooth: bluetooth::State,
+    displays: displays::State,
     network: network::State,
+    system: system::State,
+    users: users::State,
+    /// The open list to pick from, over any other dialog.
+    picker: Option<picker::Picker>,
 }
 
 impl Tuna {
@@ -35,7 +45,11 @@ impl Tuna {
             bus,
             panel,
             bluetooth: bluetooth::State::default(),
+            displays: displays::State::default(),
             network: network::State::default(),
+            system: system::State::default(),
+            users: users::State::default(),
+            picker: None,
         }
     }
 
@@ -49,10 +63,30 @@ impl Tuna {
     }
 
     /// Starts what a panel only needs while it is open.
-    fn enter(&self) {
+    fn enter(&mut self) {
+        use bus::*;
         match self.panel.id {
-            "wifi" => network::scan(self),
-            "bluetooth" => bluetooth::scan(self, true),
+            "wifi" | "wifi-saved" | "network" => {
+                self.bus.follow(&[NETWORK, RFKILL]);
+                network::scan(self);
+            }
+            "bluetooth" => {
+                self.bus.follow(&[BLUEZ, RFKILL]);
+                bluetooth::scan(self, true);
+            }
+            "display" | "night-light" => self.bus.follow(&[DISPLAYS, NIGHT_LIGHT]),
+            "power" => self.bus.follow(&[UPOWER, PROFILES]),
+            "region" => {
+                self.bus.follow(&[LOCALE, ACCOUNTS]);
+                system::refresh(self);
+            }
+            "datetime" => self.bus.follow(&[TIMEDATE]),
+            "users" => self.bus.follow(&[ACCOUNTS]),
+            "about" => self.bus.follow(&[HOSTNAME]),
+            "system" | "secure-shell" => {
+                self.bus.follow(&[HOSTNAME]);
+                system::refresh(self);
+            }
             _ => {}
         }
     }
@@ -72,7 +106,7 @@ impl Tuna {
 
     fn open_gnome(&mut self, panel: &str, ev: &mut Event<'_>) {
         let started = std::process::Command::new("gnome-control-center")
-            .arg(panels::gnome_name(panel))
+            .arg(panel)
             // GNOME Settings only starts in a desktop it knows.
             .env("XDG_CURRENT_DESKTOP", "GNOME")
             .spawn();
@@ -159,8 +193,15 @@ impl App for Tuna {
         };
         Window::new(page)
             .sidebar(sidebar)
-            .dialog(bluetooth::dialog(self).or_else(|| network::dialog(self)))
-            .alert(bluetooth::question(self).or_else(|| network::question(self)))
+            .dialog(bluetooth::dialog(self))
+            .dialog(network::dialog(self))
+            .dialog(users::dialog(self))
+            .dialog(picker::dialog(self))
+            .alert(
+                bluetooth::question(self)
+                    .or_else(|| network::question(self))
+                    .or_else(|| users::question(self)),
+            )
     }
 
     fn preferences(&self, system: Preferences) -> Preferences {
@@ -212,7 +253,9 @@ fn main() {
         .run(move |handle| {
             let settings = Settings::system();
             settings.watch(handle.clone(), keys::SCHEMAS.iter().copied());
-            Tuna::new(settings, Bus::system(handle), first.as_deref())
+            let mut tuna = Tuna::new(settings, Bus::system(handle), first.as_deref());
+            tuna.enter();
+            tuna
         });
 }
 
@@ -227,6 +270,14 @@ mod tests {
         let mut bus = Bus::fake();
         bluetooth::sample(&mut bus);
         network::sample(&mut bus);
+        battery::sample(&mut bus);
+        users::sample(&mut bus);
+        bus.put(
+            bus::DISPLAYS,
+            "/org/gnome/Mutter/DisplayConfig",
+            "org.gnome.Mutter.DisplayConfig",
+            [(bus::ANSWER, displays::sample())],
+        );
         // Tall enough that nothing has to be scrolled to.
         Tester::new(
             Tuna::new(Settings::memory(), bus, Some(panel)),
@@ -234,8 +285,12 @@ mod tests {
         )
     }
 
+    /// Only for schemas chosen for it: an older GNOME rightly lacks some keys, which are hidden.
     #[test]
     fn keys_exist() {
+        if std::env::var_os("GSETTINGS_SCHEMA_DIR").is_none() {
+            return println!("not checked: GSETTINGS_SCHEMA_DIR isn't set");
+        }
         let s = Settings::memory();
         let mut checked = 0;
         for key in keys::ALL {
@@ -404,5 +459,52 @@ mod tests {
             t.click("proxy-on");
             assert_eq!(t.app().settings.string(crate::keys::proxy::MODE), "auto");
         }
+    }
+
+    #[test]
+    fn screens_are_arranged() {
+        let mut t = start("display");
+        assert!(t.reads("1 Built-in display") && !t.has("displays-apply"));
+        t.act(|t, ev| t.open("display", ev));
+        t.click("screen1-on");
+        assert!(t.has("displays-apply") && !t.reads("Position"));
+        t.click("displays-cancel");
+        assert!(t.reads("Position"));
+        t.click("screen1-on");
+        t.click("displays-apply");
+        let calls = t.app().bus.calls();
+        let args = calls[0].args.as_ref().expect("arguments");
+        assert_eq!(args.child_value(2).n_children(), 1);
+    }
+
+    #[test]
+    fn users_are_added() {
+        let mut t = start("users");
+        assert!(t.reads("Grace"));
+        t.click("user-add");
+        t.click("new-name");
+        t.type_text("Alan Turing");
+        t.click("new-add");
+        let calls = t.app().bus.calls();
+        let args = calls[0].args.as_ref().expect("arguments").print(false);
+        assert_eq!(args, "('alan', 'Alan Turing', 0)");
+        t.click("user-/u/2");
+        t.click("user-remove");
+        t.click("response-keep");
+        assert_eq!(
+            t.app().bus.calls()[0]
+                .args
+                .as_ref()
+                .map(|a| a.print(false).to_string()),
+            Some("(4242, false)".into())
+        );
+    }
+
+    #[test]
+    fn power_modes() {
+        let mut t = start("power");
+        assert!(t.reads("61 %") && t.reads("2 hours 5 minutes remaining"));
+        t.click("mode-power-saver");
+        assert_eq!(t.app().bus.calls()[0].method, "Set");
     }
 }

@@ -9,4 +9,5 @@ rust-version.workspace = true
 [dependencies]
 adw = { package = "rune-adwaita", path = "../../crates/rune-adwaita" }
 gio = "0.21"
+sha-crypt = "0.5"
 rune = { workspace = true }

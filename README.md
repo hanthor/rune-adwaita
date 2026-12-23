@@ -73,11 +73,30 @@ It covers the first screen of each page, not hovering, animations or dialogs.
 
 ## Tuna Settings
 
-`cargo run -p tuna-settings -- dock` opens a panel. Dock, windows, scrolling layout, blur,
-appearance, power, notifications, search, mouse, keyboard, accessibility, privacy, date and
-about are made here, on GSettings, and follow changes that other programs make. Wi-Fi, network,
-Bluetooth, displays, sound, apps, online accounts, sharing, color, printers and users say so and
-open GNOME Settings. Settings that aren't installed are hidden.
+`cargo run -p tuna-settings -- dock` opens a panel. The panels are in GNOME Settings' order, with
+Tuna Desktop's own settings inside the ones they belong to: the dock, top bar and blur in
+Appearance, window layouts in Multitasking, Caffeine in Power, and so on.
+
+Made here: Wi-Fi, Network, Proxy, Bluetooth, Displays, Night Light, Power, Multitasking,
+Appearance, Notifications, Search, Mouse & Touchpad, Keyboard, Accessibility, Privacy & Security
+and System, with languages, date and time, users, updates, Secure Shell and About. They follow
+changes other programs make. Settings that aren't installed are hidden.
+
+Not yet: Sound, Online Accounts, Sharing, Color and Printers, which open GNOME Settings, as do
+parts of a few others. Apps has only Tuna's settings, and VPNs can't be added. The panels were
+tried with imitations of the system's services, not yet on real hardware:
+`apps/tuna-settings/dev/mock-services.py cargo run -p tuna-settings -- display`.
+
+## Menus from a panel
+
+Rune can't yet open popup menus from a layer-shell surface, such as a desktop's top bar.
+`patches/rune-layer-popups.patch` adds that, with tests and an example. Nothing here needs it. To
+use it, apply it to a checkout of Rune:
+
+```sh
+git apply path/to/rune-layer-popups.patch
+cargo run -p rune --example panel_menu
+```
 
 ## Tests
 

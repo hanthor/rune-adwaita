@@ -1,0 +1,1492 @@
+From 8e43b146cf314190ed1f94bd1ca499e5d391cd02 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 18:12:49 +0000
+Subject: [PATCH] popup: open native popups from layer-shell overlays
+
+PopupHost::bind_overlay (and PopupHost::for_overlay) makes a Wayland
+overlay's zwlr_layer_surface_v1 the parent of its xdg_popups, so a panel
+can drop menus larger than itself. A menu takes a grab from the press on
+the bar that opened it, closes on a press anywhere else, nests, and
+follows the overlay's fractional scale. Hiding the overlay closes its
+popups first, as the protocol requires.
+
+An overlay publishes its surface, size, scale and last press in a slot
+its popup host reads. Elsewhere than on Wayland, opening still answers
+FallbackInWindow.
+
+The panel_menu example shows it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017iWXsDcNpyUya4UEzba1Fy
+---
+ crates/rune-host/src/overlay.rs               |   1 +
+ crates/rune-host/src/overlay/handle.rs        |   2 +
+ .../rune-host/src/overlay/layer_configure.rs  |   1 +
+ crates/rune-host/src/overlay/popup_parent.rs  |  44 +++++
+ crates/rune-host/src/platform/layer_shell.rs  |   5 +
+ .../src/platform/layer_shell/devices.rs       |  12 ++
+ .../src/platform/layer_shell/popup_parent.rs  |  57 +++++++
+ .../src/platform/layer_shell/role.rs          |   1 +
+ .../src/platform/layer_shell/surface.rs       |   9 +-
+ crates/rune-host/src/platform/wayland.rs      |  12 ++
+ crates/rune-shell/src/popup/host.rs           |  57 ++++++-
+ crates/rune-shell/src/popup/host/backend.rs   |  20 +++
+ .../src/popup/host/backend/wayland.rs         | 113 +++++++++++--
+ crates/rune-shell/src/popup/host/unix.rs      |  19 +++
+ crates/rune-shell/src/popup/wayland/wire.rs   | 109 +++++++++++-
+ .../src/popup/wayland/wire/controller.rs      |  80 ++++++++-
+ crates/rune/Cargo.toml                        |   4 +
+ crates/rune/examples/panel_menu.rs            | 155 ++++++++++++++++++
+ .../src/platform/layer_shell/scale_tests.rs   |   9 +
+ crates/rune/src/popup/wayland_tests.rs        | 122 +++++++++++++-
+ 20 files changed, 797 insertions(+), 35 deletions(-)
+ create mode 100644 crates/rune-host/src/overlay/popup_parent.rs
+ create mode 100644 crates/rune-host/src/platform/layer_shell/popup_parent.rs
+ create mode 100644 crates/rune/examples/panel_menu.rs
+
+diff --git a/crates/rune-host/src/overlay.rs b/crates/rune-host/src/overlay.rs
+index 964907c38..0b77e5b8c 100644
+--- a/crates/rune-host/src/overlay.rs
++++ b/crates/rune-host/src/overlay.rs
+@@ -148,6 +148,7 @@ mod any_host;
+ #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+ #[path = "overlay/toplevel.rs"]
+ #[doc(hidden)] pub mod toplevel;
++#[doc(hidden)] pub mod popup_parent;
+ #[doc(hidden)] pub mod wayland_layer;
+ #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+ #[path = "overlay/xwayland.rs"]
+diff --git a/crates/rune-host/src/overlay/handle.rs b/crates/rune-host/src/overlay/handle.rs
+index 5839588f9..90dd7138e 100644
+--- a/crates/rune-host/src/overlay/handle.rs
++++ b/crates/rune-host/src/overlay/handle.rs
+@@ -37,6 +37,8 @@ use super::*;
+     /// Latest requested `pointer_edge` policy (`OverlaySpec::pointer_edge` or the most recent
+     /// `OverlayHandle::set_pointer_edge`), readable immediately before the event loop applies it.
+     #[doc(hidden)] pub pointer_edge: AtomicU8,
++    /// The configured Wayland layer surface popups can open from, while there is one.
++    #[doc(hidden)] pub layer_popup: super::popup_parent::LayerPopupSlot,
+     /// `OverlayHandle::close` was called; further calls on this handle neither queue nor wake.
+     #[doc(hidden)] pub closed: AtomicBool,
+ }
+diff --git a/crates/rune-host/src/overlay/layer_configure.rs b/crates/rune-host/src/overlay/layer_configure.rs
+index fa68df310..3f806c9d9 100644
+--- a/crates/rune-host/src/overlay/layer_configure.rs
++++ b/crates/rune-host/src/overlay/layer_configure.rs
+@@ -399,6 +399,7 @@ impl OverlayCore {
+             if width > 0 { self.at.size.0 = width as f32; }
+             if height > 0 { self.at.size.1 = height as f32; }
+             layer.apply_scale_and_size(self.at.size, scale);
++            layer.publish_popup_parent(Arc::clone(&self.shared.layer_popup));
+             match self.attach(app, Backing::Layer(Box::new(layer)), scale.as_f32()) {
+                 Some(live) => {
+                     self.surface.made(live);
+diff --git a/crates/rune-host/src/overlay/popup_parent.rs b/crates/rune-host/src/overlay/popup_parent.rs
+new file mode 100644
+index 000000000..56d49def1
+--- /dev/null
++++ b/crates/rune-host/src/overlay/popup_parent.rs
+@@ -0,0 +1,44 @@
++//! What a native popup needs to know about the Wayland layer surface it opens from.
++//!
++//! The overlay's `LayerSurface` publishes this on the UI thread whenever its size, scale or latest
++//! press changes, and clears it before the surface goes away. `PopupHost::bind_overlay` reads it on
++//! the same thread, so the proxy addresses inside are only ever used while they are live.
++
++use std::sync::{Arc, Mutex};
++
++/// The kind of press that may start an `xdg_popup` grab.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[doc(hidden)] pub enum LayerPressKind {
++    Pointer,
++    Touch,
++    Keyboard,
++}
++
++/// The latest press on a layer surface. Unlike the serial kept for `xdg_activation_v1`, this never
++/// holds a `wl_keyboard.enter`, which compositors refuse as the start of a popup grab.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[doc(hidden)] pub struct LayerPress {
++    /// Registry name of the `wl_seat`.
++    #[doc(hidden)] pub seat: u32,
++    #[doc(hidden)] pub serial: u32,
++    #[doc(hidden)] pub kind: LayerPressKind,
++}
++
++/// A live, configured `zwlr_layer_surface_v1` that popups can open from.
++#[derive(Clone, Copy, Debug, PartialEq)]
++#[doc(hidden)] pub struct LayerPopupParent {
++    /// Address of the `wl_display`.
++    #[doc(hidden)] pub display: usize,
++    /// Address of the `zwlr_layer_surface_v1` proxy.
++    #[doc(hidden)] pub layer: usize,
++    /// Protocol id of the overlay's `wl_surface`.
++    #[doc(hidden)] pub surface_id: u32,
++    /// Size in logical points.
++    #[doc(hidden)] pub size: (f32, f32),
++    #[doc(hidden)] pub scale: f32,
++    #[doc(hidden)] pub press: Option<LayerPress>,
++}
++
++/// Shared between an overlay's `SharedCore` and its current `LayerSurface`; empty while no
++/// configured layer surface exists.
++#[doc(hidden)] pub type LayerPopupSlot = Arc<Mutex<Option<LayerPopupParent>>>;
+diff --git a/crates/rune-host/src/platform/layer_shell.rs b/crates/rune-host/src/platform/layer_shell.rs
+index c7edffc13..92a762a55 100644
+--- a/crates/rune-host/src/platform/layer_shell.rs
++++ b/crates/rune-host/src/platform/layer_shell.rs
+@@ -36,6 +36,7 @@ use crate::{OverlayInput, OverlayOptions, OverlayPlacement};
+ #[doc(hidden)] pub mod keymap;
+ #[doc(hidden)] pub mod outside;
+ #[doc(hidden)] pub mod placement;
++#[doc(hidden)] pub mod popup_parent;
+ #[doc(hidden)] pub mod role;
+ #[doc(hidden)] pub mod seat;
+ #[doc(hidden)] pub mod shortcuts_inhibit;
+@@ -201,6 +202,8 @@ pub(super) type SeededKey = (u32, rune_el::shortcuts::PhysicalKeyCode, Option<cr
+     /// The serial of the user's last key, pointer button, touch press, or keyboard focus enter on
+     /// the surface, which an activation token request presents as proof of interaction.
+     #[doc(hidden)] pub input_serial: activation_machine::InputSerial,
++    /// The latest press on our surface, which may start a popup's grab.
++    #[doc(hidden)] pub popup_press: Option<crate::overlay::popup_parent::LayerPress>,
+     /// Per-surface `wl_data_device` / `wl_data_offer` / `wl_data_source` drag-and-drop state.
+     #[doc(hidden)] pub dnd: dnd::DndState,
+     /// Pointer-tracker display key (`wl_display` address) for recording last pointer positions.
+@@ -698,6 +701,8 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for State {
+     #[doc(hidden)] pub current_scale: scale_machine::SurfaceScale,
+     /// Staged layer, placement, and scale/viewport updates held until commit or buffer present.
+     #[doc(hidden)] pub staged: placement::StagedSurfaceState,
++    /// Publishes this surface as a parent for native popups.
++    #[doc(hidden)] pub popup_link: popup_parent::PopupParentLink,
+     #[doc(hidden)] pub display: NonNull<std::ffi::c_void>,
+     #[doc(hidden)] pub seen_drain_gen: u64,
+     /// Why the surface closed when a fatal display error ended it; `None` for compositor `closed`.
+diff --git a/crates/rune-host/src/platform/layer_shell/devices.rs b/crates/rune-host/src/platform/layer_shell/devices.rs
+index 2e4ece649..5c6ba9509 100644
+--- a/crates/rune-host/src/platform/layer_shell/devices.rs
++++ b/crates/rune-host/src/platform/layer_shell/devices.rs
+@@ -3,8 +3,14 @@
+ 
+ use super::seat::{KeyPressState, PointerTarget, RoutedSeatEvent, SurfaceToken};
+ use super::*;
++use crate::overlay::popup_parent::{LayerPress, LayerPressKind};
+ 
+ impl State {
++    /// Remembers a press on our surface that may start a popup's grab.
++    fn note_popup_press(&mut self, seat: u32, serial: u32, kind: LayerPressKind) {
++        self.popup_press = Some(LayerPress { seat, serial, kind });
++    }
++
+     pub(super) fn apply_seat_event(
+         &mut self,
+         globals: &SharedGlobals,
+@@ -77,6 +83,7 @@ impl State {
+                             self.reset_compose();
+                             self.input.push(Input::Move(x, y));
+                             self.input_serial_seat = Some(seat);
++                            self.note_popup_press(seat, serial, LayerPressKind::Pointer);
+                         }
+                         self.input_serial.step(activation_machine::InputEvent::PointerButton {
+                             serial,
+@@ -161,6 +168,7 @@ impl State {
+                 self.record_overlay_pointer(x, y);
+                 self.input_serial.step(activation_machine::InputEvent::TouchDown { serial, ours: true });
+                 self.input_serial_seat = Some(seat);
++                self.note_popup_press(seat, serial, LayerPressKind::Touch);
+                 self.dnd.record_touch_down(serial, true);
+                 self.apply_touch(seat, touch::Event::Down { id, x, y });
+             }
+@@ -292,6 +300,7 @@ impl State {
+                             pressed: true,
+                         });
+                         self.input_serial_seat = Some(seat);
++                        self.note_popup_press(seat, serial, LayerPressKind::Keyboard);
+                         let emitted = self.emit_key(seat, key, true, false);
+                         let kb = self.keyboards.entry(seat).or_default();
+                         kb.seeded_entered.retain(|&(k, _, _)| k != key);
+@@ -358,6 +367,9 @@ impl State {
+                     self.input_serial.step(activation_machine::InputEvent::Reset);
+                     self.input_serial_seat = None;
+                 }
++                if self.popup_press.is_some_and(|p| p.seat == seat) {
++                    self.popup_press = None;
++                }
+                 if !remaining_keyboard {
+                     self.stop_surface_repeats();
+                     self.compose.clear();
+diff --git a/crates/rune-host/src/platform/layer_shell/popup_parent.rs b/crates/rune-host/src/platform/layer_shell/popup_parent.rs
+new file mode 100644
+index 000000000..c398f349b
+--- /dev/null
++++ b/crates/rune-host/src/platform/layer_shell/popup_parent.rs
+@@ -0,0 +1,57 @@
++//! Publishing a [`LayerSurface`] as the parent of native popups.
++
++use super::*;
++use crate::overlay::popup_parent::{LayerPopupParent, LayerPopupSlot};
++
++/// Where a [`LayerSurface`] publishes itself for `PopupHost::bind_overlay`.
++#[derive(Default)]
++#[doc(hidden)] pub struct PopupParentLink {
++    slot: Option<LayerPopupSlot>,
++    /// Logical size last staged or applied on the surface.
++    #[doc(hidden)] pub size: (f32, f32),
++}
++
++impl LayerSurface {
++    /// Publishes this surface in `slot` from now until it closes or drops.
++    #[doc(hidden)] pub fn publish_popup_parent(&mut self, slot: LayerPopupSlot) {
++        self.popup_link.slot = Some(slot);
++        self.sync_popup_parent();
++    }
++
++    /// Brings the published size, scale and press up to date. Session-lock surfaces publish
++    /// nothing: `ext_session_lock_surface_v1` has no popups.
++    pub(super) fn sync_popup_parent(&self) {
++        let Some(slot) = &self.popup_link.slot else { return };
++        let parent = self
++            .role
++            .layer()
++            .filter(|_| self.is_configured() && !self.is_ending())
++            .map(|layer| LayerPopupParent {
++                display: self.display.as_ptr() as usize,
++                layer: layer.id().as_ptr() as usize,
++                surface_id: self.surface.id().protocol_id(),
++                size: self.popup_link.size,
++                scale: self.current_scale.as_f32(),
++                press: self.state.popup_press,
++            });
++        *crate::sync::lock_unpoisoned(slot) = parent;
++    }
++
++    /// Withdraws the surface and closes popups still open from it, which the protocol wants gone
++    /// before their parent.
++    pub(super) fn withdraw_popup_parent(&mut self) {
++        let Some(slot) = self.popup_link.slot.take() else { return };
++        let surface_id = self.surface.id().protocol_id();
++        {
++            let mut parent = crate::sync::lock_unpoisoned(&slot);
++            // A replacement surface may already have published itself here.
++            if parent.is_some_and(|p| p.surface_id == surface_id) {
++                *parent = None;
++            }
++        }
++        crate::platform::wayland::popup::wire::parent_surface_gone(
++            self.display.as_ptr() as usize,
++            surface_id,
++        );
++    }
++}
+diff --git a/crates/rune-host/src/platform/layer_shell/role.rs b/crates/rune-host/src/platform/layer_shell/role.rs
+index 6d72c5567..7918e1b92 100644
+--- a/crates/rune-host/src/platform/layer_shell/role.rs
++++ b/crates/rune-host/src/platform/layer_shell/role.rs
+@@ -227,6 +227,7 @@ impl LayerSurface {
+             surface,
+             current_scale,
+             staged: placement::StagedSurfaceState::default(),
++            popup_link: Default::default(),
+             display: display.display,
+             seen_drain_gen,
+             close_reason: None,
+diff --git a/crates/rune-host/src/platform/layer_shell/surface.rs b/crates/rune-host/src/platform/layer_shell/surface.rs
+index 2b018c0b8..853a49ade 100644
+--- a/crates/rune-host/src/platform/layer_shell/surface.rs
++++ b/crates/rune-host/src/platform/layer_shell/surface.rs
+@@ -128,6 +128,7 @@ impl LayerSurface {
+             surface,
+             current_scale,
+             staged: placement::StagedSurfaceState::default(),
++            popup_link: Default::default(),
+             display: display.display,
+             seen_drain_gen,
+             close_reason: None,
+@@ -203,7 +204,7 @@ impl LayerSurface {
+         if let Some(watchdog) = &self.key_watchdog { watchdog.arm_with(send); } else { send(); }
+     }
+ 
+-    fn is_ending(&self) -> bool { self.state.readiness.closed() || self.state.readiness.closing() }
++    pub(super) fn is_ending(&self) -> bool { self.state.readiness.closed() || self.state.readiness.closing() }
+ 
+     /// Returns a lightweight handle that keeps this display's shared layer-shell globals alive
+     /// across overlay hide/show cycles without retaining any per-surface resources.
+@@ -528,6 +529,8 @@ impl LayerSurface {
+     pub fn stage_scale_and_size(&mut self, logical: (f32, f32), scale: scale_machine::SurfaceScale) {
+         self.current_scale = scale.coerce_mode(self.state.scale.is_fractional());
+         self.staged.scale_and_size = Some((logical, self.current_scale));
++        self.popup_link.size = logical;
++        self.sync_popup_parent();
+     }
+ 
+     /// Synchronizes Wayland buffer scaling and viewport destination for `logical` at `scale`
+@@ -540,6 +543,8 @@ impl LayerSurface {
+         self.staged.scale_and_size = None;
+         let resolved = scale.coerce_mode(self.state.scale.is_fractional());
+         self.current_scale = resolved;
++        self.popup_link.size = logical;
++        self.sync_popup_parent();
+         for effect in scale_machine::step(&mut self.state.scale, scale_machine::Event::Apply { logical, scale: resolved }) {
+             match effect {
+                 scale_machine::Effect::SetBufferScale(factor) if self.surface.version() >= 3 => self.surface.set_buffer_scale(factor),
+@@ -669,6 +674,7 @@ impl LayerSurface {
+             }
+             connection::TurnAction::FailAndClose => self.fail_connection(reason),
+         }
++        self.sync_popup_parent();
+     }
+ 
+     #[doc(hidden)] pub fn flush_checked(&mut self) {
+@@ -739,6 +745,7 @@ impl Drop for LayerSurface {
+         // Stop and join the exclusive-key watchdog first so it cannot send on proxies we are
+         // about to destroy and releases its cloned proxy handles beforehand.
+         self.key_watchdog = None;
++        self.withdraw_popup_parent();
+         let surface_proto_id = self.surface.id().protocol_id();
+         self.state.want_overlay_pointer = false;
+         self.state.want_catcher_pointer = false;
+diff --git a/crates/rune-host/src/platform/wayland.rs b/crates/rune-host/src/platform/wayland.rs
+index 7253094d5..b38c97aed 100644
+--- a/crates/rune-host/src/platform/wayland.rs
++++ b/crates/rune-host/src/platform/wayland.rs
+@@ -34,6 +34,8 @@
+         #[doc(hidden)] pub register_display_thread: fn(usize),
+         #[doc(hidden)] pub consumes_parent_window_event:
+             fn(&winit::window::Window, &winit::event::WindowEvent) -> bool,
++        /// A layer surface is about to be destroyed: `(wl_display address, wl_surface id)`.
++        #[doc(hidden)] pub parent_surface_gone: fn(usize, u32),
+     }
+ 
+     #[cfg(feature = "desktop-shell")]
+@@ -103,6 +105,16 @@
+             false
+         }
+ 
++        #[inline(always)]
++        #[doc(hidden)] pub fn parent_surface_gone(display_ptr: usize, surface_id: u32) {
++            #[cfg(feature = "desktop-shell")]
++            if let Some(hooks) = super::get() {
++                (hooks.parent_surface_gone)(display_ptr, surface_id);
++            }
++            #[cfg(not(feature = "desktop-shell"))]
++            let _ = (display_ptr, surface_id);
++        }
++
+         #[cfg(not(feature = "desktop-shell"))]
+         #[inline(always)]
+         #[doc(hidden)] pub fn mark_display_dead(_display_ptr: usize) {}
+diff --git a/crates/rune-shell/src/popup/host.rs b/crates/rune-shell/src/popup/host.rs
+index de672c9e9..8082a0134 100644
+--- a/crates/rune-shell/src/popup/host.rs
++++ b/crates/rune-shell/src/popup/host.rs
+@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
+ use rune_core::fx::FxHashMap;
+ 
+ use crate::WindowHandle;
++use crate::overlay::OverlayHandle;
+ 
+ #[doc(hidden)] pub mod backend;
+ #[doc(hidden)] pub mod content;
+@@ -159,7 +160,7 @@ fn is_notification_evictable_first(n: &PopupNotification) -> bool {
+     )
+ }
+ 
+-/// UI-thread owner of out-of-window anchored popups for a single parent window.
++/// UI-thread owner of out-of-window anchored popups for a single parent window or overlay.
+ ///
+ /// Enforces the single-dispatcher invariant (`!Send`, `!Sync`): every open, content render,
+ /// reposition, event drain, and dismissal runs synchronously on the main event-loop thread,
+@@ -286,6 +287,58 @@ impl PopupHost {
+         self.parent = Some(parent);
+     }
+ 
++    /// Creates a [`PopupHost`] whose popups open from an overlay, such as a panel's menus.
++    pub fn for_overlay<T: 'static>(parent: &OverlayHandle<T>) -> Self {
++        let mut host = Self::new();
++        host.bind_overlay(parent);
++        host
++    }
++
++    /// Binds (or rebinds) this host to an overlay, dismissing popups of an earlier parent.
++    ///
++    /// On Wayland, popups become `xdg_popup`s of the overlay's `zwlr_layer_surface_v1`, so a menu
++    /// may be larger than the bar it drops from and takes a grab from the press that opened it.
++    /// Anchor rectangles are in the overlay's own points. The overlay may still be hidden; until
++    /// its surface is configured, and on every other platform, opening answers
++    /// [`PopupOutcome::FallbackInWindow`]. Hiding the overlay closes its popups.
++    ///
++    /// Popup events wake the overlay, whose `poll` should call [`Self::poll_events`].
++    pub fn bind_overlay<T: 'static>(&mut self, parent: &OverlayHandle<T>) {
++        if self.has_live_popups() {
++            self.dismiss_all(PopupDismissReason::ParentClosed);
++        }
++        self.serials.invalidate_all();
++        self.parent = None;
++        self.last_observed_wire_serial = None;
++        #[cfg(all(
++            unix,
++            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
++        ))]
++        {
++            let slot = std::sync::Arc::clone(&parent.shared.core.layer_popup);
++            let overlay = parent.clone();
++            // A wake alone doesn't poll; an update does, even one that changes nothing.
++            let wake = Rc::new(move || overlay.update(|_, _| {}));
++            self.backend.as_mut().attach_overlay(slot, wake);
++            self.last_observed_wire_serial = self.backend.as_ref().peek_input_serial(None);
++        }
++        #[cfg(not(all(
++            unix,
++            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
++        )))]
++        let _ = parent;
++        self.sync_overlay_scale();
++    }
++
++    /// Follows the scale of a bound overlay, which has no window event to report it.
++    fn sync_overlay_scale(&mut self) {
++        if let Some(scale) = self.backend.as_ref().overlay_scale()
++            && (scale - self.scale_factor).abs() > f32::EPSILON
++        {
++            self.set_scale_factor(scale);
++        }
++    }
++
+     /// Installs a custom UI-thread wake callback invoked whenever new backend popup events arrive
+     /// during `ControlFlow::Wait`. When unset, the bound [`WindowHandle`] wakes its app directly.
+     pub fn set_waker(&mut self, waker: impl Fn() + 'static) {
+@@ -417,6 +470,7 @@ impl PopupHost {
+         if !spec.placement().is_valid() {
+             return PopupOutcome::FallbackInWindow(PopupFallbackReason::InvalidPlacement);
+         }
++        self.sync_overlay_scale();
+         if self.order.len() >= MAX_POPUPS_PER_HOST {
+             return PopupOutcome::FallbackInWindow(PopupFallbackReason::PopupLimitExceeded);
+         }
+@@ -643,6 +697,7 @@ impl PopupHost {
+     /// swapchain acquire miss defers before a frame callback is armed,
+     /// [`Self::has_pending_frames`] remains `true` so the host loop can schedule a retry turn.
+     pub fn poll_events(&mut self) -> Vec<PopupNotification> {
++        self.sync_overlay_scale();
+         let now = self.clock.now();
+         let deferred = self.drain_backend_events(now);
+         self.flush_dirty_popups(&deferred, now);
+diff --git a/crates/rune-shell/src/popup/host/backend.rs b/crates/rune-shell/src/popup/host/backend.rs
+index e253f55d7..5acb49ef7 100644
+--- a/crates/rune-shell/src/popup/host/backend.rs
++++ b/crates/rune-shell/src/popup/host/backend.rs
+@@ -3,6 +3,13 @@
+ use std::rc::Rc;
+ 
+ use crate::input::host_events::WheelInput;
++#[cfg(all(
++    unix,
++    not(target_os = "macos"),
++    not(target_os = "ios"),
++    not(target_os = "android")
++))]
++use crate::overlay::popup_parent::LayerPopupSlot;
+ use crate::runtime::RuntimeCore;
+ use crate::{
+     KeyEvent, KeyModifierState, Modifier, Mods, PhysicalKeyCode, PointerButton, WindowHandle,
+@@ -221,6 +228,19 @@ const _: () = assert!(std::mem::size_of::<BackendEvent>() <= 56);
+     /// the caller has not yet attached custom `El` content.
+     fn needs_runtime(&self) -> bool;
+     fn attach_parent(&mut self, parent: &WindowHandle);
++    /// Makes a Wayland overlay's layer surface the parent, in place of a window. `wake` runs when
++    /// popup events arrive and no custom waker is set.
++    #[cfg(all(
++        unix,
++        not(target_os = "macos"),
++        not(target_os = "ios"),
++        not(target_os = "android")
++    ))]
++    fn attach_overlay(&mut self, _slot: LayerPopupSlot, _wake: Rc<dyn Fn()>) {}
++    /// Scale of the bound overlay's surface, once it has one.
++    fn overlay_scale(&self) -> Option<f32> {
++        None
++    }
+     /// Immediately releases any held parent-window serial listener guard (for example on parent
+     /// close) instead of retaining it until rebind or host drop.
+     fn release_serial_guard(&mut self);
+diff --git a/crates/rune-shell/src/popup/host/backend/wayland.rs b/crates/rune-shell/src/popup/host/backend/wayland.rs
+index 7ccb03876..3106d30b1 100644
+--- a/crates/rune-shell/src/popup/host/backend/wayland.rs
++++ b/crates/rune-shell/src/popup/host/backend/wayland.rs
+@@ -4,16 +4,24 @@ use std::rc::Rc;
+ 
+ use super::{BackendEvent, BackendKeyEvent, BackendOpenRequest, PopupBackend, PresentOutcome};
+ use crate::WindowHandle;
++use crate::overlay::popup_parent::{LayerPopupParent, LayerPopupSlot, LayerPressKind};
+ use crate::popup::placement::PopupPlacement;
+ use crate::popup::types::{PopupAnchorRect, PopupFallbackReason, PopupId, PopupInputKind};
+ use crate::runtime::RuntimeCore;
+ 
++/// An overlay bound as the parent.
++struct OverlayParent {
++    slot: LayerPopupSlot,
++    wake: Rc<dyn Fn()>,
++}
++
+ #[doc(hidden)] pub struct WaylandBackend {
+     host_id: u64,
+     display_ptr: Option<usize>,
+     serial_surface: Option<(usize, u32)>,
+     serial_guard: Option<crate::platform::wayland::serial::wire::SerialGuard>,
+     custom_waker: Option<Rc<dyn Fn()>>,
++    overlay: Option<OverlayParent>,
+ }
+ 
+ impl WaylandBackend {
+@@ -24,6 +32,32 @@ impl WaylandBackend {
+             serial_surface: None,
+             serial_guard: None,
+             custom_waker: None,
++            overlay: None,
++        }
++    }
++
++    /// The bound overlay's layer surface, while it has a configured one.
++    fn layer(&self) -> Option<LayerPopupParent> {
++        *crate::sync::lock_unpoisoned(&self.overlay.as_ref()?.slot)
++    }
++
++    fn layer_press(&self) -> Option<(u32, u32, PopupInputKind)> {
++        let press = self.layer()?.press?;
++        let kind = match press.kind {
++            LayerPressKind::Pointer => PopupInputKind::Pointer,
++            LayerPressKind::Touch => PopupInputKind::Touch,
++            LayerPressKind::Keyboard => PopupInputKind::Keyboard,
++        };
++        Some((press.seat, press.serial, kind))
++    }
++
++    /// Uses `next` as the display, leaving the one used before.
++    fn use_display(&mut self, next: Option<usize>) {
++        if let Some(old) = self.display_ptr
++            && Some(old) != next
++        {
++            crate::popup::wayland::wire::forget_host(old, self.host_id);
++            self.display_ptr = None;
+         }
+     }
+ 
+@@ -38,6 +72,9 @@ impl WaylandBackend {
+         if let Some(w) = &self.custom_waker {
+             return Some(Rc::clone(w));
+         }
++        if let Some(overlay) = &self.overlay {
++            return Some(Rc::clone(&overlay.wake));
++        }
+         let handle = parent?.clone();
+         let waker: Rc<dyn Fn()> = Rc::new(move || handle.wake_app());
+         Some(waker)
+@@ -61,6 +98,13 @@ impl WaylandBackend {
+ 
+ impl PopupBackend for WaylandBackend {
+     fn is_supported(&self, parent: Option<&WindowHandle>, scale_factor: f32) -> bool {
++        use crate::popup::wayland::wire;
++        if self.overlay.is_some() {
++            return self.layer().is_some_and(|layer| {
++                wire::verify_display_thread(layer.display, true).is_ok()
++                    && wire::is_surface_renderer_ready(layer.display, scale_factor)
++            });
++        }
+         let Some(window) = parent.and_then(WindowHandle::native_window) else {
+             return false;
+         };
+@@ -79,16 +123,12 @@ impl PopupBackend for WaylandBackend {
+         // Always release any prior window's serial guard on rebind; attach lazily only when a
+         // grabbing popup is opened so idle windows never pay a blocking `wl_seat` roundtrip.
+         self.release_serial_guard();
++        self.overlay = None;
+         let next_display = parent
+             .native_window()
+             .and_then(|w| crate::popup::wayland::wire::window_wayland_ids(&w))
+             .map(|(ptr, _)| ptr);
+-        if let Some(old_ptr) = self.display_ptr
+-            && Some(old_ptr) != next_display
+-        {
+-            crate::popup::wayland::wire::forget_host(old_ptr, self.host_id);
+-            self.display_ptr = None;
+-        }
++        self.use_display(next_display);
+         if let Some(ptr) = next_display {
+             self.display_ptr = Some(ptr);
+             let waker = self.effective_waker(Some(parent));
+@@ -96,6 +136,23 @@ impl PopupBackend for WaylandBackend {
+         }
+     }
+ 
++    fn attach_overlay(&mut self, slot: LayerPopupSlot, wake: Rc<dyn Fn()>) {
++        self.release_serial_guard();
++        self.overlay = Some(OverlayParent { slot, wake });
++        // An overlay not shown yet has no display to name; `open` registers the waker then.
++        let next = self.layer().map(|layer| layer.display);
++        self.use_display(next);
++        if let Some(ptr) = next {
++            self.display_ptr = Some(ptr);
++            let waker = self.effective_waker(None);
++            crate::popup::wayland::wire::set_host_waker(ptr, self.host_id, waker);
++        }
++    }
++
++    fn overlay_scale(&self) -> Option<f32> {
++        self.layer().map(|layer| layer.scale)
++    }
++
+     fn release_serial_guard(&mut self) {
+         self.serial_guard = None;
+         self.serial_surface = None;
+@@ -113,6 +170,9 @@ impl PopupBackend for WaylandBackend {
+         &self,
+         parent: Option<&WindowHandle>,
+     ) -> Option<(u32, u32, PopupInputKind)> {
++        if self.overlay.is_some() {
++            return self.layer_press();
++        }
+         if !crate::popup::wayland::wire::has_serial_listeners() {
+             return None;
+         }
+@@ -124,6 +184,9 @@ impl PopupBackend for WaylandBackend {
+         &mut self,
+         parent: Option<&WindowHandle>,
+     ) -> Option<(u32, u32, PopupInputKind)> {
++        if self.overlay.is_some() {
++            return self.layer_press();
++        }
+         let window = parent?.native_window()?;
+         if crate::popup::wayland::wire::check_wayland_window(&window).is_err() {
+             return None;
+@@ -137,6 +200,32 @@ impl PopupBackend for WaylandBackend {
+         parent: Option<&WindowHandle>,
+         req: BackendOpenRequest<'_>,
+     ) -> Result<bool, PopupFallbackReason> {
++        let grab =
++            req.grab.map(
++                |(seat, serial)| crate::popup::wayland::wire::WireGrabRequest {
++                    seat,
++                    serial,
++                    required: req.grab_required,
++                },
++            );
++        if self.overlay.is_some() {
++            let layer = self.layer().ok_or(PopupFallbackReason::ParentNotAvailable)?;
++            self.use_display(Some(layer.display));
++            let waker = self.effective_waker(None);
++            crate::popup::wayland::wire::set_host_waker(layer.display, self.host_id, waker);
++            let opened = crate::popup::wayland::wire::open_for_layer(
++                self.key(req.id),
++                &layer,
++                req.parent_popup,
++                req.placement,
++                req.scale_factor,
++                grab,
++                req.passive,
++                req.shadow_insets,
++            )?;
++            self.display_ptr = Some(opened.display_ptr);
++            return Ok(opened.grab_attached);
++        }
+         let handle = parent.ok_or(PopupFallbackReason::ParentNotAvailable)?;
+         let window = handle
+             .native_window()
+@@ -147,14 +236,6 @@ impl PopupBackend for WaylandBackend {
+         }
+         let waker = self.effective_waker(Some(handle));
+         crate::popup::wayland::wire::set_host_waker(display_ptr, self.host_id, waker);
+-        let grab =
+-            req.grab.map(
+-                |(seat, serial)| crate::popup::wayland::wire::WireGrabRequest {
+-                    seat,
+-                    serial,
+-                    required: req.grab_required,
+-                },
+-            );
+         let opened = crate::popup::wayland::wire::open_for_window(
+             self.key(req.id),
+             &window,
+@@ -220,7 +301,8 @@ impl PopupBackend for WaylandBackend {
+         let ptr = self.display_ptr.ok_or(PopupFallbackReason::BackendError)?;
+         let geom = parent
+             .and_then(WindowHandle::native_window)
+-            .and_then(|w| crate::popup::wayland::wire::parent_window_geometry(&w));
++            .and_then(|w| crate::popup::wayland::wire::parent_window_geometry(&w))
++            .or_else(|| Some(crate::popup::wayland::wire::layer_geometry(&self.layer()?)));
+         crate::popup::wayland::wire::reposition(
+             ptr,
+             self.key(id),
+@@ -384,5 +466,6 @@ impl PopupBackend for WaylandBackend {
+         }
+         self.release_serial_guard();
+         self.custom_waker = None;
++        self.overlay = None;
+     }
+ }
+diff --git a/crates/rune-shell/src/popup/host/unix.rs b/crates/rune-shell/src/popup/host/unix.rs
+index 5add86f28..db9bdfc47 100644
+--- a/crates/rune-shell/src/popup/host/unix.rs
++++ b/crates/rune-shell/src/popup/host/unix.rs
+@@ -96,6 +96,25 @@ impl PopupBackend for UnixDesktopBackend {
+         self.active.as_mut().attach_parent(parent);
+     }
+ 
++    fn attach_overlay(
++        &mut self,
++        slot: crate::overlay::popup_parent::LayerPopupSlot,
++        wake: Rc<dyn Fn()>,
++    ) {
++        // Only Wayland overlays have a layer surface; an X11 one leaves the slot empty.
++        if matches!(self.active, UnixActiveBackend::X11(_)) {
++            self.active.as_mut().shutdown();
++            let mut wayland = WaylandBackend::new(self.host_id);
++            wayland.set_waker(None, self.custom_waker.clone());
++            self.active = UnixActiveBackend::Wayland(wayland);
++        }
++        self.active.as_mut().attach_overlay(slot, wake);
++    }
++
++    fn overlay_scale(&self) -> Option<f32> {
++        self.active.as_ref().overlay_scale()
++    }
++
+     fn release_serial_guard(&mut self) {
+         self.active.as_mut().release_serial_guard();
+     }
+diff --git a/crates/rune-shell/src/popup/wayland/wire.rs b/crates/rune-shell/src/popup/wayland/wire.rs
+index 016c1899a..2dbd397e8 100644
+--- a/crates/rune-shell/src/popup/wayland/wire.rs
++++ b/crates/rune-shell/src/popup/wayland/wire.rs
+@@ -33,6 +33,7 @@ use super::positioner::{ParentGeometry, requires_viewport_scale};
+ use super::surface;
+ #[cfg(any(test, feature = "test-hooks"))]
+ #[allow(unused_imports)] use super::surface::PopupSurfaceFactory;
++use crate::overlay::popup_parent::LayerPopupParent;
+ use crate::platform::wayland::drop::watch::wayland_ids;
+ use crate::platform::wayland::serial::{InputKind, wire as serial_wire};
+ use crate::popup::{PopupFallbackReason, PopupId, PopupInputKind, PopupPlacement, PresentOutcome};
+@@ -78,6 +79,7 @@ use crate::runtime::RuntimeCore;
+         crate::platform::wayland::popup::EventHooks {
+             register_display_thread,
+             consumes_parent_window_event,
++            parent_surface_gone,
+         },
+     );
+ }
+@@ -137,6 +139,16 @@ thread_local! {
+     pub shadow_insets: f32,
+ }
+ 
++/// The surface a root popup opens from, beside what [`RawOpenParams`] says about it.
++#[derive(Clone, Copy, Debug, Default)]
++#[doc(hidden)] pub struct RootParent {
++    /// Protocol id of the parent's `wl_surface`.
++    pub surface_id: Option<u32>,
++    /// Address of a `zwlr_layer_surface_v1` parent. The popup is then created with no
++    /// `xdg_surface` parent and handed to the layer surface with `get_popup`.
++    pub layer_surface: Option<NonNull<c_void>>,
++}
++
+ #[doc(hidden)] pub fn invoke_wakers(wakers: Vec<Rc<dyn Fn()>>) {
+     for wake in wakers {
+         wake();
+@@ -366,22 +378,92 @@ thread_local! {
+                 passive,
+                 shadow_insets,
+             },
+-            parent_surface_id,
++            RootParent { surface_id: parent_surface_id, layer_surface: None },
+             SurfaceMode::Wgpu,
+         )
+     }
+ }
+ 
++/// Opens an `xdg_popup` from an overlay's `zwlr_layer_surface_v1`, as [`open_for_window`] does from
++/// a window. `parent` must have just been read from the overlay's slot on this thread.
++#[allow(unsafe_code, clippy::too_many_arguments)]
++#[doc(hidden)] pub fn open_for_layer(
++    key: WirePopupKey,
++    parent: &LayerPopupParent,
++    parent_popup: Option<PopupId>,
++    placement: &PopupPlacement,
++    scale_factor: f32,
++    grab: Option<WireGrabRequest>,
++    passive: bool,
++    shadow_insets: f32,
++) -> Result<OpenWireResult, PopupFallbackReason> {
++    verify_display_thread(parent.display, true)?;
++    if !surface::has_live_gpu() {
++        return Err(PopupFallbackReason::NoSurfaceRenderer);
++    }
++    let display = NonNull::new(parent.display as *mut c_void)
++        .ok_or(PopupFallbackReason::ParentNotAvailable)?;
++    let root = if parent_popup.is_none() {
++        RootParent {
++            surface_id: Some(parent.surface_id),
++            layer_surface: NonNull::new(parent.layer as *mut c_void),
++        }
++    } else {
++        RootParent::default()
++    };
++    // SAFETY: `verify_display_thread` confirmed this thread owns the `wl_display`. The overlay
++    // publishes `parent` only while its layer surface is live and withdraws it on this same thread
++    // before destroying the proxy, so both addresses are live for this synchronous call.
++    unsafe {
++        open_raw_inner(
++            RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display)),
++            RawOpenParams {
++                key,
++                parent_xdg_surface: None,
++                parent_geometry: Some(layer_geometry(parent)),
++                parent_popup,
++                placement,
++                scale_factor,
++                grab,
++                passive,
++                shadow_insets,
++            },
++            root,
++            SurfaceMode::Wgpu,
++        )
++    }
++}
++
++/// A layer surface has no window geometry: popups anchor to its whole surface.
++#[doc(hidden)] pub fn layer_geometry(parent: &LayerPopupParent) -> ParentGeometry {
++    let points = |v: f32| v.round().clamp(1.0, 32_767.0) as i32;
++    ParentGeometry::zero_origin(points(parent.size.0), points(parent.size.1))
++}
++
++/// Closes every popup opened from the `wl_surface` `surface_id`, before that surface goes away.
++#[doc(hidden)] pub fn parent_surface_gone(display_ptr: usize, surface_id: u32) {
++    if !has_any_controller() {
++        return;
++    }
++    let (watch, wakers) = try_with_live_controller(display_ptr, |c| {
++        c.destroy_popups_of(surface_id)
++    })
++    .unwrap_or_default();
++    drop(watch);
++    invoke_wakers(wakers);
++}
++
+ /// # Safety
+ /// - When `display` is `RawDisplayHandle::Wayland`, its `wl_display*` must be live and owned by
+ ///   the calling thread, and [`mark_display_dead`] or [`shutdown`] must run before it closes.
+ /// - When `req.parent_popup` is `None` and `req.parent_xdg_surface` is `Some(ptr)`, `ptr` must
+-///   point to a live `xdg_surface` on `display` for the duration of this call.
++///   point to a live `xdg_surface` on `display` for the duration of this call; likewise
++///   `root.layer_surface` to a live `zwlr_layer_surface_v1`.
+ #[allow(unsafe_code)]
+ #[doc(hidden)] pub unsafe fn open_raw_inner(
+     display: RawDisplayHandle,
+     req: RawOpenParams<'_>,
+-    parent_surface_id: Option<u32>,
++    root: RootParent,
+     surface_mode: SurfaceMode,
+ ) -> Result<OpenWireResult, PopupFallbackReason> {
+     let RawDisplayHandle::Wayland(wl_display) = display else {
+@@ -403,7 +485,7 @@ thread_local! {
+             ),
+             // SAFETY: guaranteed by `open_raw_inner` caller contract.
+             DisplaySlot::Live(controller) => unsafe {
+-                controller.open_popup(req, parent_surface_id, surface_mode)
++                controller.open_popup(req, root, surface_mode)
+             },
+         }
+     });
+@@ -422,7 +504,22 @@ thread_local! {
+     req: RawOpenParams<'_>,
+ ) -> Result<OpenWireResult, PopupFallbackReason> {
+     // SAFETY: forwarded from caller.
+-    unsafe { open_raw_inner(display, req, None, SurfaceMode::NoneForWireTest) }
++    unsafe { open_raw_inner(display, req, RootParent::default(), SurfaceMode::NoneForWireTest) }
++}
++
++/// Test-only raw socket entry point for a popup opened from a layer surface.
++///
++/// # Safety
++/// Same preconditions as `open_raw_inner`.
++#[cfg(any(test, feature = "test-hooks"))]
++#[allow(unsafe_code)]
++#[doc(hidden)] pub unsafe fn open_raw_from(
++    display: RawDisplayHandle,
++    req: RawOpenParams<'_>,
++    root: RootParent,
++) -> Result<OpenWireResult, PopupFallbackReason> {
++    // SAFETY: forwarded from caller.
++    unsafe { open_raw_inner(display, req, root, SurfaceMode::NoneForWireTest) }
+ }
+ 
+ /// Test-only raw socket entry point with an injected spy [`PopupSurfaceFactory`].
+@@ -437,7 +534,7 @@ thread_local! {
+     factory: PopupSurfaceFactory,
+ ) -> Result<OpenWireResult, PopupFallbackReason> {
+     // SAFETY: forwarded from caller.
+-    unsafe { open_raw_inner(display, req, None, SurfaceMode::Factory(factory)) }
++    unsafe { open_raw_inner(display, req, RootParent::default(), SurfaceMode::Factory(factory)) }
+ }
+ 
+ #[doc(hidden)] pub fn commit_configured(
+diff --git a/crates/rune-shell/src/popup/wayland/wire/controller.rs b/crates/rune-shell/src/popup/wayland/wire/controller.rs
+index b5d68d469..13eae2679 100644
+--- a/crates/rune-shell/src/popup/wayland/wire/controller.rs
++++ b/crates/rune-shell/src/popup/wayland/wire/controller.rs
+@@ -13,6 +13,7 @@ use rune_wayland::protocol::wl_compositor::WlCompositor;
+ use rune_wayland::{Connection, EventQueue, Proxy};
+ use rune_wayland::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+ use rune_wayland::wp::viewporter::client::wp_viewporter::WpViewporter;
++use rune_wayland::wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1;
+ use rune_wayland::xdg::shell::client::xdg_surface::XdgSurface;
+ use rune_wayland::xdg::shell::client::xdg_wm_base::XdgWmBase;
+ 
+@@ -24,7 +25,7 @@ use super::types::{
+     SurfaceMode, WirePopupEvent, WirePopupKey, WirePopupPhase, WireScaleState, build_positioner,
+     collect_unwind_extras, find_singleton_global, resolve_seat_grab,
+ };
+-use super::{CONTROLLERS, DisplaySlot, PENDING_WAKERS, RawOpenParams, drain_pending_and_wake};
++use super::{CONTROLLERS, DisplaySlot, PENDING_WAKERS, RawOpenParams, RootParent, drain_pending_and_wake};
+ use crate::platform::layer_shell_machine::frame_callback;
+ use crate::platform::wayland::drop::watch::{destroy_globals, seat_globals};
+ use crate::platform::wayland::{
+@@ -33,6 +34,14 @@ use crate::platform::wayland::{
+ use crate::popup::PopupFallbackReason;
+ use crate::window::display_queue::{DisplayQueueWatch, watch_display_queue};
+ 
++/// The surface a new popup belongs to.
++enum ParentRole {
++    /// A window, or another popup.
++    Xdg(XdgSurface),
++    /// An overlay's layer surface.
++    Layer(ZwlrLayerSurfaceV1),
++}
++
+ #[doc(hidden)] pub struct DisplayPopups {
+     /// Declared FIRST so even if `Drop` panics mid-loop, every popup's `gpu_surface` (the first
+     /// field of `PopupProxies`) drops strictly before `state`, `queue`, `globals`, and `conn`.
+@@ -209,14 +218,28 @@ impl DisplayPopups {
+         XdgSurface::from_id(&self.conn, id).ok()
+     }
+ 
++    /// # Safety
++    /// `ptr` must be a live `zwlr_layer_surface_v1*` on `self.conn` owned by the same UI thread.
++    #[allow(unsafe_code)]
++    unsafe fn wrap_parent_layer_surface(&self, ptr: NonNull<c_void>) -> Option<ZwlrLayerSurfaceV1> {
++        // SAFETY: caller guarantees `ptr` is a live `zwlr_layer_surface_v1*` on this display for
++        // the duration of this synchronous call; dropping the Rust proxy does not destroy it.
++        let id = unsafe {
++            ObjectId::from_ptr(ZwlrLayerSurfaceV1::interface(), ptr.as_ptr().cast())
++        }
++        .ok()?;
++        ZwlrLayerSurfaceV1::from_id(&self.conn, id).ok()
++    }
++
+     /// # Safety
+     /// If `req.parent_popup` is `None`, `req.parent_xdg_surface` (when `Some`) must be a valid,
+-    /// live `xdg_surface*` belonging to `self.conn`.
++    /// live `xdg_surface*` belonging to `self.conn`, and `root.layer_surface` a live
++    /// `zwlr_layer_surface_v1*`.
+     #[allow(unsafe_code)]
+     #[doc(hidden)] pub unsafe fn open_popup(
+         &mut self,
+         req: RawOpenParams<'_>,
+-        parent_surface_id: Option<u32>,
++        root: RootParent,
+         surface_mode: SurfaceMode,
+     ) -> (
+         Result<OpenWireResult, PopupFallbackReason>,
+@@ -225,7 +248,7 @@ impl DisplayPopups {
+         // Drain pending seat removals / capability updates before choosing the grab seat.
+         let mut wakers = self.drain_pending();
+         // SAFETY: caller contract forwarded directly to `open_popup_inner`.
+-        let res = unsafe { self.open_popup_inner(req, parent_surface_id, surface_mode) };
++        let res = unsafe { self.open_popup_inner(req, root, surface_mode) };
+         wakers.extend(self.state.take_wakers_to_fire());
+         (res, wakers)
+     }
+@@ -236,14 +259,14 @@ impl DisplayPopups {
+     unsafe fn open_popup_inner(
+         &mut self,
+         req: RawOpenParams<'_>,
+-        parent_surface_id: Option<u32>,
++        root: RootParent,
+         surface_mode: SurfaceMode,
+     ) -> Result<OpenWireResult, PopupFallbackReason> {
+         if self.is_dead() {
+             return Err(PopupFallbackReason::BackendError);
+         }
+ 
+-        let (parent_xdg, effective_parent_geom, effective_root_surface_id) =
++        let (parent, effective_parent_geom, effective_root_surface_id) =
+             if let Some(parent_id) = req.parent_popup {
+                 let parent_key = WirePopupKey {
+                     host_id: req.key.host_id,
+@@ -260,10 +283,15 @@ impl DisplayPopups {
+                     .get(&parent_key)
+                     .ok_or(PopupFallbackReason::ParentPopupNotMapped)?;
+                 (
+-                    proxies.xdg_surface.clone(),
++                    ParentRole::Xdg(proxies.xdg_surface.clone()),
+                     Some(ParentGeometry::zero_origin(pw, ph)),
+                     inherited_root,
+                 )
++            } else if let Some(ptr) = root.layer_surface {
++                // SAFETY: guaranteed by `open_popup` caller contract.
++                let layer = unsafe { self.wrap_parent_layer_surface(ptr) }
++                    .ok_or(PopupFallbackReason::ParentNotAvailable)?;
++                (ParentRole::Layer(layer), req.parent_geometry, root.surface_id)
+             } else {
+                 let ptr = req
+                     .parent_xdg_surface
+@@ -271,7 +299,7 @@ impl DisplayPopups {
+                 // SAFETY: guaranteed by `open_popup` caller contract.
+                 let xdg = unsafe { self.wrap_parent_xdg_surface(ptr) }
+                     .ok_or(PopupFallbackReason::ParentNotAvailable)?;
+-                (xdg, req.parent_geometry, parent_surface_id)
++                (ParentRole::Xdg(xdg), req.parent_geometry, root.surface_id)
+             };
+ 
+         let version = self.wm_base.version();
+@@ -355,7 +383,15 @@ impl DisplayPopups {
+ 
+         let xdg_surface = self.wm_base.get_xdg_surface(&wl_surface, &qh, req.key);
+         let positioner = build_positioner(&self.wm_base, &self.queue.handle(), &params);
+-        let xdg_popup = xdg_surface.get_popup(Some(&parent_xdg), &positioner, &qh, req.key);
++        let xdg_popup = match &parent {
++            ParentRole::Xdg(xdg) => xdg_surface.get_popup(Some(xdg), &positioner, &qh, req.key),
++            ParentRole::Layer(layer) => {
++                // The layer surface becomes the parent before the grab and the first commit.
++                let popup = xdg_surface.get_popup(None, &positioner, &qh, req.key);
++                layer.get_popup(&popup);
++                popup
++            }
++        };
+         positioner.destroy();
+ 
+         // Explicit grab MUST precede the initial `wl_surface.commit()` (`invalid_grab`).
+@@ -519,6 +555,32 @@ impl DisplayPopups {
+         (watch, wakers)
+     }
+ 
++    /// Destroys every popup whose chain starts at the `wl_surface` `surface_id`, topmost first, and
++    /// reports each as done.
++    #[doc(hidden)] pub fn destroy_popups_of(
++        &mut self,
++        surface_id: u32,
++    ) -> (Option<DisplayQueueWatch>, Vec<Rc<dyn Fn()>>) {
++        let keys: Vec<WirePopupKey> = self
++            .creation_order
++            .iter()
++            .rev()
++            .copied()
++            .filter(|key| {
++                self.state.staged.get(key).is_some_and(|s| s.root_surface_id == Some(surface_id))
++            })
++            .collect();
++        let (mut watch, mut wakers) = (None, Vec::new());
++        for key in keys {
++            let done = WirePopupEvent::PopupDone { id: key.popup_id };
++            self.state.push_event(key.host_id, done);
++            let (stale, wake) = self.destroy_popup(key);
++            watch = watch.or(stale);
++            wakers.extend(wake);
++        }
++        (watch, wakers)
++    }
++
+     /// Destroys or abandons all live popups in reverse `creation_order` (dropping every
+     /// `gpu_surface` strictly before any pending frame callback or Wayland role/surface proxy).
+     fn drain_all_popups(&mut self, dead: bool) {
+diff --git a/crates/rune/Cargo.toml b/crates/rune/Cargo.toml
+index b032eec16..10da7d9b3 100644
+--- a/crates/rune/Cargo.toml
++++ b/crates/rune/Cargo.toml
+@@ -669,6 +669,10 @@ required-features = ["devtools"]
+ name = "runecap_viewer"
+ required-features = ["devtools"]
+ 
++[[example]]
++name = "panel_menu"
++required-features = ["desktop-shell"]
++
+ [[example]]
+ name = "popup_host"
+ required-features = ["desktop-shell"]
+diff --git a/crates/rune/examples/panel_menu.rs b/crates/rune/examples/panel_menu.rs
+new file mode 100644
+index 000000000..6d342f520
+--- /dev/null
++++ b/crates/rune/examples/panel_menu.rs
+@@ -0,0 +1,155 @@
++//! A panel whose menus are real popups: `PopupHost::bind_overlay`.
++//!
++//! The bar is a layer-shell overlay 36 points high. Its menus are `xdg_popup`s of that surface, so
++//! they are as tall as they need to be, take a grab from the press that opened them, close on a
++//! press anywhere else, and nest. Needs a compositor with `zwlr_layer_shell_v1` (sway, niri,
++//! Hyprland, KWin, Tuna) and a Vulkan driver.
++
++use rune::*;
++
++const BAR: f32 = 36.0;
++const ROW: f32 = 32.0;
++
++#[derive(Default)]
++struct Panel {
++    host: PopupHost,
++    menu: Option<(&'static str, PopupHandle)>,
++    submenu: Option<PopupHandle>,
++    status: String,
++}
++
++const MENUS: [(&str, f32, &[&str]); 2] = [
++    ("Apps", 8.0, &["Files", "Terminal", "Settings", "More", "Log Out"]),
++    ("Sound", 96.0, &["Speakers", "Headphones", "Mute"]),
++];
++
++fn menu_size(rows: usize) -> (f32, f32) {
++    (200.0, rows as f32 * ROW + 12.0)
++}
++
++fn menu_view(items: &'static [&'static str], sender: PopupActionSender) -> El {
++    let (w, h) = menu_size(items.len());
++    let mut list = col().size(w, h).padding(6.0).radius(12.0).fill(oklch(0.3, 0.01, 255.0));
++    for item in items {
++        let press = if *item == "More" {
++            sender.on_press("more")
++        } else {
++            sender.on_press_with_dismiss("pick", *item)
++        };
++        list = list.child(
++            row().w_full().h(ROW).px(10.0).items_center().radius(8.0)
++                .hover_fill(oklch(0.4, 0.02, 255.0))
++                .on_press(press)
++                .child(text(*item)),
++        );
++    }
++    list
++}
++
++impl Panel {
++    fn toggle(&mut self, name: &'static str) {
++        if let Some((open, handle)) = self.menu.take() {
++            self.submenu = None;
++            self.host.dismiss(handle.id(), PopupDismissReason::Programmatic);
++            if open == name {
++                return;
++            }
++        }
++        let Some((_, x, items)) = MENUS.iter().find(|m| m.0 == name) else { return };
++        let anchor = PopupAnchorRect::new(*x, 0.0, 80.0, BAR);
++        let spec = PopupSpec::new(PopupPlacement::below(anchor, menu_size(items.len()), 4.0))
++            .grab(PopupGrabPolicy::PreferGrab);
++        match self.host.open_interactive(&spec, |ctx| menu_view(items, ctx.sender())) {
++            PopupOutcome::Native(handle) => {
++                self.status = format!("{name} open, grab: {}", handle.grab_attached());
++                self.menu = Some((name, handle));
++            }
++            PopupOutcome::FallbackInWindow(reason) => self.status = format!("No popup: {reason:?}"),
++        }
++    }
++
++    fn open_submenu(&mut self) {
++        let Some((_, menu)) = self.menu else { return };
++        const MORE: &[&str] = &["Software", "Help"];
++        let row = PopupAnchorRect::new(0.0, 6.0 + 3.0 * ROW, 200.0, ROW);
++        let spec = PopupSpec::nested(menu.id(), PopupPlacement::right_of(row, menu_size(MORE.len()), 4.0))
++            .grab(PopupGrabPolicy::PreferGrab);
++        match self.host.open_interactive(&spec, |ctx| menu_view(MORE, ctx.sender())) {
++            PopupOutcome::Native(handle) => {
++                self.status = "Submenu open".into();
++                self.submenu = Some(handle);
++            }
++            PopupOutcome::FallbackInWindow(reason) => self.status = format!("No submenu: {reason:?}"),
++        }
++    }
++}
++
++fn poll(panel: &mut Panel, _: f64, tx: &mut Tx) -> bool {
++    let notes = panel.host.poll_events();
++    let actions = panel.host.drain_actions();
++    let _ = panel.host.schedule_retry_wake(tx);
++    let mut changed = false;
++    for action in actions {
++        changed = true;
++        match action.id() {
++            "more" => panel.open_submenu(),
++            _ => {
++                panel.status = format!("Picked {}", action.payload().unwrap_or(""));
++                if let Some((_, menu)) = panel.menu.take() {
++                    panel.host.dismiss(menu.id(), PopupDismissReason::Programmatic);
++                }
++            }
++        }
++    }
++    for note in notes {
++        if let PopupNotification::Dismissed { id, reason } = note {
++            changed = true;
++            if panel.submenu.is_some_and(|h| h.id() == id) {
++                panel.submenu = None;
++            }
++            if panel.menu.is_some_and(|(_, h)| h.id() == id) {
++                panel.menu = None;
++                if !panel.status.starts_with("Picked") {
++                    panel.status = format!("Closed: {reason:?}");
++                }
++            }
++        }
++    }
++    if changed {
++        eprintln!("panel: {}", panel.status);
++    }
++    changed
++}
++
++fn view(panel: &Panel, _: &mut Cx<Panel>) -> El {
++    let mut bar = row().w_full().h(BAR).px(8.0).gap(8.0).items_center().fill(oklch(0.2, 0.01, 255.0));
++    for (name, _, _) in MENUS {
++        let open = panel.menu.is_some_and(|(n, _)| n == name);
++        bar = bar.child(
++            row().size(80.0, 28.0).items_center().justify_center().radius(14.0)
++                .fill(if open { oklch(0.45, 0.02, 255.0) } else { oklch(0.2, 0.01, 255.0) })
++                .hover_fill(oklch(0.35, 0.02, 255.0))
++                .on_press(move |p: &mut Panel| p.toggle(name))
++                .child(text(name)),
++        );
++    }
++    bar.child(text(panel.status.clone()))
++}
++
++fn main() {
++    let app = AppSpec::new("Rune panel", (320.0, 200.0), || (), |(), _| el());
++    let mut app = App::new(app).windowless();
++    let spec = OverlaySpec::new("rune-panel", (640.0, BAR), view)
++        .edge(ScreenEdge::Top)
++        .margin(0.0)
++        .interactive(true)
++        .wayland_layer(WaylandLayer::Top)
++        .exclusive_zone(ExclusiveZone::Reserve(BAR as u32))
++        .span_edge(true)
++        .poll(poll);
++    let bar = app.overlay(spec, Panel::default());
++    let parent = bar.clone();
++    bar.update(move |panel: &mut Panel, _| panel.host.bind_overlay(&parent));
++    bar.show();
++    app.run();
++}
+diff --git a/crates/rune/src/platform/layer_shell/scale_tests.rs b/crates/rune/src/platform/layer_shell/scale_tests.rs
+index 913f3c2a1..1ffbf10cf 100644
+--- a/crates/rune/src/platform/layer_shell/scale_tests.rs
++++ b/crates/rune/src/platform/layer_shell/scale_tests.rs
+@@ -277,6 +277,12 @@ fn fractional_scale_150_and_180_sets_buffer_scale_one_and_viewport_destination_a
+     bar.apply_scale_and_size((1241.0, 40.0), SurfaceScale::Fractional(180));
+     bar.queue.flush().unwrap();
+     assert_eq!(bar.current_scale().buffer_size((1241.0, 40.0), 8192), (1862, 60));
++    // Popups read the bar's address, size and scale from here.
++    let popup_slot = crate::overlay::popup_parent::LayerPopupSlot::default();
++    bar.publish_popup_parent(popup_slot.clone());
++    let published = popup_slot.lock().unwrap().expect("a configured bar can hold popups");
++    assert_eq!((published.size, published.scale), ((1241.0, 40.0), 1.5));
++    assert_eq!((published.surface_id, published.press), (bar_surface_id, None));
+     log.wait_for(|ev| ev.contains(&WireEvent::SetDestination { viewport_id: bar_vp_id, width: 1241, height: 40 }));
+ 
+     // Compositor changes preferred_scale to 150 (1.25x) and resends preferred_buffer_scale(2).
+@@ -292,12 +298,15 @@ fn fractional_scale_150_and_180_sets_buffer_scale_one_and_viewport_destination_a
+     bar.apply_scale_and_size((1241.0, 80.0), SurfaceScale::Fractional(150));
+     bar.queue.flush().unwrap();
+     assert_eq!(bar.current_scale().buffer_size((1241.0, 80.0), 8192), (1551, 100));
++    let published = popup_slot.lock().unwrap().expect("still published");
++    assert_eq!((published.size, published.scale), ((1241.0, 80.0), 1.25));
+     log.wait_for(|ev| ev.contains(&WireEvent::SetDestination { viewport_id: bar_vp_id, width: 1241, height: 80 }));
+     let commits_after_apply = log.snapshot().iter().filter(|e| **e == WireEvent::SurfaceCommit { surface_id: bar_surface_id }).count();
+     assert_eq!(commits_before_apply, commits_after_apply, "apply_scale_and_size must not commit on its own");
+ 
+     drop(popout);
+     drop(bar);
++    assert_eq!(*popup_slot.lock().unwrap(), None, "a dropped bar must withdraw itself");
+     assert!(bar_frac_weak.upgrade().is_none(), "wp_fractional_scale_v1 ObjectData leaked");
+     assert!(bar_vp_weak.upgrade().is_none(), "wp_viewport ObjectData leaked");
+     for (name, weak) in &shared_weaks {
+diff --git a/crates/rune/src/popup/wayland_tests.rs b/crates/rune/src/popup/wayland_tests.rs
+index e9c0268e6..585b9d4f1 100644
+--- a/crates/rune/src/popup/wayland_tests.rs
++++ b/crates/rune/src/popup/wayland_tests.rs
+@@ -129,13 +129,16 @@ mod wire_tests {
+     use rune_wayland::protocol::wl_registry::{self, WlRegistry};
+     use rune_wayland::protocol::wl_surface::WlSurface;
+     use rune_wayland::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
++    use rune_wayland::wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{self, ZwlrLayerShellV1};
++    use rune_wayland::wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1};
+     use rune_wayland::xdg::shell::client::xdg_surface::{self, XdgSurface};
+     use rune_wayland::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+ 
+     use super::super::positioner::ParentGeometry;
+     use super::super::wire::{
+-        MAX_PENDING_EVENTS_PER_HOST, RawOpenParams, WireGrabRequest, WirePopupEvent, WirePopupKey,
+-        ack_configure, destroy_popup, drain_events, drain_pending_and_wake, open_raw,
++        MAX_PENDING_EVENTS_PER_HOST, RawOpenParams, RootParent, WireGrabRequest, WirePopupEvent, WirePopupKey,
++        ack_configure, destroy_popup, drain_events, drain_pending_and_wake, open_raw, open_raw_from,
++        parent_surface_gone,
+         register_display_thread, reposition, set_host_waker, shutdown,
+     };
+     use crate::platform::wayland::wire_test_support::{
+@@ -162,8 +165,16 @@ mod wire_tests {
+         fn event(_: &mut Self, _: &XdgSurface, _: xdg_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+     }
+ 
++    impl Dispatch<ZwlrLayerShellV1, ()> for HostState {
++        fn event(_: &mut Self, _: &ZwlrLayerShellV1, _: <ZwlrLayerShellV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
++    }
++    impl Dispatch<ZwlrLayerSurfaceV1, ()> for HostState {
++        fn event(_: &mut Self, _: &ZwlrLayerSurfaceV1, _: zwlr_layer_surface_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
++    }
++
+     #[derive(Clone, Debug, PartialEq, Eq)]
+     enum Op {
++        LayerGetPopup { layer: u32, popup: u32 },
+         GetPointer,
+         GetKeyboard,
+         Pong(u32),
+@@ -314,6 +325,8 @@ mod wire_tests {
+             let mut registries = Vec::<u32>::new();
+             let mut compositors = Vec::<u32>::new();
+             let mut wm_bases = Vec::<u32>::new();
++            let mut layer_shells = Vec::<u32>::new();
++            let mut layers = Vec::<u32>::new();
+             let mut seats = Vec::<u32>::new();
+             let mut surfaces = Vec::<u32>::new();
+             let mut positioners = Vec::<u32>::new();
+@@ -390,7 +403,7 @@ mod wire_tests {
+                 if sender == 1 && opcode == 1 && payload.len() >= 4 {
+                     let reg = u32_at(&payload, 0);
+                     registries.push(reg);
+-                    let mut globals = vec![(1u32, "wl_compositor", 6u32), (3, "wl_seat", 5)];
++                    let mut globals = vec![(1u32, "wl_compositor", 6u32), (3, "wl_seat", 5), (4, "zwlr_layer_shell_v1", 4)];
+                     if let Some(ver) = wm_base_version {
+                         globals.push((2, "xdg_wm_base", ver));
+                     }
+@@ -411,6 +424,7 @@ mod wire_tests {
+                         match name {
+                             1 => compositors.push(bound),
+                             2 => wm_bases.push(bound),
++                            4 => layer_shells.push(bound),
+                             3 => {
+                                 seats.push(bound);
+                                 let mut p = Vec::new();
+@@ -436,6 +450,10 @@ mod wire_tests {
+                         3 if payload.len() >= 4 => { op_tx.send(Op::Pong(u32_at(&payload, 0))).ok(); }
+                         _ => {}
+                     }
++                } else if layer_shells.contains(&sender) && opcode == 0 && payload.len() >= 4 {
++                    layers.push(u32_at(&payload, 0));
++                } else if layers.contains(&sender) && opcode == 5 && payload.len() >= 4 {
++                    op_tx.send(Op::LayerGetPopup { layer: sender, popup: u32_at(&payload, 0) }).ok();
+                 } else if positioners.contains(&sender) {
+                     match opcode {
+                         0 => { op_tx.send(Op::PositionerDestroy(sender)).ok(); }
+@@ -856,6 +874,104 @@ mod wire_tests {
+         Ok(())
+     }
+ 
++    /// A panel's menu: the popup has no `xdg_surface` parent, the layer surface adopts it before
++    /// the grab and the first commit, a submenu nests as usual, and both close, child first,
++    /// when the layer surface goes away.
++    #[test]
++    #[allow(unsafe_code)]
++    fn layer_surface_adopts_popup_before_grab_and_closes_its_chain() -> std::io::Result<()> {
++        shutdown();
++        let (client, server) = UnixStream::pair()?;
++        let mock = spawn_server(server, Some(5));
++        let (host, _, _) = HostGuard::with_parent(client, 5);
++        let ptr = host.display_ptr();
++        register_display_thread(ptr);
++        let (globals, qh) = (host._globals.as_ref().unwrap(), host._qh.as_ref().unwrap());
++        let shell = globals.bind::<ZwlrLayerShellV1, _, _>(qh, 1..=4, ()).expect("layer shell");
++        let bar = host._compositor.as_ref().unwrap().create_surface(qh, ());
++        let layer = shell.get_layer_surface(&bar, None, zwlr_layer_shell_v1::Layer::Top, "bar".into(), qh, ());
++        host.conn.flush().ok();
++        let (bar_id, layer_id) = (bar.id().protocol_id(), layer.id().protocol_id());
++        let root = RootParent {
++            surface_id: Some(bar_id),
++            layer_surface: NonNull::new(layer.id().as_ptr().cast()),
++        };
++
++        let menu = WirePopupKey { host_id: 30, popup_id: PopupId::from_raw(1) };
++        let submenu = WirePopupKey { host_id: 30, popup_id: PopupId::from_raw(2) };
++        // Taller than the 32-point bar it drops from.
++        let placement = PopupPlacement::below(PopupAnchorRect::new(8.0, 0.0, 80.0, 32.0), (200.0, 300.0), 0.0);
++        let request = |key, parent_popup, serial| RawOpenParams {
++            key,
++            parent_xdg_surface: None,
++            parent_geometry: Some(ParentGeometry::zero_origin(1280, 32)),
++            parent_popup,
++            placement: &placement,
++            scale_factor: 1.0,
++            grab: Some(WireGrabRequest { seat: 3, serial, required: true }),
++            passive: false,
++            shadow_insets: 0.0,
++        };
++        // SAFETY: `host` and `layer` are live on this owning thread; `shutdown()` runs before drop.
++        let opened = unsafe { open_raw_from(host.display_handle(), request(menu, None, 41), root) }
++            .expect("open from layer surface");
++        assert!(opened.grab_attached);
++        let ops = collect_until(&mock.op_rx, |op| matches!(op, Op::SurfaceCommit(_)));
++        let (xdg, popup) = ops
++            .iter()
++            .find_map(|op| match *op {
++                Op::GetPopup { xdg_surface, popup, parent: 0, .. } => Some((xdg_surface, popup)),
++                _ => None,
++            })
++            .expect("get_popup without an xdg parent");
++        let at = |want: Op| ops.iter().position(|op| *op == want).unwrap_or_else(|| panic!("{want:?} in {ops:?}"));
++        let adopted = at(Op::LayerGetPopup { layer: layer_id, popup });
++        let grabbed = at(Op::Grab { popup, serial: 41 });
++        assert!(adopted < grabbed && grabbed < ops.len() - 1, "{ops:?}");
++        assert!(ops.contains(&Op::PositionerAnchorRect(8, 0, 80, 32)));
++
++        mock.send(ServerCmd::ConfigurePopup { popup, xdg_surface: xdg, x: 8, y: 32, w: 200, h: 300, serial: 5 });
++        let mut events = Vec::new();
++        for _ in 0..5 {
++            host_read_once(&host.conn);
++            events.extend(drain_events(ptr, 30));
++            if !events.is_empty() {
++                break;
++            }
++        }
++        assert!(
++            matches!(events[..], [WirePopupEvent::Configured { x: 8, y: 32, width: 200, height: 300, .. }]),
++            "{events:?}"
++        );
++        ack_configure(ptr, menu, 5, 200.0, 300.0);
++
++        // SAFETY: as above; a nested popup takes its parent from the chain.
++        unsafe { open_raw_from(host.display_handle(), request(submenu, Some(menu.popup_id), 42), RootParent::default()) }
++            .expect("open submenu");
++        let ops = collect_until(&mock.op_rx, |op| matches!(op, Op::Grab { serial: 42, .. }));
++        assert!(ops.iter().any(|op| matches!(op, Op::GetPopup { parent, .. } if *parent == xdg)), "{ops:?}");
++        assert!(!ops.iter().any(|op| matches!(op, Op::LayerGetPopup { .. })), "{ops:?}");
++
++        // Another surface going away leaves the menu open.
++        parent_surface_gone(ptr, bar_id + 1000);
++        assert!(drain_events(ptr, 30).is_empty());
++        parent_surface_gone(ptr, bar_id);
++        let closed = drain_events(ptr, 30);
++        for id in [menu.popup_id, submenu.popup_id] {
++            assert!(closed.contains(&WirePopupEvent::PopupDone { id }), "{closed:?}");
++        }
++        let ops = collect_until(&mock.op_rx, |op| *op == Op::DestroyPopup(popup));
++        assert_eq!(ops.iter().filter(|op| matches!(op, Op::DestroyPopup(_))).count(), 2, "{ops:?}");
++
++        shutdown();
++        let violations = std::mem::take(&mut *mock.violations.lock().unwrap());
++        assert!(violations.is_empty(), "{violations:?}");
++        drop((layer, shell, bar));
++        drop(host);
++        mock.finish();
++        Ok(())
++    }
++
+     #[test]
+     #[allow(unsafe_code)]
+     fn xdg_shell_v2_reports_reposition_unsupported() -> std::io::Result<()> {
+-- 
+2.43.0
+

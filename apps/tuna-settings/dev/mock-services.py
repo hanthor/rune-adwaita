@@ -4,7 +4,7 @@
     dev/mock-services.py cargo run -p tuna-settings -- wifi
 
 Starts a private message bus that stands in for both the system and the session bus, with small
-imitations of NetworkManager, BlueZ and others from `services.json`. Property changes and the calls
+imitations of NetworkManager, BlueZ, UPower and others from `services.json`. Property changes and the calls
 in `METHODS` work; every call is printed. Nothing here touches the real system.
 """
 
@@ -30,6 +30,17 @@ BASE = f"""<node>
 </node>"""
 
 
+def split(kinds):
+    """The types written one after another: "a{sv}(ii)s" is a{sv}, (ii) and s."""
+    found, start, depth = [], 0, 0
+    for i, c in enumerate(kinds):
+        depth += (c in "({") - (c in ")}")
+        if depth == 0 and c != "a":
+            found.append(kinds[start : i + 1])
+            start = i + 1
+    return found
+
+
 def variant(spec):
     """["type", value] as a variant; dictionaries of variants hold specs themselves."""
     kind, value = spec
@@ -44,7 +55,7 @@ def variant(spec):
         if kind == "ay" and isinstance(value, str):
             return list(value.encode())
         if kind.startswith("("):
-            return tuple(value)
+            return tuple(inner(k, v) for k, v in zip(split(kind[1:-1]), value))
         return value
 
     return GLib.Variant(kind, inner(kind, value))

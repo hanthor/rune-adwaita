@@ -78,5 +78,122 @@
       "/ap/3": {"org.freedesktop.NetworkManager.AccessPoint": {"Ssid": ["ay", "Café"], "Strength": ["y", 45], "Frequency": ["u", 2437]}},
       "/ap/4": {"org.freedesktop.NetworkManager.AccessPoint": {"Ssid": ["ay", "Neighbours"], "Strength": ["y", 22], "RsnFlags": ["u", 1024], "Frequency": ["u", 5200]}}
     }
+  },
+  "org.gnome.Mutter.DisplayConfig": {
+    "methods": {
+      "org.gnome.Mutter.DisplayConfig": {
+        "GetCurrentState": {
+          "out": ["u", "a((ssss)a(siiddada{sv})a{sv})", "a(iiduba(ssss)a{sv})", "a{sv}"],
+          "answer": [
+            1,
+            [
+              [["eDP-1", "TUN", "Panel", "0"], [
+                ["1920x1200@60", 1920, 1200, 60.0, 1.0, [1.0, 1.25, 1.5, 2.0], {"is-current": ["b", true], "is-preferred": ["b", true]}],
+                ["1920x1080@60", 1920, 1080, 60.0, 1.0, [1.0, 1.25], {}]
+              ], {"display-name": ["s", "Built-in display"], "is-builtin": ["b", true]}],
+              [["DP-1", "DEL", "U2723", "1"], [
+                ["2560x1440@144", 2560, 1440, 144.0, 1.0, [1.0, 1.25, 1.5], {"is-current": ["b", true], "is-preferred": ["b", true]}],
+                ["2560x1440@60", 2560, 1440, 59.95, 1.0, [1.0, 1.25, 1.5], {}],
+                ["1920x1080@60", 1920, 1080, 60.0, 1.0, [1.0, 1.25], {}]
+              ], {"display-name": ["s", "Dell 27″"], "supported-color-modes": ["au", [0, 1]], "color-mode": ["u", 0]}]
+            ],
+            [
+              [0, 480, 1.25, 0, true, [["eDP-1", "TUN", "Panel", "0"]], {}],
+              [1536, 0, 1.0, 0, false, [["DP-1", "DEL", "U2723", "1"]], {}]
+            ],
+            {"layout-mode": ["u", 1]}
+          ]
+        },
+        "ApplyMonitorsConfig": {"in": ["u", "u", "a(iiduba(ssa{sv}))", "a{sv}"]}
+      }
+    },
+    "objects": {"/org/gnome/Mutter/DisplayConfig": {"org.gnome.Mutter.DisplayConfig": {}}}
+  },
+  "org.gnome.SettingsDaemon.Color": {
+    "methods": {
+      "org.gnome.SettingsDaemon.Color": {
+        "NightLightPreview": {"in": ["u"]}
+      }
+    },
+    "objects": {
+      "/org/gnome/SettingsDaemon/Color": {"org.gnome.SettingsDaemon.Color": {"NightLightActive": ["b", true], "DisabledUntilTomorrow": ["b", true], "Sunset": ["d", 17.25], "Sunrise": ["d", 7.9]}}
+    }
+  },
+  "org.freedesktop.UPower": {
+    "methods": {
+      "org.freedesktop.UPower": {
+        "EnumerateDevices": {"out": ["ao"], "answer": [["/org/freedesktop/UPower/devices/battery", "/org/freedesktop/UPower/devices/mouse"]]}
+      },
+      "org.freedesktop.UPower.Device": {
+        "EnableChargeThreshold": {"in": ["b"]}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/UPower": {"org.freedesktop.UPower": {"OnBattery": ["b", true]}},
+      "/org/freedesktop/UPower/devices/battery": {"org.freedesktop.UPower.Device": {"Type": ["u", 2], "PowerSupply": ["b", true], "IsPresent": ["b", true], "Percentage": ["d", 61.0], "State": ["u", 2], "TimeToEmpty": ["x", 7500], "ChargeThresholdSupported": ["b", true], "ChargeThresholdEnabled": ["b", false], "ChargeEndThreshold": ["u", 80]}},
+      "/org/freedesktop/UPower/devices/mouse": {"org.freedesktop.UPower.Device": {"Type": ["u", 5], "Model": ["s", "MX Master 3"], "Percentage": ["d", 80.0]}}
+    }
+  },
+  "org.freedesktop.UPower.PowerProfiles": {
+    "methods": {},
+    "objects": {
+      "/org/freedesktop/UPower/PowerProfiles": {"org.freedesktop.UPower.PowerProfiles": {"ActiveProfile": ["s", "balanced"], "PerformanceDegraded": ["s", ""], "Profiles": ["aa{sv}", [{"Profile": ["s", "power-saver"]}, {"Profile": ["s", "balanced"]}, {"Profile": ["s", "performance"]}]]}}
+    }
+  },
+  "org.freedesktop.hostname1": {
+    "methods": {
+      "org.freedesktop.hostname1": {
+        "SetPrettyHostname": {"in": ["s", "b"]},
+        "SetStaticHostname": {"in": ["s", "b"]}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/hostname1": {"org.freedesktop.hostname1": {"Hostname": ["s", "tuna"], "PrettyHostname": ["s", "Tuna Laptop"]}}
+    }
+  },
+  "org.freedesktop.locale1": {
+    "methods": {
+      "org.freedesktop.locale1": {
+        "SetLocale": {"in": ["as", "b"]}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/locale1": {"org.freedesktop.locale1": {"Locale": ["as", ["LANG=en_US.UTF-8"]]}}
+    }
+  },
+  "org.freedesktop.timedate1": {
+    "methods": {
+      "org.freedesktop.timedate1": {
+        "SetTimezone": {"in": ["s", "b"]},
+        "SetNTP": {"in": ["b", "b"]},
+        "SetTime": {"in": ["x", "b", "b"]}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/timedate1": {"org.freedesktop.timedate1": {"Timezone": ["s", "Europe/Paris"], "NTP": ["b", false], "CanNTP": ["b", true]}}
+    }
+  },
+  "org.freedesktop.Accounts": {
+    "methods": {
+      "org.freedesktop.Accounts": {
+        "ListCachedUsers": {"out": ["ao"], "answer": [["/org/freedesktop/Accounts/User0", "/org/freedesktop/Accounts/User1001"]]},
+        "CreateUser": {"in": ["s", "s", "i"], "out": ["o"], "answer": ["/org/freedesktop/Accounts/User1001"]},
+        "DeleteUser": {"in": ["x", "b"]}
+      },
+      "org.freedesktop.Accounts.User": {
+        "SetRealName": {"in": ["s"]},
+        "SetAutomaticLogin": {"in": ["b"]},
+        "SetAccountType": {"in": ["i"]},
+        "SetPassword": {"in": ["s", "s"]},
+        "SetPasswordMode": {"in": ["i"]},
+        "SetLanguage": {"in": ["s"]},
+        "SetFormatsLocale": {"in": ["s"]}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/Accounts": {"org.freedesktop.Accounts": {}},
+      "/org/freedesktop/Accounts/User0": {"org.freedesktop.Accounts.User": {"Uid": ["t", 0], "UserName": ["s", "ada"], "RealName": ["s", "Ada"], "AccountType": ["i", 1], "Language": ["s", "en_US.UTF-8"]}},
+      "/org/freedesktop/Accounts/User1001": {"org.freedesktop.Accounts.User": {"Uid": ["t", 1001], "UserName": ["s", "grace"], "RealName": ["s", "Grace"], "AccountType": ["i", 0], "PasswordMode": ["i", 1]}}
+    }
   }
 }

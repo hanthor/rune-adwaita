@@ -42,7 +42,22 @@ enum Objects {
     Managed(&'static str),
     /// One object, with one interface.
     One(&'static str, &'static str),
+    /// The same, of a service that stops while nobody needs it. What it said stays true.
+    Idle(&'static str, &'static str),
+    /// An object whose methods list others, each with the interface those have. Any signal of the
+    /// service's own means that they may have changed.
+    Listed(
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+    ),
+    /// An object whose state is what this method answers, until any signal of its own. The answer
+    /// is kept as the property [`ANSWER`].
+    Asked(&'static str, &'static str, &'static str),
 }
+
+/// The property a method's answer is kept in.
+pub const ANSWER: &str = "tuna.Answer";
 
 pub const NETWORK: Service = Service {
     name: "org.freedesktop.NetworkManager",
@@ -63,7 +78,66 @@ pub const RFKILL: Service = Service {
         "org.gnome.SettingsDaemon.Rfkill",
     ),
 };
-const SERVICES: [Service; 3] = [NETWORK, BLUEZ, RFKILL];
+/// Screens, from the compositor.
+pub const DISPLAYS: Service = Service {
+    name: "org.gnome.Mutter.DisplayConfig",
+    side: Side::Session,
+    objects: Objects::Asked(
+        "/org/gnome/Mutter/DisplayConfig",
+        "org.gnome.Mutter.DisplayConfig",
+        "GetCurrentState",
+    ),
+};
+/// Night Light, from the compositor or gnome-settings-daemon.
+pub const NIGHT_LIGHT: Service = Service {
+    name: "org.gnome.SettingsDaemon.Color",
+    side: Side::Session,
+    objects: Objects::One(
+        "/org/gnome/SettingsDaemon/Color",
+        "org.gnome.SettingsDaemon.Color",
+    ),
+};
+pub const UPOWER: Service = Service {
+    name: "org.freedesktop.UPower",
+    side: Side::System,
+    objects: Objects::Listed(
+        "/org/freedesktop/UPower",
+        "org.freedesktop.UPower",
+        &[("EnumerateDevices", "org.freedesktop.UPower.Device")],
+    ),
+};
+pub const PROFILES: Service = Service {
+    name: "org.freedesktop.UPower.PowerProfiles",
+    side: Side::System,
+    objects: Objects::One(
+        "/org/freedesktop/UPower/PowerProfiles",
+        "org.freedesktop.UPower.PowerProfiles",
+    ),
+};
+pub const HOSTNAME: Service = Service {
+    name: "org.freedesktop.hostname1",
+    side: Side::System,
+    objects: Objects::Idle("/org/freedesktop/hostname1", "org.freedesktop.hostname1"),
+};
+pub const LOCALE: Service = Service {
+    name: "org.freedesktop.locale1",
+    side: Side::System,
+    objects: Objects::Idle("/org/freedesktop/locale1", "org.freedesktop.locale1"),
+};
+pub const TIMEDATE: Service = Service {
+    name: "org.freedesktop.timedate1",
+    side: Side::System,
+    objects: Objects::Idle("/org/freedesktop/timedate1", "org.freedesktop.timedate1"),
+};
+pub const ACCOUNTS: Service = Service {
+    name: "org.freedesktop.Accounts",
+    side: Side::System,
+    objects: Objects::Listed(
+        "/org/freedesktop/Accounts",
+        "org.freedesktop.Accounts",
+        &[("ListCachedUsers", "org.freedesktop.Accounts.User")],
+    ),
+};
 
 const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 /// Not a real interface: NetworkManager only tells what is in a saved connection when asked, so
@@ -130,6 +204,8 @@ enum Link {
 /// The services' objects, as last heard, and the way to call them.
 pub struct Bus {
     services: HashMap<&'static str, BTreeMap<String, Interfaces>>,
+    /// The services being followed.
+    followed: Vec<&'static str>,
     link: Link,
 }
 
@@ -137,6 +213,8 @@ pub struct Bus {
 enum Change {
     /// All its objects; none when it stopped.
     All(BTreeMap<String, Interfaces>),
+    /// Which objects there still are.
+    Only(Vec<String>),
     Added(String, Interfaces),
     Removed(String, Vec<String>),
     Properties(String, String, Props, Vec<String>),
@@ -162,31 +240,48 @@ impl Change {
 }
 
 impl Bus {
-    /// Follows the services.
+    /// The system's services. None is followed yet.
     pub fn system(handle: Handle<Tuna>) -> Self {
         let context = glib::MainContext::new();
-        let (to, on) = (handle.clone(), context.clone());
+        let on = context.clone();
         // Without the thread, every service looks stopped.
         let _ = std::thread::Builder::new()
             .name("bus".into())
             .spawn(move || {
-                let _ = on.with_thread_default(|| {
-                    let watched = SERVICES.map(|s| {
-                        let bus = connection(s.side)?;
-                        if s == BLUEZ
-                            && let Err(e) = crate::agent::serve(&bus, &to)
-                        {
-                            eprintln!("tuna-settings: can't answer Bluetooth: {e}");
-                        }
-                        Some(follow(&bus, s, &to))
-                    });
-                    glib::MainLoop::new(Some(&on), false).run();
-                    drop(watched);
-                });
+                let _ = on.with_thread_default(|| glib::MainLoop::new(Some(&on), false).run());
             });
         Self {
             services: HashMap::new(),
+            followed: Vec::new(),
             link: Link::Live { handle, context },
+        }
+    }
+
+    /// Keeps what these services say from now on.
+    pub fn follow(&mut self, services: &[Service]) {
+        for &service in services {
+            if self.followed.contains(&service.name) {
+                continue;
+            }
+            self.followed.push(service.name);
+            #[cfg_attr(not(test), expect(irrefutable_let_patterns))]
+            if let Link::Live { handle, context } = &self.link {
+                let (handle, on) = (handle.clone(), context.clone());
+                context.invoke(move || {
+                    let _ = on.with_thread_default(|| {
+                        let Some(bus) = connection(service.side) else {
+                            return;
+                        };
+                        if service == BLUEZ
+                            && let Err(e) = crate::agent::serve(&bus, &handle)
+                        {
+                            eprintln!("tuna-settings: can't answer Bluetooth: {e}");
+                        }
+                        // For as long as the app runs.
+                        std::mem::forget(follow(&bus, service, &handle));
+                    });
+                });
+            }
         }
     }
 
@@ -195,6 +290,7 @@ impl Bus {
     pub fn fake() -> Self {
         Self {
             services: HashMap::new(),
+            followed: Vec::new(),
             link: Link::Fake(RefCell::default()),
         }
     }
@@ -226,6 +322,7 @@ impl Bus {
         let objects = self.services.entry(service.name).or_default();
         match change {
             Change::All(all) => *objects = all,
+            Change::Only(paths) => objects.retain(|path, _| paths.contains(path)),
             Change::Added(path, interfaces) => {
                 objects.entry(path).or_default().extend(interfaces);
             }
@@ -301,6 +398,22 @@ impl Bus {
         }
     }
 
+    /// Runs `job` on a thread of its own and passes its result to `then`. Tests skip it.
+    pub fn background<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
+        then: impl FnOnce(&mut Tuna, T, &mut Event<'_>) + Send + 'static,
+    ) {
+        #[cfg_attr(not(test), expect(irrefutable_let_patterns))]
+        if let Link::Live { handle, .. } = &self.link {
+            let handle = handle.clone();
+            std::thread::spawn(move || {
+                let done = job();
+                handle.update(move |tuna, ev| then(tuna, done, ev));
+            });
+        }
+    }
+
     /// Answers what the Bluetooth agent was asked; none refuses.
     pub fn answer(&self, answer: Option<Option<Variant>>) {
         #[cfg_attr(not(test), expect(irrefutable_let_patterns))]
@@ -338,6 +451,11 @@ impl Object<'_> {
             }
         }
         all
+    }
+
+    /// A property as it is.
+    pub fn raw(&self, property: &str) -> Option<&Variant> {
+        self.props.get(property)
     }
 
     /// A property, if it is there and of this type.
@@ -455,73 +573,160 @@ fn follow(
             }
         });
     };
-    let subscribe = |interface: &str, signal: &str| {
+    let fetch = {
         let tell = tell.clone();
+        move |bus: &gio::DBusConnection| fetch(bus, service, &tell)
+    };
+    let subscribe = |interface: Option<&str>, signal: Option<&str>, f: Box<Heard>| {
+        let flags = gio::DBusSignalFlags::NONE;
         bus.subscribe_to_signal(
             Some(service.name),
-            Some(interface),
-            Some(signal),
+            interface,
+            signal,
             None,
             None,
-            gio::DBusSignalFlags::NONE,
+            flags,
             move |s| {
-                if let Some(change) = read(s.object_path, s.signal_name, s.parameters) {
-                    tell(change);
-                }
+                f(s.object_path, s.interface_name, s.signal_name, s.parameters);
             },
         )
     };
-    let signals = [
-        subscribe(MANAGER, "InterfacesAdded"),
-        subscribe(MANAGER, "InterfacesRemoved"),
-        subscribe(PROPERTIES, "PropertiesChanged"),
-        subscribe(CONNECTION, "Updated"),
-    ];
-    let gone = tell.clone();
+    let known = |interface, signal| {
+        let tell = tell.clone();
+        let heard = move |path: &str, _: &str, signal: &str, args: &Variant| {
+            if let Some(change) = read(path, signal, args) {
+                tell(change);
+            }
+        };
+        subscribe(Some(interface), Some(signal), Box::new(heard))
+    };
+    let mut signals = vec![known(PROPERTIES, "PropertiesChanged")];
+    match service.objects {
+        Objects::Managed(_) => signals.extend([
+            known(MANAGER, "InterfacesAdded"),
+            known(MANAGER, "InterfacesRemoved"),
+            known(CONNECTION, "Updated"),
+        ]),
+        Objects::Listed(..) | Objects::Asked(..) => {
+            let (bus, fetch) = (bus.clone(), fetch.clone());
+            let heard = move |_: &str, interface: &str, _: &str, _: &Variant| {
+                if interface != PROPERTIES {
+                    fetch(&bus);
+                }
+            };
+            signals.push(subscribe(None, None, Box::new(heard)));
+        }
+        Objects::One(..) | Objects::Idle(..) => {}
+    }
+    let idles = matches!(service.objects, Objects::Idle(..));
     let name = gio::bus_watch_name_on_connection(
         bus,
         service.name,
-        gio::BusNameWatcherFlags::NONE,
-        move |bus, _, _| {
-            let tell = tell.clone();
-            match service.objects {
-                Objects::Managed(root) => {
-                    ask(
-                        &bus,
-                        service,
-                        root,
-                        MANAGER,
-                        "GetManagedObjects",
-                        None,
-                        move |all| {
-                            if let Some(all) = all.try_child_value(0) {
-                                tell(Change::All(objects(&all)));
-                            }
-                        },
-                    );
-                }
-                Objects::One(path, interface) => {
-                    let args = (interface,).to_variant();
-                    ask(
-                        &bus,
-                        service,
-                        path,
-                        PROPERTIES,
-                        "GetAll",
-                        Some(&args),
-                        move |props| {
-                            if let Some((props,)) = props.get::<(Props,)>() {
-                                let object = [(interface.to_owned(), props)].into();
-                                tell(Change::All([(path.to_owned(), object)].into()));
-                            }
-                        },
-                    );
-                }
+        gio::BusNameWatcherFlags::AUTO_START,
+        move |bus, _, _| fetch(&bus),
+        move |_, _| {
+            if !idles {
+                tell(Change::All(BTreeMap::new()));
             }
         },
-        move |_, _| gone(Change::All(BTreeMap::new())),
     );
     (signals, name)
+}
+
+type Heard = dyn Fn(&str, &str, &str, &Variant);
+
+/// Asks for all of a service's objects.
+fn fetch(bus: &gio::DBusConnection, service: Service, tell: &(impl Fn(Change) + Clone + 'static)) {
+    let tell = tell.clone();
+    let one = |path: &str, interface: &'static str, then: Box<dyn FnOnce(Props)>| {
+        let args = (interface,).to_variant();
+        ask(
+            bus,
+            service,
+            path,
+            PROPERTIES,
+            "GetAll",
+            Some(&args),
+            move |props| {
+                if let Some((props,)) = props.get::<(Props,)>() {
+                    then(props);
+                }
+            },
+        );
+    };
+    match service.objects {
+        Objects::Managed(root) => {
+            ask(
+                bus,
+                service,
+                root,
+                MANAGER,
+                "GetManagedObjects",
+                None,
+                move |all| {
+                    if let Some(all) = all.try_child_value(0) {
+                        tell(Change::All(objects(&all)));
+                    }
+                },
+            );
+        }
+        Objects::One(path, interface) | Objects::Idle(path, interface) => {
+            let then = move |props| {
+                let object = [(interface.to_owned(), props)].into();
+                tell(Change::All([(path.to_owned(), object)].into()));
+            };
+            one(path, interface, Box::new(then));
+        }
+        Objects::Asked(path, interface, method) => {
+            ask(bus, service, path, interface, method, None, move |answer| {
+                let props = [(ANSWER.to_owned(), answer)].into();
+                let object = [(interface.to_owned(), props)].into();
+                tell(Change::All([(path.to_owned(), object)].into()));
+            });
+        }
+        Objects::Listed(root, interface, lists) => {
+            let add = |path: String, interface: &'static str| {
+                let tell = tell.clone();
+                Box::new(move |props| {
+                    tell(Change::Added(path, [(interface.to_owned(), props)].into()));
+                })
+            };
+            one(root, interface, add(root.into(), interface));
+            let all = std::rc::Rc::new(std::cell::RefCell::new((
+                lists.len(),
+                vec![root.to_owned()],
+            )));
+            for &(method, item) in lists {
+                let (on, tell, all) = (bus.clone(), tell.clone(), all.clone());
+                ask(bus, service, root, interface, method, None, move |answer| {
+                    let paths: Option<(Vec<glib::variant::ObjectPath>,)> = answer.get();
+                    for path in paths.into_iter().flat_map(|p| p.0) {
+                        let (at, tell) = (path.as_str().to_owned(), tell.clone());
+                        all.borrow_mut().1.push(at.clone());
+                        let args = (item,).to_variant();
+                        ask(
+                            &on,
+                            service,
+                            path.as_str(),
+                            PROPERTIES,
+                            "GetAll",
+                            Some(&args),
+                            move |props| {
+                                if let Some((props,)) = props.get::<(Props,)>() {
+                                    tell(Change::Added(at, [(item.to_owned(), props)].into()));
+                                }
+                            },
+                        );
+                    }
+                    let mut all = all.borrow_mut();
+                    all.0 -= 1;
+                    if all.0 == 0 {
+                        tell(Change::Only(std::mem::take(&mut all.1)));
+                    }
+                });
+            }
+        }
+    }
 }
 
 /// Fetches what is in a saved connection.

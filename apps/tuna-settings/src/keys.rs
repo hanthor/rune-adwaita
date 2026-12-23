@@ -142,6 +142,13 @@ keys! {
         TECHNICAL_REPORTS "report-technical-problems"
     }
     location "org.gnome.system.location" { ENABLED "enabled" }
+    night_light "org.gnome.settings-daemon.plugins.color" {
+        ENABLED "night-light-enabled"
+        AUTOMATIC "night-light-schedule-automatic"
+        FROM "night-light-schedule-from"
+        TO "night-light-schedule-to"
+        TEMPERATURE "night-light-temperature"
+    }
     datetime "org.gnome.desktop.datetime" { AUTOMATIC_ZONE "automatic-timezone" }
     calendar "org.gnome.desktop.calendar" { WEEK_NUMBERS "show-weekdate" }
 
@@ -247,6 +254,7 @@ keys! {
     updates "org.tuna.shell.updates" {
         ENABLED "enabled"
         INTERVAL "check-interval"
+        SOURCES "sources"
     }
     brightness "org.tuna.shell.brightness" { FLOOR "floor" }
     quick_settings "org.tuna.shell.quick-settings" {
