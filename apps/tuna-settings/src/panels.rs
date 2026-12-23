@@ -101,11 +101,24 @@ pub const SECTIONS: &[&[Panel]] = &[
             "Night Light",
             displays::night_light,
         ),
-        gnome(
+        page(
             "sound",
             "Sound",
             "audio-speakers-symbolic",
-            "speakers, microphones and volume",
+            crate::sound::panel,
+        ),
+        sub(
+            "sound",
+            "volume-levels",
+            "Volume Levels",
+            crate::sound::levels,
+        ),
+        sub("sound", "alert-sound", "Alert Sound", crate::sound::alerts),
+        sub(
+            "sound",
+            "sound-menu",
+            "Devices in Quick Settings",
+            crate::sound::menu,
         ),
         page("power", "Power", "battery-good-symbolic", power_page),
         page("windows", "Multitasking", "focus-windows-symbolic", windows),

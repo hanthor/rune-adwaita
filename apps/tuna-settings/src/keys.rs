@@ -49,6 +49,15 @@ keys! {
         DYNAMIC_WORKSPACES "dynamic-workspaces"
         PRIMARY_ONLY "workspaces-only-on-primary"
     }
+    sound "org.gnome.desktop.sound" {
+        EVENTS "event-sounds"
+        THEME "theme-name"
+        LOUDER "allow-volume-above-100-percent"
+    }
+    audio_devices "org.tuna.shell.audio-devices" {
+        HIDDEN "excluded-output-names"
+        NAMES "output-names-map"
+    }
     wm_preferences "org.gnome.desktop.wm.preferences" {
         WORKSPACES "num-workspaces"
         AUDIBLE_BELL "audible-bell"

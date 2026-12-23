@@ -13,6 +13,7 @@ mod network;
 mod panels;
 mod picker;
 mod proxy;
+mod sound;
 mod system;
 mod users;
 
@@ -31,6 +32,7 @@ pub struct Tuna {
     bluetooth: bluetooth::State,
     displays: displays::State,
     network: network::State,
+    sound: sound::State,
     system: system::State,
     users: users::State,
     /// The open list to pick from, over any other dialog.
@@ -47,6 +49,7 @@ impl Tuna {
             bluetooth: bluetooth::State::default(),
             displays: displays::State::default(),
             network: network::State::default(),
+            sound: sound::State::default(),
             system: system::State::default(),
             users: users::State::default(),
             picker: None,
@@ -74,6 +77,7 @@ impl Tuna {
                 self.bus.follow(&[BLUEZ, RFKILL]);
                 bluetooth::scan(self, true);
             }
+            "sound" | "volume-levels" | "sound-menu" => sound::enter(self),
             "display" | "night-light" => self.bus.follow(&[DISPLAYS, NIGHT_LIGHT]),
             "power" => self.bus.follow(&[UPOWER, PROFILES]),
             "region" => {
@@ -91,10 +95,11 @@ impl Tuna {
         }
     }
 
-    fn leave(&self) {
+    fn leave(&mut self) {
         if self.panel.id == "bluetooth" {
             bluetooth::scan(self, false);
         }
+        sound::leave(self);
     }
 
     /// Changes a setting, and says so if it couldn't.
@@ -196,6 +201,7 @@ impl App for Tuna {
             .dialog(bluetooth::dialog(self))
             .dialog(network::dialog(self))
             .dialog(users::dialog(self))
+            .dialog(sound::dialog(self))
             .dialog(picker::dialog(self))
             .alert(
                 bluetooth::question(self)
@@ -498,6 +504,20 @@ mod tests {
                 .map(|a| a.print(false).to_string()),
             Some("(4242, false)".into())
         );
+    }
+
+    #[test]
+    fn sound_is_set() {
+        let mut t = start("sound");
+        t.act(|t, _| crate::sound::sample(t));
+        assert!(t.reads("Speakers – Built-in") && t.reads("No Input Devices"));
+        t.click("output-mute");
+        let ran = t.app().bus.ran();
+        assert!(ran[0][4].contains("\"mute\":true"), "{ran:?}");
+        t.click("test-speakers");
+        assert!(t.has("test-FL") && t.has("test-FR"));
+        t.act(|t, ev| t.open("volume-levels", ev));
+        assert!(t.reads("Music"));
     }
 
     #[test]

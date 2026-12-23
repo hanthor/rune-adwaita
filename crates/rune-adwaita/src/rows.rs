@@ -602,6 +602,7 @@ pub struct SliderRow<A> {
     range: (f64, f64),
     step: f64,
     ends: Option<(String, String)>,
+    suffixes: Vec<Box<dyn Widget<A>>>,
     on_change: Callback<A, f64>,
 }
 common!(SliderRow);
@@ -615,6 +616,7 @@ impl<A: App> SliderRow<A> {
             range: (min, max.max(min)),
             step: 0.0,
             ends: None,
+            suffixes: Vec::new(),
             on_change: Rc::new(|_, _, _| {}),
         }
     }
@@ -634,6 +636,12 @@ impl<A: App> SliderRow<A> {
     /// Words for the two ends, such as "Slow" and "Fast".
     pub fn ends(mut self, low: impl Into<String>, high: impl Into<String>) -> Self {
         self.ends = Some((low.into(), high.into()));
+        self
+    }
+
+    /// Adds a widget after the slider.
+    pub fn suffix(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.suffixes.push(Box::new(widget));
         self
     }
 
@@ -668,6 +676,9 @@ impl<A: App> Row<A> for SliderRow<A> {
             Some((low, high)) => slider.child(end(low)).child(bar).child(end(high)),
             None => slider.child(bar),
         };
+        for suffix in self.suffixes {
+            slider = slider.child(suffix.build(b));
+        }
         // Beside the title when there is room, under it when not.
         let e = if b.width < 450.0 {
             let title = self.base.layout(b).px(0.0).min_h(0.0);

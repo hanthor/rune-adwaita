@@ -13,7 +13,7 @@
 //! insensitive, so the same app runs on systems that lack some of what it configures.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use gio::glib::{self, Variant, VariantTy, prelude::*};
@@ -186,6 +186,16 @@ impl Settings {
 
     /// Stores a list of strings.
     pub fn set_strings(&self, key: Key, value: &[String]) -> bool {
+        self.set(key, &value.to_variant())
+    }
+
+    /// Pairs of strings; empty when it is missing.
+    pub fn map(&self, key: Key) -> BTreeMap<String, String> {
+        self.value(key).and_then(|v| v.get()).unwrap_or_default()
+    }
+
+    /// Stores pairs of strings.
+    pub fn set_map(&self, key: Key, value: &BTreeMap<String, String>) -> bool {
         self.set(key, &value.to_variant())
     }
 

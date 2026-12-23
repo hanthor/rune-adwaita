@@ -8,12 +8,12 @@
 #[cfg(test)]
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::mpsc;
 
+use crate::Tuna;
 use adw::Event;
 use adw::prelude::Handle;
 use gio::glib::{self, Variant, prelude::*};
-
-use crate::Tuna;
 
 type Props = HashMap<String, Variant>;
 type Interfaces = HashMap<String, Props>;
@@ -196,9 +196,38 @@ enum Link {
     Live {
         handle: Handle<Tuna>,
         context: glib::MainContext,
+        commands: mpsc::Sender<Vec<String>>,
     },
     #[cfg(test)]
-    Fake(RefCell<Vec<Call>>),
+    Fake(RefCell<Vec<Call>>, RefCell<Vec<Vec<String>>>),
+}
+
+/// Runs commands one after another. Of those that wait and only differ in their last word, such
+/// as a slider's values, the newest is enough.
+fn run_all(commands: mpsc::Receiver<Vec<String>>) {
+    while let Ok(first) = commands.recv() {
+        let mut waiting = vec![first];
+        for new in commands.try_iter() {
+            let words = new.len().saturating_sub(1);
+            let same = |old: &Vec<String>| old.len() == new.len() && old[..words] == new[..words];
+            match waiting.last_mut() {
+                Some(old) if new.len() > 3 && same(old) => *old = new,
+                _ => waiting.push(new),
+            }
+        }
+        for command in waiting {
+            let run = std::process::Command::new(&command[0])
+                .args(&command[1..])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .status();
+            match run {
+                Ok(status) if status.success() => {}
+                Ok(status) => eprintln!("tuna-settings: {command:?}: {status}"),
+                Err(e) => eprintln!("tuna-settings: {command:?}: {e}"),
+            }
+        }
+    }
 }
 
 /// The services' objects, as last heard, and the way to call them.
@@ -250,10 +279,16 @@ impl Bus {
             .spawn(move || {
                 let _ = on.with_thread_default(|| glib::MainLoop::new(Some(&on), false).run());
             });
+        let (commands, waiting) = mpsc::channel();
+        std::thread::spawn(move || run_all(waiting));
         Self {
             services: HashMap::new(),
             followed: Vec::new(),
-            link: Link::Live { handle, context },
+            link: Link::Live {
+                handle,
+                context,
+                commands,
+            },
         }
     }
 
@@ -265,7 +300,10 @@ impl Bus {
             }
             self.followed.push(service.name);
             #[cfg_attr(not(test), expect(irrefutable_let_patterns))]
-            if let Link::Live { handle, context } = &self.link {
+            if let Link::Live {
+                handle, context, ..
+            } = &self.link
+            {
                 let (handle, on) = (handle.clone(), context.clone());
                 context.invoke(move || {
                     let _ = on.with_thread_default(|| {
@@ -291,7 +329,7 @@ impl Bus {
         Self {
             services: HashMap::new(),
             followed: Vec::new(),
-            link: Link::Fake(RefCell::default()),
+            link: Link::Fake(RefCell::default(), RefCell::default()),
         }
     }
 
@@ -313,7 +351,7 @@ impl Bus {
     #[cfg(test)]
     pub fn calls(&self) -> Vec<Call> {
         match &self.link {
-            Link::Fake(calls) => calls.take(),
+            Link::Fake(calls, _) => calls.take(),
             Link::Live { .. } => Vec::new(),
         }
     }
@@ -390,11 +428,42 @@ impl Bus {
     ) {
         match &self.link {
             #[cfg(test)]
-            Link::Fake(calls) => calls.borrow_mut().push(call),
-            Link::Live { handle, context } => {
+            Link::Fake(calls, _) => calls.borrow_mut().push(call),
+            Link::Live {
+                handle, context, ..
+            } => {
                 let (handle, then) = (handle.clone(), Box::new(then) as Then);
                 context.invoke(move || send(call, handle, then));
             }
+        }
+    }
+
+    /// Reaches the app from other threads; none in tests.
+    pub fn handle(&self) -> Option<Handle<Tuna>> {
+        match &self.link {
+            Link::Live { handle, .. } => Some(handle.clone()),
+            #[cfg(test)]
+            Link::Fake(..) => None,
+        }
+    }
+
+    /// Runs a program, after those before it.
+    pub fn run(&self, command: Vec<String>) {
+        match &self.link {
+            Link::Live { commands, .. } => {
+                let _ = commands.send(command);
+            }
+            #[cfg(test)]
+            Link::Fake(_, ran) => ran.borrow_mut().push(command),
+        }
+    }
+
+    /// The programs run since the last time this was asked.
+    #[cfg(test)]
+    pub fn ran(&self) -> Vec<Vec<String>> {
+        match &self.link {
+            Link::Fake(_, ran) => ran.take(),
+            Link::Live { .. } => Vec::new(),
         }
     }
 
