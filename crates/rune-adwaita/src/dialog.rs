@@ -112,7 +112,7 @@ impl<A: App> AlertDialog<A> {
             .open(true)
             .label(self.heading)
             .description(self.body)
-            .scrim(el().fill(Color::BLACK.alpha(0.32)))
+            .scrim(el().fill(s.scrim()))
             .content(panel)
             .on_close_tx(move |shell: &mut Shell<A>, tx| {
                 shell.event(tx, |app, ev| on_response(app, "close".into(), ev));
@@ -193,7 +193,7 @@ impl<A: App> Dialog<A> {
             .size(34.0, 34.0)
             .radius(17.0)
             .center();
-        let x = x.role("button").label("Close").focusable(true);
+        let x = x.role("button").label("Close");
         let x = x.hover(s.tint(0.05)).press(s.tint(0.15));
         let circle = row()
             .size(24.0, 24.0)
@@ -245,7 +245,7 @@ impl<A: App> Dialog<A> {
         rune_headless::Dialog::new(format!("dialog-{}", self.title))
             .open(true)
             .label(self.title)
-            .scrim(el().fill(Color::BLACK.alpha(0.32)))
+            .scrim(el().fill(s.scrim()))
             .layer_box(layer)
             .content(panel)
             .on_close_tx(b.press(move |app, ev| close(app, ev)))

@@ -364,6 +364,34 @@ pub const SECTIONS: &[&[Panel]] = &[
     ],
 ];
 
+/// The pages that only Tuna Desktop has.
+pub const TUNA: &[&str] = &[
+    "scrolling",
+    "window-rules",
+    "animations",
+    "dock",
+    "dock-behavior",
+    "top-bar",
+    "blur",
+    "blur-popups",
+    "blur-apps",
+    "extensions",
+    "clipboard",
+    "app-access",
+    "updates",
+];
+
+/// The icon GNOME Settings lists an inner page with when searching.
+pub fn own_icon(panel: &Panel) -> Option<&'static str> {
+    Some(match panel.id {
+        "about" => "org.gnome.Settings-about-symbolic",
+        "datetime" => "org.gnome.Settings-time-symbolic",
+        "region" => "org.gnome.Settings-region-symbolic",
+        "users" => "org.gnome.Settings-users-symbolic",
+        _ => return None,
+    })
+}
+
 /// The panel in the sidebar that a page is inside.
 pub fn root(panel: &'static Panel) -> &'static Panel {
     panel.parent.and_then(find).map_or(panel, root)

@@ -158,6 +158,13 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let status = |icon: &str, title: &str, about: &str| {
         Page::status("Bluetooth", StatusPage::new(icon, title).description(about))
     };
+    let hardware = rfkill.is_some_and(|r| r.bool("BluetoothHardwareAirplaneMode"));
+    if !hardware && crate::network::grounded(&t.bus) {
+        let status = StatusPage::new("airplane-mode-symbolic", "Airplane Mode is On")
+            .description("Bluetooth is disabled when airplane mode is on")
+            .button(crate::network::airplane_off("bluetooth-airplane"));
+        return Page::status("Bluetooth", status).header_end(power(false).enabled(false));
+    }
     let Some(adapter) = adapter(&t.bus) else {
         // Some computers unplug the adapter while it is switched off.
         if rfkill
@@ -171,7 +178,7 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             "Plug in a dongle to use Bluetooth",
         );
     };
-    if rfkill.is_some_and(|r| r.bool("BluetoothHardwareAirplaneMode")) {
+    if hardware {
         return status(
             "airplane-mode-symbolic",
             "Hardware Airplane Mode is On",

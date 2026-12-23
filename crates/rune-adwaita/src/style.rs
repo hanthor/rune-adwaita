@@ -291,6 +291,11 @@ impl Style {
         self.tint(if self.prefs.high_contrast { 0.5 } else { 0.15 })
     }
 
+    /// What dims a window under a dialog.
+    pub(crate) fn scrim(&self) -> Color {
+        Color::srgb(0x000006).alpha(if self.prefs.dark { 0.5 } else { 0.14 })
+    }
+
     /// Lines between rows.
     pub fn separator(&self) -> Color {
         if self.prefs.high_contrast {
@@ -298,6 +303,12 @@ impl Style {
         } else {
             self.card_shade
         }
+    }
+
+    /// Shows the focus of the field `key` around `e`, the frame it is in.
+    pub(crate) fn field_ring(&self, e: El, key: &str) -> El {
+        e.focus_ring_for(key, 2.0, -2.0, self.focus())
+            .focus_ring_always()
     }
 
     /// Focus outline.

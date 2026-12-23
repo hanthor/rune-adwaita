@@ -19,9 +19,10 @@ pub fn page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let s = &t.settings;
     let mode = s.string(proxy::MODE);
     let on = mode == "auto" || mode == "manual";
-    let page = page.group(
-        PreferencesGroup::new()
-            .row(
+    let manual = mode == "manual";
+    let page = page
+        .group(
+            PreferencesGroup::new().row(
                 SwitchRow::new("proxy-on", "Network Proxy")
                     .visible(s.has(proxy::MODE))
                     .enabled(s.is_writable(proxy::MODE))
@@ -36,27 +37,33 @@ pub fn page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                         };
                         t.set(ev, |s| s.set_string(proxy::MODE, mode));
                     }),
-            )
-            .row(
+            ),
+        )
+        .group(
+            PreferencesGroup::new().enabled(on).row(
                 ComboRow::new(
                     id(proxy::MODE),
                     "Configuration",
                     [("auto", "Automatic"), ("manual", "Manual")],
                 )
                 .bind(s, proxy::MODE)
-                .visible(on),
+                .selected(if manual { "manual" } else { "auto" }),
             ),
-    );
-    match mode.as_str() {
-        "auto" => page.group(
+        );
+    match manual {
+        false => page.group(
             PreferencesGroup::new()
-                .description(
-                    "Web Proxy Autodiscovery is used when a Configuration URL is not provided. \
-                     This is not recommended for untrusted public networks.",
-                )
-                .row(EntryRow::new(id(proxy::URL), "Configuration URL").bind(s, proxy::URL)),
+                .enabled(on)
+                .row(EntryRow::new(id(proxy::URL), "Configuration URL").bind(s, proxy::URL))
+                .widget(vbox(0.0).margin(0.0, 6.0).child(
+                    Label::new(
+                        "Web Proxy Autodiscovery is used when a Configuration URL is not provided. \
+                         This is not recommended for untrusted public networks.",
+                    )
+                    .dimmed(),
+                )),
         ),
-        "manual" => {
+        true => {
             let servers = [
                 ("HTTP Proxy", proxy_http::HOST, proxy_http::PORT),
                 ("HTTPS Proxy", proxy_https::HOST, proxy_https::PORT),
@@ -85,6 +92,5 @@ pub fn page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 ),
             )
         }
-        _ => page,
     }
 }

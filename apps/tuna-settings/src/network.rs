@@ -202,6 +202,31 @@ pub fn saved(bus: &Bus) -> impl Iterator<Item = Object<'_>> {
 }
 
 /// The active connection made from a saved one.
+/// Whether airplane mode is on.
+pub fn grounded(bus: &Bus) -> bool {
+    let airplane = bus.objects(RFKILL, AIRPLANE).next();
+    airplane.is_some_and(|r| r.bool("AirplaneMode") || r.bool("HardwareAirplaneMode"))
+}
+
+/// The button of pages that can't do anything in airplane mode.
+pub fn airplane_off(key: &str) -> Button<Tuna> {
+    Button::new(key, "Turn Off Airplane Mode")
+        .pill()
+        .style(ButtonStyle::Suggested)
+        .on_press(|t: &mut Tuna, _| {
+            let Some(at) = t.bus.objects(RFKILL, AIRPLANE).next() else {
+                return;
+            };
+            let call = Call::set(RFKILL, at.path, AIRPLANE, "AirplaneMode", false);
+            t.bus.tell(call, "Couldn’t switch airplane mode");
+        })
+}
+
+/// Whether a saved connection is in use.
+pub fn is_active(bus: &Bus, saved: &str) -> bool {
+    active(bus, saved).is_some()
+}
+
 fn active<'a>(bus: &'a Bus, saved: &str) -> Option<Object<'a>> {
     bus.objects(NETWORK, ACTIVE)
         .find(|a| a.link("Connection").as_deref() == Some(saved))
@@ -299,12 +324,12 @@ fn manage(method: &'static str) -> Call {
     Call::new(NETWORK, ROOT, MANAGER, method)
 }
 
-fn activate(bus: &Bus, connection: &str, device: &str) {
+pub fn activate(bus: &Bus, connection: &str, device: &str) {
     let args = (path(connection), path(device), path("/"));
     bus.tell(manage("ActivateConnection").args(args), "Couldn’t connect");
 }
 
-fn deactivate(bus: &Bus, connection: &str) {
+pub fn deactivate(bus: &Bus, connection: &str) {
     if let Some(active) = active(bus, connection) {
         let call = manage("DeactivateConnection").args((path(active.path),));
         bus.tell(call, "Couldn’t disconnect");

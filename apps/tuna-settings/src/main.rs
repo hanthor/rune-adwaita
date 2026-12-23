@@ -35,6 +35,7 @@ mod typing;
 mod users;
 mod wallpaper;
 mod wellbeing;
+mod words;
 mod wwan;
 
 use std::collections::HashMap;
@@ -185,7 +186,7 @@ impl Tuna {
             "applications" | "default-apps" | "app-details" | "notifications"
             | "search-locations" | "app-notifications" | "search" => apps::enter(self),
             "extensions" => tuna::enter(self),
-            "wwan" => self.bus.follow(&[MODEMS, NETWORK]),
+            "wwan" => self.bus.follow(&[MODEMS, NETWORK, RFKILL]),
             "thunderbolt" => self.bus.follow(&[BOLT]),
             "device-security" => {
                 self.bus.follow(&[FWUPD]);
@@ -321,28 +322,53 @@ impl Tuna {
         (panel.build)(self, Page::new(panel.title))
     }
 
-    /// Panels and settings whose words all match, as sidebar items.
-    fn matches(&self, query: &str) -> Vec<SidebarItem> {
-        let query = query.to_lowercase();
+    /// What the sidebar shows for `query`: the panels GNOME Settings would, those with it early
+    /// in their name first, and then Tuna Desktop's own pages and settings.
+    fn matches(&self, query: &str) -> (Vec<SidebarItem>, Vec<SidebarItem>) {
+        let query = query.trim().to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
-        let found = |text: &str| {
-            let text = text.to_lowercase();
-            words.iter().all(|w| text.contains(w))
-        };
-        let (mut titles, mut settings) = (Vec::new(), Vec::new());
+        let (mut titles, mut own) = (Vec::new(), Vec::new());
         let panels = SECTIONS.iter().copied().flatten();
-        for panel in panels.filter(|p| self.has(panels::root(p).id)) {
+        let page_of = |title: &str| {
+            let mut own = panels.clone().filter(|p| panels::TUNA.contains(&p.id));
+            own.any(|p| p.title == title)
+        };
+        for panel in panels.clone().filter(|p| self.has(panels::root(p).id)) {
             let icon = panels::root(panel).icon;
-            if found(panel.title) {
-                titles.push(SidebarItem::new(panel.id, panel.title).icon(icon));
+            let title = panel.title.to_lowercase();
+            if let Some((_, about, others)) = words::WORDS.iter().find(|w| w.0 == panel.id) {
+                let low = about.to_lowercase();
+                let found = words.iter().all(|w| {
+                    title.contains(w)
+                        || low.contains(w)
+                        || others.split(';').any(|k| k.starts_with(w))
+                });
+                if found {
+                    let item = SidebarItem::new(panel.id, panel.title)
+                        .icon(panels::own_icon(panel).unwrap_or(icon))
+                        .subtitle(*about);
+                    titles.push((title.find(&query).unwrap_or(usize::MAX), item));
+                }
             }
-            for (group, row) in self.page(panel).index() {
+            let tunas = panels::TUNA.contains(&panel.id);
+            let rows = self.page(panel).index();
+            let shown = |key: &str| tunas || key.starts_with("org.tuna.");
+            let rows: Vec<_> = rows
+                .into_iter()
+                // Rows that lead to a page are listed as that page.
+                .filter(|(_, row)| row.visible && shown(&row.key) && !page_of(&row.title))
+                .collect();
+            if tunas && !rows.is_empty() && words.iter().all(|w| title.contains(w)) {
+                own.push(SidebarItem::new(panel.id, panel.title).icon(icon));
+            }
+            for (group, row) in rows {
                 let text = [&row.title, group.as_deref().unwrap_or(""), panel.title].join(" ");
-                let own = row.title.to_lowercase();
+                let (text, name) = (text.to_lowercase(), row.title.to_lowercase());
                 // At least one word is about the setting itself, not only where it is.
-                if row.visible && found(&text) && words.iter().any(|w| own.contains(w)) {
+                let found = words.iter().all(|w| text.contains(w));
+                if found && words.iter().any(|w| name.contains(w)) {
                     let id = format!("{}#{}", panel.id, row.key);
-                    settings.push(
+                    own.push(
                         SidebarItem::new(id, row.title)
                             .subtitle(panel.title)
                             .icon(icon),
@@ -350,8 +376,8 @@ impl Tuna {
                 }
             }
         }
-        titles.extend(settings);
-        titles
+        titles.sort_by_key(|t| t.0);
+        (titles.into_iter().map(|t| t.1).collect(), own)
     }
 }
 
@@ -391,7 +417,8 @@ impl App for Tuna {
                 sidebar.section(own.map(|p| SidebarItem::new(p.id, p.title).icon(p.icon)))
             })
         } else {
-            sidebar.section(self.matches(&cx.search))
+            let (panels, own) = self.matches(&cx.search);
+            sidebar.section(panels).section(own)
         };
         let page = self.page(self.panel);
         let page = match self.panel.parent {
@@ -402,6 +429,7 @@ impl App for Tuna {
             .sidebar(sidebar)
             .dialog(bluetooth::dialog(self))
             .dialog(network::dialog(self))
+            .dialog(wwan::dialog(self))
             .dialog(users::dialog(self))
             .dialog(system::dialog(self))
             .dialog(remote::dialog(self))
@@ -597,22 +625,24 @@ mod tests {
     #[test]
     fn search_finds_settings() {
         let t = start("about");
-        if !t.app().settings.has(keys::mouse::SPEED) {
-            return;
-        }
-        let ids = |q: &str| -> Vec<String> {
-            t.app()
-                .matches(q)
-                .iter()
-                .map(|i| i.id().to_owned())
-                .collect()
+        let names = |items: Vec<SidebarItem>| -> Vec<String> {
+            items.iter().map(|i| i.id().to_owned()).collect()
         };
-        assert!(ids("natural").is_empty());
+        let ids = |q: &str| names(t.app().matches(q).0);
         assert_eq!(ids("mouse")[0], "mouse");
-        assert!(
-            ids("POINTER speed").contains(&format!("mouse#{}", panels::id(keys::mouse::SPEED)))
-        );
-        assert!(ids("wifi").is_empty() && ids("wi-fi")[0] == "wifi");
+        assert_eq!(ids("sound"), ["sound", "accessibility"]);
+        assert!(ids("wifi")[0] == "wifi" && ids("wi-fi")[0] == "wifi");
+        // By description, and by a keyword.
+        assert!(ids("projectors")[0] == "display" && ids("wallp")[0] == "appearance");
+        for (id, ..) in words::WORDS {
+            assert!(panels::find(id).is_some(), "{id}");
+        }
+        for id in panels::TUNA {
+            assert!(panels::find(id).is_some(), "{id}");
+        }
+        let own = names(t.app().matches("DOCK").1);
+        let installed = t.app().settings.has(keys::dock::POSITION);
+        assert_eq!(own.iter().any(|i| i == "dock"), installed);
     }
 
     #[test]
@@ -998,13 +1028,32 @@ mod tests {
     fn mobile_network() {
         let mut t = start("wwan");
         t.act(|app, _| wwan::sample(&mut app.bus, true));
+        t.act(|app, _| {
+            app.bus.put(
+                crate::bus::NETWORK,
+                network::ROOT,
+                network::MANAGER,
+                [("WwanEnabled", true.into())],
+            )
+        });
+        t.click("unlock-/m/0");
         t.click("sim-pin");
         t.type_text("0000");
         t.click("sim-unlock");
         assert_eq!(methods(&t), ["SendPin"]);
         t.act(|app, _| wwan::sample(&mut app.bus, false));
-        assert!(t.reads("Example Mobile · 4G · Signal 72%"));
-        t.click("roaming-/s/wwan");
+        assert!(t.reads("Example Mobile") && t.reads("3G, 4G (Preferred)"));
+        for (row, says) in [
+            ("details-/m/0", "72%"),
+            ("points-/m/0", "internet"),
+            ("lock-/m/0", "Current PIN"),
+            ("modes-/m/0", "3G Only"),
+        ] {
+            t.click(row);
+            assert!(t.reads(says), "{says}");
+            t.act(|app, _| app.wwan = wwan::State::default());
+        }
+        t.click("roaming-/m/0");
         let calls = t.app().bus.calls();
         let args = calls[0].args.as_ref().expect("arguments").print(false);
         assert!(

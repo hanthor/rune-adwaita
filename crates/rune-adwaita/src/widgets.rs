@@ -775,6 +775,7 @@ impl<A: App> Widget<A> for Entry<A> {
             e = e.child(symbolic(icon, 16.0, s.dimmed()));
         }
         let e = e.child(field.grow(1.0).shrink().min_w(0.0));
+        let e = s.field_ring(e, &format!("{}-entry", self.key));
         if self.enabled { e } else { e.opacity(0.5) }
     }
 }

@@ -1,5 +1,6 @@
 //! The app trait, its runtime state, and the context handlers get.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -83,6 +84,9 @@ impl Event<'_> {
     /// Opens or closes the sidebar's search bar, emptying it.
     pub fn set_searching(&mut self, on: bool) {
         self.ui.set_searching(on);
+        if on {
+            self.tx.focus(UiState::SEARCH, true);
+        }
     }
 
     /// Asks the user for a file. `filters` name kinds of files by their extensions. `then` runs
@@ -118,6 +122,22 @@ impl Event<'_> {
     }
 }
 
+/// Opens the sidebar's search with the letter typed, when nothing else wanted it.
+fn start_search(key: &KeyEvent, ev: &mut Event<'_>) -> bool {
+    let rune::Key::Text(text) = &key.key else {
+        return false;
+    };
+    let held = key.mods.ctrl || key.mods.alt || key.mods.cmd;
+    let free = ev.ui.searchable.get() && !ev.ui.searching && ev.ui.popup.is_none();
+    if held || !free || text.trim().is_empty() || text.chars().any(char::is_control) {
+        return false;
+    }
+    ev.set_searching(true);
+    let typed = rune::TextEdit::new(text.clone());
+    ev.ui.edits.insert(UiState::SEARCH.into(), typed);
+    true
+}
+
 /// Hands what a file dialog answered to `then`.
 fn picked<A: App>(
     then: impl FnOnce(&mut A, std::path::PathBuf, &mut Event<'_>) + 'static,
@@ -143,6 +163,8 @@ pub(crate) struct UiState {
     toast_due: f64,
     pub show_content: bool,
     pub searching: bool,
+    /// Whether there is a sidebar to search, so that typing anywhere starts it.
+    pub searchable: Cell<bool>,
 }
 
 impl UiState {
@@ -353,7 +375,9 @@ impl<A: App> Application<A> {
             poll: Some(|s, _, tx| s.poll(tx)),
             on_key: Some(|s, key, tx| {
                 let mut used = false;
-                s.event(tx, |app, ev| used = app.key(key, ev));
+                s.event(tx, |app, ev| {
+                    used = app.key(key, ev) || start_search(key, ev)
+                });
                 used
             }),
             ..AppSpec::without_init(self.title, self.size, |s: &Shell<A>, cx| s.view(cx))

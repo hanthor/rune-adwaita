@@ -14,6 +14,11 @@ pub trait Row<A: App> {
     /// What the row is called, and whether to show it.
     fn info(&self) -> RowInfo;
 
+    /// Whether the row can be used, as far as it knows. One that can't dims itself.
+    fn is_enabled(&self) -> bool {
+        true
+    }
+
     /// Draws the row.
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El;
 
@@ -274,6 +279,10 @@ impl<A: App> Row<A> for ActionRow<A> {
         self.base.info.clone()
     }
 
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
+    }
+
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let s = b.style;
         let prefix = self.prefix.map(|w| w.build(b));
@@ -410,6 +419,10 @@ impl<A: App> Row<A> for SwitchRow<A> {
         self.base.info.clone()
     }
 
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
+    }
+
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let (active, f) = (self.active, self.on_toggle);
         let mut e = self.base.layout(b);
@@ -472,6 +485,10 @@ impl<A: App> ComboRow<A> {
 impl<A: App> Row<A> for ComboRow<A> {
     fn info(&self) -> RowInfo {
         self.base.info.clone()
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
     }
 
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
@@ -560,6 +577,10 @@ fn fit(value: f64, range: (f64, f64), digits: usize) -> f64 {
 impl<A: App> Row<A> for SpinRow<A> {
     fn info(&self) -> RowInfo {
         self.base.info.clone()
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
     }
 
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
@@ -765,6 +786,10 @@ impl<A: App> Row<A> for SliderRow<A> {
         self.base.info.clone()
     }
 
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
+    }
+
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let s = b.style;
         let info = &self.base.info;
@@ -872,12 +897,18 @@ impl<A: App> Row<A> for EntryRow<A> {
         self.base.info.clone()
     }
 
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
+    }
+
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let s = b.style;
+        let on = self.base.enabled && b.enabled;
         let (info, before, f) = (&self.base.info, self.text, self.on_apply);
         let title = text(info.title.clone())
             .font(s.smaller())
-            .color(s.dimmed())
+            // One that can't be used is dimmed once, not twice.
+            .color(if on { s.dimmed() } else { s.fg })
             .a11y_hidden();
         let before_empty = before.is_empty();
         let field = if self.base.enabled {
@@ -936,7 +967,8 @@ impl<A: App> Row<A> for EntryRow<A> {
                     .size(24.0, 24.0)
                     .mr(PENCIL)
                     .center()
-                    .child(symbolic("document-edit-symbolic", 16.0, s.fg)),
+                    .child(symbolic("document-edit-symbolic", 16.0, s.fg))
+                    .opacity(if on { 1.0 } else { 0.6 }),
             );
         }
         if self.secret {
@@ -969,7 +1001,8 @@ impl<A: App> Row<A> for EntryRow<A> {
         for suffix in self.suffixes {
             e = e.child(suffix.build(b));
         }
-        let e = self.base.named(e.role("group"));
+        let e = self.base.named(e.role("group")).corners(b.corners);
+        let e = s.field_ring(e, &format!("{}-entry", self.base.info.key));
         if self.base.enabled { e } else { e.opacity(0.5) }
     }
 }
@@ -1033,6 +1066,10 @@ impl<A: App> NavigationRow<A> {
 impl<A: App> Row<A> for NavigationRow<A> {
     fn info(&self) -> RowInfo {
         self.base.info.clone()
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
     }
 
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
@@ -1112,6 +1149,10 @@ impl<A: App> ButtonRow<A> {
 impl<A: App> Row<A> for ButtonRow<A> {
     fn info(&self) -> RowInfo {
         self.base.info.clone()
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
     }
 
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
@@ -1196,6 +1237,10 @@ impl<A: App> RadioRow<A> {
 impl<A: App> Row<A> for RadioRow<A> {
     fn info(&self) -> RowInfo {
         self.base.info.clone()
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
     }
 
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
@@ -1284,6 +1329,10 @@ impl<A: App> ExpanderRow<A> {
 impl<A: App> Row<A> for ExpanderRow<A> {
     fn info(&self) -> RowInfo {
         self.base.info.clone()
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.base.enabled
     }
 
     fn nested(&self) -> Vec<RowInfo> {

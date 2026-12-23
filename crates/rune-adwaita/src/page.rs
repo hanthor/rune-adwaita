@@ -152,7 +152,6 @@ impl<A: App> PreferencesGroup<A> {
             };
             group = group.child(header);
         }
-        // What can't be used is dimmed as a whole, but not its title.
         let mut body = col().w_full().gap(if self.separate { 12.0 } else { 6.0 });
         let lists = if self.separate {
             self.rows.into_iter().map(|r| vec![r]).collect()
@@ -172,14 +171,11 @@ impl<A: App> PreferencesGroup<A> {
             }
         }
         for widget in self.extra {
-            body = body.child(widget.build(b));
+            let e = widget.build(b);
+            body = body.child(if b.enabled { e } else { e.opacity(0.5) });
         }
         b.enabled = outer;
-        group.child(if self.enabled {
-            body
-        } else {
-            body.opacity(0.5)
-        })
+        group.child(body)
     }
 }
 
@@ -201,7 +197,10 @@ pub(crate) fn list<A: App>(rows: Vec<Box<dyn Row<A>>>, b: &mut Build<'_, A>) -> 
         if !top {
             list = list.child(el().w_full().h(1.0).fill(b.style.separator()));
         }
-        list = list.child(r.build(b));
+        // The card stays as it is when all of a group is off.
+        let dim = !b.enabled && r.is_enabled();
+        let e = r.build(b);
+        list = list.child(if dim { e.opacity(0.5) } else { e });
     }
     b.corners = outer;
     Some(list)

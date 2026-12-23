@@ -3,10 +3,11 @@ use std::rc::Rc;
 use rune::{Color, El, Shadow, TextEdit, col, el, row, text, text_input};
 
 use crate::app::{App, Build, Callback, Event, Shell, UiState};
-use crate::button::Button;
+use crate::button::{Button, ButtonStyle};
 use crate::dialog::{AlertDialog, Dialog};
 use crate::icon::symbolic;
 use crate::page::Page;
+use crate::status::StatusPage;
 use crate::style::{BUTTON_RADIUS, COLLAPSE_WIDTH, HEADER_HEIGHT, MENU_RADIUS, Style, shadow};
 use crate::widgets::Widget;
 
@@ -123,6 +124,12 @@ impl<A: App> Sidebar<A> {
                     ev.set_searching(on);
                 },
             );
+            let find = if searching {
+                find.style(ButtonStyle::Regular)
+            } else {
+                find
+            };
+            b.ui.searchable.set(true);
             bar = bar.start(find);
         }
         for w in self.header_end {
@@ -156,15 +163,9 @@ impl<A: App> Sidebar<A> {
             }
         }
         if empty {
-            let icon = symbolic("edit-find-symbolic", 64.0, s.dimmed());
-            let label = text(self.empty).font(s.heading()).color(s.dimmed());
-            items = col()
-                .w_full()
-                .center()
-                .gap(18.0)
-                .py(48.0)
-                .child(icon)
-                .child(label);
+            let status = StatusPage::new("edit-find-symbolic", self.empty);
+            let status = status.description("Try a different search").compact();
+            items = col().w_full().grow(1.0).child(status.build(b));
         }
         let scroll = rune::ScrollSpec::default();
         pane.child(
@@ -191,20 +192,27 @@ fn nav_row<A: App>(
         .font(s.body())
         .truncate()
         .a11y_hidden();
-    let mut labels = col().grow(1.0).shrink().min_w(0.0).py(6.0).child(title);
+    // Lines of text need more room than a name does.
+    let room = if item.subtitle.is_some() { 12.0 } else { 6.0 };
+    let mut labels = col().grow(1.0).shrink().min_w(0.0).py(room).child(title);
     if let Some(subtitle) = &item.subtitle {
         let subtitle = text(subtitle.clone())
-            .font(s.smaller())
+            .font(s.body())
             .color(s.dimmed())
-            .truncate();
+            .wrap();
         labels = labels.child(subtitle.a11y_hidden());
     }
     let mut e = row()
         .key(format!("nav-{}", item.id))
         .items_center()
         .gap(12.0);
+    if item.subtitle.is_some() {
+        e = e.items_start();
+    }
     if let Some(icon) = &item.icon {
-        e = e.child(symbolic(icon, 16.0, s.fg));
+        let icon = symbolic(icon, 16.0, s.fg);
+        let top = if item.subtitle.is_some() { 13.0 } else { 0.0 };
+        e = e.child(icon.mt(top));
     }
     let id = item.id;
     let (fill, hover, press) = if selected {
@@ -247,7 +255,6 @@ fn search_bar<A: App>(b: &Build<'_, A>) -> El {
         .placeholder("Search settings", s.dimmed())
         .single_line()
         .color(s.fg)
-        .autofocus()
         .grow(1.0)
         .shrink()
         .on_edit(|shell: &mut Shell<A>| shell.ui.edits.entry(UiState::SEARCH.into()).or_default())
@@ -259,10 +266,17 @@ fn search_bar<A: App>(b: &Build<'_, A>) -> El {
         .min_h(34.0)
         .px(9.0)
         .radius(BUTTON_RADIUS);
-    el().w_full()
-        .px(6.0)
-        .pb(6.0)
-        .child(e.w_full().fill(s.tint(0.1)).child(icon).child(field))
+    let mut e = e.w_full().fill(s.tint(0.1)).child(icon).child(field);
+    if !edit.text.is_empty() {
+        let clear = row().key("search-clear").role("button").label("Clear");
+        let clear = clear.child(symbolic("edit-clear-symbolic", 16.0, s.dimmed()));
+        e = e.child(clear.on_press(|shell: &mut Shell<A>, tx: &mut rune::Tx| {
+            shell.ui.edits.remove(UiState::SEARCH);
+            tx.focus(UiState::SEARCH, true);
+        }));
+    }
+    let e = s.field_ring(e, UiState::SEARCH);
+    el().w_full().px(6.0).pb(6.0).child(e)
 }
 
 /// The bar at the top of a window or pane, with the window buttons (`AdwHeaderBar`).
@@ -398,7 +412,8 @@ fn window_buttons<A: App>(b: &Build<'_, A>) -> Vec<El> {
             .size(34.0, 34.0)
             .radius(17.0)
             .center();
-        let e = e.hover(s.tint(0.05)).press(s.tint(0.15)).focusable(true);
+        // As in GTK, the keyboard has its own ways to do these.
+        let e = e.hover(s.tint(0.05)).press(s.tint(0.15));
         e.role("button").label(label.to_owned()).child(circle)
     };
     let (icon, label) = if b.maximized {

@@ -114,4 +114,9 @@ cargo run -p rune --example panel_menu
 
 ## Licence
 
-MIT. It has no code from GTK or libadwaita; sizes and colours follow libadwaita's stylesheet.
+The libraries in `crates/` are under the [MIT licence](LICENSE). They have no code from GTK or
+libadwaita; sizes and colours follow libadwaita's stylesheet.
+
+Tuna Settings, in `apps/tuna-settings`, has icons, pictures and wording from GNOME Settings, so it is
+under the [GNU GPL](apps/tuna-settings/LICENSE), version 3 or later.
+[What comes from where](apps/tuna-settings/NOTICE.md).
