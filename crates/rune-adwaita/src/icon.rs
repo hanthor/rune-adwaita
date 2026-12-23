@@ -207,12 +207,10 @@ fn parse(name: &str, svg: &str, weight: u32) -> Option<OwnedIcon> {
         REGULAR => name.to_owned(),
         _ => format!("{name}@{weight}"),
     };
-    if !svg.contains("gpa:")
-        && let Ok(icon) = OwnedIcon::from_restricted_svg(name.clone(), svg)
-    {
-        return Some(icon);
-    }
-    OwnedIcon::from_restricted_svg(name, &plain_svg(svg, weight)?).ok()
+    // Symbolic files name some grey. As `currentColor` it is one Rune can tint and dim.
+    plain_svg(svg, weight)
+        .and_then(|plain| OwnedIcon::from_restricted_svg(name.clone(), &plain).ok())
+        .or_else(|| OwnedIcon::from_restricted_svg(name, svg).ok())
 }
 
 /// What shapes keep, beside their colours.

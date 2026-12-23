@@ -21,7 +21,11 @@
 //! }
 //! ```
 
-use rune::{Color, El, Pixels, Shadow, Spring, TextStyle, col, el, row, text};
+use rune::{
+    Align, Color, Curve, Easing, Edge, El, GridTrack, Pixels, Shadow, Spring, TextStyle,
+    Transition, Vec2, col, el, row, text,
+};
+use rune_headless::Slider;
 
 use crate::icon::{lookup, symbolic};
 
@@ -55,6 +59,8 @@ const DASH: u32 = 0x38383b;
 const OSD: u32 = 0x2e2e33;
 const BANNER: u32 = 0x54545a;
 const BLUE: u32 = 0x3584e4;
+/// How bright GNOME leaves quick settings around an open menu.
+const DIM: f32 = 0.6;
 
 /// White over what is below.
 pub fn tint(amount: f32) -> Color {
@@ -102,15 +108,27 @@ pub fn line(content: impl Into<String>, style: TextStyle) -> El {
     text(content.into()).font(style).color(FG).truncate()
 }
 
+/// `color` with some white over it, as CSS mixes them.
+fn lighter(color: Color, amount: f32) -> Color {
+    let hex = u32::from_str_radix(&color.hex()[1..7], 16).unwrap_or(BLUE);
+    let mix = |shift: u32| {
+        let c = (hex >> shift & 0xff) as f32;
+        ((c + (255.0 - c) * amount).round() as u32) << shift
+    };
+    Color::srgb(mix(16) | mix(8) | mix(0))
+}
+
 /// Something that is pressed: its role and name for screen readers.
 fn pressable(e: El, key: impl Into<String>, label: impl Into<String>) -> El {
     let e = e.key(key.into()).role("button").label(label.into());
     e.focusable(true)
 }
 
-/// Marks what the keyboard is on as GNOME Shell does. Call it in the view of each surface.
+/// Marks what the keyboard is on as GNOME Shell does, and lets Enter press it as Space does. Call
+/// it in the view of each surface.
 pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
     cx.focus_ring(3.0, -3.0, Color::srgb(0x79a0d0).alpha(0.8));
+    cx.press_on_return();
 }
 
 // The top bar.
@@ -185,14 +203,19 @@ pub fn menu_size(content: (f32, f32), padding: f32) -> (f32, f32) {
 
 /// The card of a menu, filling a surface of [`menu_size`] but for the margin.
 pub fn menu(radius: f32, padding: f32, content: El) -> El {
+    let (fill, border) = (Color::srgb(MENU), Color::srgb(MENU_BORDER));
+    menu_card(radius, padding, fill, border, content)
+}
+
+fn menu_card(radius: f32, padding: f32, fill: Color, border: Color, content: El) -> El {
     let card = col()
         .grow(1.0)
         .w_full()
         .min_h(0.0)
         .padding(padding + 1.0)
         .radius(radius)
-        .fill(Color::srgb(MENU))
-        .border(1.0, Color::srgb(MENU_BORDER))
+        .fill(fill)
+        .border(1.0, border)
         .box_shadow(Shadow {
             y: 2.0,
             blur: 4.0,
@@ -208,28 +231,257 @@ fn button_fill(on: bool, accent: Option<Color>) -> (Color, Color) {
     match on {
         true => {
             let accent = accent.unwrap_or(Color::srgb(BLUE));
-            (accent, accent.mix(FG, 0.08))
+            (accent, lighter(accent, 0.08))
         }
         false => (Color::srgb(BUTTON), Color::srgb(BUTTON_HOVER)),
     }
 }
 
-/// A toggle of quick settings. `accent` is GNOME's blue when it is `None`.
-pub fn quick_toggle(key: &str, title: &str, icon: &str, on: bool, accent: Option<Color>) -> El {
-    let (fill, hover) = button_fill(on, accent);
-    pressable(row(), key, title)
+/// What a [`quick_toggle`] says.
+#[derive(Clone, Copy, Debug)]
+pub struct QuickToggle<'a> {
+    /// Must be unique in the surface.
+    pub key: &'a str,
+    /// Its name.
+    pub title: &'a str,
+    /// Its state in words, such as the network that is connected.
+    pub subtitle: Option<&'a str>,
+    /// A symbolic icon's name.
+    pub icon: &'a str,
+    /// Whether it is on.
+    pub on: bool,
+}
+
+fn quick_content(t: &QuickToggle<'_>, end: f32) -> El {
+    let e = pressable(row(), t.key, t.title)
         .role("switch")
-        .checked(on)
-        .size(QUICK_TOGGLE.0, QUICK_TOGGLE.1)
+        .checked(t.on);
+    let mut words = col().grow(1.0).min_w(0.0).child(line(t.title, bold()));
+    if let Some(subtitle) = t.subtitle {
+        // GNOME's two lines are a point closer than their fonts make them.
+        let subtitle = line(subtitle, small(400.0)).mt(-1.0).mb(-1.0);
+        words = words.pt(1.0).child(subtitle);
+    }
+    let e = match t.subtitle {
+        Some(subtitle) => e.description(subtitle.to_owned()),
+        None => e,
+    };
+    e.h(QUICK_TOGGLE.1)
         .pl(15.0)
-        .pr(12.0)
+        .pr(end)
         .gap(9.0)
         .items_center()
+        .child(symbolic(t.icon, 16.0, FG))
+        .child(words.a11y_hidden())
+}
+
+/// A toggle of quick settings. `accent` is GNOME's blue when it is `None`.
+pub fn quick_toggle(t: &QuickToggle<'_>, accent: Option<Color>) -> El {
+    let (fill, hover) = button_fill(t.on, accent);
+    quick_content(t, 12.0)
+        .w(QUICK_TOGGLE.0)
         .radius(QUICK_TOGGLE.1 / 2.0)
         .fill(fill)
         .hover_fill(hover)
+}
+
+/// The two halves of a [`quick_toggle`] with a menu: the toggle, and the arrow that opens the
+/// menu. Join them with [`quick_joined`] once they do something.
+pub fn quick_halves(t: &QuickToggle<'_>, open: bool, accent: Option<Color>) -> (El, El) {
+    let (fill, hover) = button_fill(t.on, accent);
+    let toggle = quick_content(t, 9.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .fill(fill)
+        .hover_fill(hover);
+    let (fill, hover) = match t.on {
+        true => (lighter(fill, 0.15), lighter(fill, 0.21)),
+        false => (Color::srgb(0x5a5a5e), Color::srgb(0x646468)),
+    };
+    let label = format!("{} Menu", t.title);
+    let arrow = pressable(row(), format!("{}-menu", t.key), label)
+        .expanded(open)
+        .size(36.0, QUICK_TOGGLE.1)
+        .items_center()
+        .justify_center()
+        .fill(fill)
+        .hover_fill(hover)
+        .child(symbolic("go-next-symbolic", 16.0, FG));
+    (toggle, arrow)
+}
+
+/// Joins [`quick_halves`] into one pill.
+pub fn quick_joined((toggle, arrow): (El, El), on: bool, accent: Option<Color>) -> El {
+    let (fill, _) = button_fill(on, accent);
+    let between = match on {
+        true => lighter(fill, 0.3),
+        false => lighter(fill, 0.25),
+    };
+    row()
+        .size(QUICK_TOGGLE.0, QUICK_TOGGLE.1)
+        .clip_rounded(QUICK_TOGGLE.1 / 2.0)
+        .child(toggle)
+        .child(el().w(1.0).h_full().fill(between))
+        .child(arrow)
+}
+
+/// Darkens what is around the [`quick_menu`] that is open.
+pub fn dimmed(e: El) -> El {
+    e.brightness(DIM)
+}
+
+/// The card of a [`menu`] with everything on it [`dimmed`] but one part.
+pub fn dimmed_menu(radius: f32, padding: f32, content: El) -> El {
+    let (fill, border) = (Color::srgb(0x202023), Color::srgb(0x28282b));
+    menu_card(radius, padding, fill, border, content)
+}
+
+/// How high a row of a [`quick_menu`] is.
+pub const QUICK_ROW: f32 = 37.0;
+
+/// How high a [`quick_menu`] is with `rows` of [`QUICK_ROW`], `lines` and `more` points of
+/// something else.
+pub fn quick_menu_height(rows: usize, lines: usize, more: f32) -> f32 {
+    2.0 * 13.0 + 42.0 + 12.0 + rows as f32 * QUICK_ROW + lines as f32 * 19.0 + more
+}
+
+/// The menu of a [`quick_toggle`], under its row: a heading, then `content`.
+pub fn quick_menu(title: &str, icon: &str, on: bool, accent: Option<Color>, content: El) -> El {
+    let (accent, _) = button_fill(true, accent);
+    let round = col()
+        .size(42.0, 42.0)
+        .items_center()
+        .justify_center()
+        .radius(21.0)
+        .fill(if on { accent } else { tint(0.2) })
+        .child(symbolic(icon, 24.0, FG));
+    let head = row()
+        .pb(12.0)
+        .gap(12.0)
+        .items_center()
+        .child(round)
+        .child(line(title, large(700.0)).role("heading"));
+    col()
+        .w_full()
+        .padding(13.0)
+        .radius(24.0)
+        .fill(Color::srgb(BUTTON))
+        .child(head)
+        .child(content)
+}
+
+/// A line between the parts of a [`quick_menu`].
+pub fn quick_separator() -> El {
+    el().h(1.0).mx(12.0).my(9.0).fill(tint(0.1))
+}
+
+/// A row of a [`quick_menu`]. Add what goes before and after its text with [`quick_label`].
+pub fn quick_row(key: &str, label: &str) -> El {
+    pressable(row(), key, label)
+        .role("menuitem")
+        .h(QUICK_ROW)
+        .px(12.0)
+        .gap(6.0)
+        .items_center()
+        .radius(12.0)
+        .hover_fill(tint(0.1))
+}
+
+/// The text of a [`quick_row`], which takes the room that is left.
+pub fn quick_label(text: &str) -> El {
+    let text = line(text, body()).grow(1.0).min_w(0.0).pt(1.0);
+    text.a11y_hidden()
+}
+
+/// What pressing a [`quick_row`] does, at its end.
+pub fn quick_hint(text: &str) -> El {
+    line(text, body()).color(tint(0.5)).pt(1.0).a11y_hidden()
+}
+
+/// The mark of the [`quick_row`] in use.
+pub fn quick_check() -> El {
+    symbolic("object-select-symbolic", 16.0, FG)
+}
+
+/// A Wi-Fi network's icon, with a small padlock when it asks for a password.
+pub fn network_icon(name: &str, locked: bool) -> El {
+    let icon = row().items_end().child(symbolic(name, 16.0, FG));
+    if !locked {
+        return icon;
+    }
+    icon.child(symbolic("network-wireless-encrypted-symbolic", 8.0, FG).mb(-11.0))
+}
+
+/// The height of a [`quick_slider`].
+pub const QUICK_SLIDER: f32 = 34.0;
+
+/// A slider of quick settings, from 0 to `limit`: an icon and a track as wide as what is left.
+/// `change` gets every new value.
+pub fn quick_slider<S: 'static>(
+    key: &str,
+    label: &str,
+    (value, limit): (f64, f64),
+    accent: Option<Color>,
+    change: impl Fn(&mut S, f64) + 'static,
+) -> El {
+    const KNOB: f32 = 20.0;
+    const TRACK: f32 = 4.0;
+    let (accent, _) = button_fill(true, accent);
+    let at = (value / limit).clamp(0.0, 1.0);
+    let at = if at.is_finite() { at as f32 } else { 0.0 };
+    let bar = |key: &str| {
+        el().key(key.to_owned())
+            .h(TRACK)
+            .mt((QUICK_SLIDER - TRACK) / 2.0)
+            .radius(TRACK / 2.0)
+            .a11y_hidden()
+    };
+    let visual = el()
+        .w_full()
+        .h(QUICK_SLIDER)
+        .grid_columns(&[
+            GridTrack::new(0.0, at),
+            GridTrack::fixed(KNOB),
+            GridTrack::new(0.0, 1.0 - at),
+        ])
+        .child(
+            bar("trough")
+                .grid_place(0, 3, 0, 1)
+                .mx(KNOB / 2.0)
+                .fill(tint(0.15)),
+        )
+        .child(
+            bar("fill")
+                .grid_place(0, 2, 0, 1)
+                .mx(KNOB / 2.0)
+                .fill(accent),
+        )
+        .child(
+            el().key("knob")
+                .grid_place(1, 1, 0, 1)
+                .size(KNOB, KNOB)
+                .mt((QUICK_SLIDER - KNOB) / 2.0)
+                .radius(KNOB / 2.0)
+                .fill(Color::srgb(0xd3d3d3))
+                .a11y_hidden(),
+        );
+    Slider::new_f64(key, value)
+        .range_f64(0.0..=limit)
+        .keyboard_step_f64(limit / 20.0)
+        .label(label)
+        .knob_size(KNOB)
+        .on_change_f64(move |s: &mut S, v, _| change(s, v))
+        .content(visual)
+        .build()
+}
+
+/// A small round button without a fill, beside a [`quick_slider`], with `padding` around its icon.
+pub fn quick_flat(key: &str, label: &str, icon: &str, padding: f32) -> El {
+    pressable(col(), key, label)
+        .padding(padding)
+        .radius(8.0 + padding)
+        .hover_fill(tint(0.1))
         .child(symbolic(icon, 16.0, FG))
-        .child(line(title, bold()).a11y_hidden())
 }
 
 /// A button of quick settings' first row, such as Settings.
@@ -683,6 +935,18 @@ pub fn osd(key: &str, label: &str) -> El {
         .border(1.0, tint(0.02))
 }
 
+/// A bar in an [`osd`], filled from 0 to 1.
+pub fn osd_level(level: f32) -> El {
+    let (width, height) = (160.0, 6.0);
+    let part = |width: f32, shade| {
+        el().size(width, height)
+            .radius(height / 2.0)
+            .fill(tint(shade))
+    };
+    let level = level.clamp(0.0, 1.0);
+    part(width, 0.2).child(part((width * level).max(height * level.ceil()), 1.0))
+}
+
 /// Where the active workspace is among `count`, shown for a moment after switching.
 pub fn workspace_switcher(count: usize, active: usize) -> El {
     let label = format!("Workspace {} of {count}", active + 1);
@@ -752,6 +1016,194 @@ pub fn switcher_item(
         )
 }
 
+// Dialogs over the whole session.
+
+/// The dark vignette behind a dialog, on a screen `width` by `height`.
+pub fn modal_shade(width: f32, height: f32) -> El {
+    // An ellipse through the corners.
+    let radius = [width, height].map(|side| side * std::f32::consts::FRAC_1_SQRT_2);
+    let dark = |amount| Color::srgb(0).alpha(amount);
+    el().absolute(0.0, 0.0).size(width, height).radial_gradient(
+        [0.5, 0.5],
+        radius,
+        [(0.0, dark(0.5)), (1.0, dark(0.854))],
+    )
+}
+
+/// A dialog's card. `width` is without its padding.
+pub fn modal_card(label: &str, width: f32) -> El {
+    col()
+        .key("dialog")
+        .role("alertdialog")
+        .label(label.to_owned())
+        .w(width + 48.0)
+        .padding(24.0)
+        .pt(36.0)
+        .radius(18.0)
+        .fill(Color::srgb(MENU))
+}
+
+/// The title of a [`modal_card`].
+pub fn modal_title(title: &str) -> El {
+    text(title.to_owned())
+        .font(large(800.0))
+        .color(FG)
+        .align(Align::Center)
+        .w_full()
+        .wrap()
+}
+
+/// A paragraph under the [`modal_title`].
+pub fn modal_text(content: &str, style: TextStyle) -> El {
+    let words = text(content.to_owned()).font(style).color(FG);
+    // GTK breaks lines a little before the edge.
+    col()
+        .w_full()
+        .px(6.0)
+        .mt(18.0)
+        .child(words.align(Align::Center).w_full().wrap())
+}
+
+/// The row of equally wide [`modal_button`]s at the end.
+pub fn modal_buttons(buttons: impl IntoIterator<Item = El>) -> El {
+    let share = |b: El| b.grow(1.0).flex_basis(0.0);
+    row()
+        .w_full()
+        .mt(24.0)
+        .gap(12.0)
+        .children(buttons.into_iter().map(share))
+}
+
+/// A button of [`modal_buttons`].
+pub fn modal_button(key: &str, label: &str) -> El {
+    let ring = Color::srgb(0x79a0d0);
+    pressable(row(), key, label)
+        .h(43.0)
+        .px(12.0)
+        .items_center()
+        .justify_center()
+        .radius(9.0)
+        .fill(tint(0.1))
+        .hover_fill(tint(0.13))
+        // Together with the fill below it, a tint of the ring.
+        .focus_fill(Color::srgb(0x32424a).alpha(0.5))
+        .focus_ring(2.0, -2.0, ring)
+        .child(line(label, bold()).a11y_hidden())
+}
+
+/// The box around a dialog's text field, which goes in it.
+pub fn modal_entry() -> El {
+    row()
+        .w_full()
+        .h(43.0)
+        .px(9.0)
+        .items_center()
+        .radius(8.0)
+        .fill(Color::srgb(0x404045))
+        .focus_within_ring(2.0, -2.0, Color::srgb(0x79a0d0).alpha(0.8))
+}
+
+/// The menu of a window's title bar, to put [`window_menu_row`]s in.
+pub fn window_menu(label: &str) -> El {
+    col()
+        .key("window-menu")
+        .role("menu")
+        .label(label.to_owned())
+        .padding(7.0)
+        .radius(20.0)
+        .fill(Color::srgb(MENU))
+        .border(1.0, Color::srgb(MENU_BORDER))
+        .shadow(2.0, 4.0, Color::srgb(0).alpha(0.2))
+}
+
+/// A row of a [`window_menu`], with a check mark when it is `checked`.
+pub fn window_menu_row(key: &str, label: &str, enabled: bool, checked: bool) -> El {
+    let ornament = match checked {
+        true => symbolic("object-select-symbolic", 16.0, tint(1.0)),
+        false => el().size(16.0, 16.0),
+    };
+    let item = pressable(row(), key, label);
+    let item = match checked {
+        true => item.role("menuitemcheckbox").checked(true),
+        false => item.role("menuitem"),
+    };
+    item.disabled(!enabled)
+        .w_full()
+        .h(WINDOW_MENU_ROW)
+        .pl(6.0)
+        .pr(12.0)
+        .gap(6.0)
+        .items_center()
+        .radius(12.0)
+        .hover_fill(Color::srgb(0x535359))
+        .focus_fill(Color::srgb(0x535359))
+        .no_focus_ring()
+        .child(ornament)
+        .child(
+            line(label, body())
+                .color(tint(if enabled { 1.0 } else { 0.5 }))
+                .a11y_hidden(),
+        )
+}
+
+/// The height of a [`window_menu_row`].
+pub const WINDOW_MENU_ROW: f32 = 37.0;
+/// The height of a [`window_menu_line`].
+pub const WINDOW_MENU_LINE: f32 = 19.0;
+
+/// Between groups of rows of a [`window_menu`].
+pub fn window_menu_line() -> El {
+    let line = el().w_full().h(1.0).fill(tint(0.1));
+    col()
+        .w_full()
+        .h(WINDOW_MENU_LINE)
+        .px(12.0)
+        .justify_center()
+        .child(line)
+}
+
+// How things come and go. Rune drops the movement and keeps a fade when the user wants less
+// motion. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
+// or one that a key or click made.
+
+/// Clutter's ease-out-quad.
+const EASE_OUT_QUAD: Easing = Easing::cubic(0.5, 1.0, 0.89, 1.0);
+/// Clutter's ease-out-back, a bit too far and back.
+const EASE_OUT_BACK: Easing = Easing::cubic(0.34, 1.56, 0.64, 1.0);
+
+/// How long dialogs, the on-screen display and other [`fading`] things take.
+pub const FADE: f32 = 0.1;
+/// How long a [`dropping`] banner takes.
+pub const DROP: f32 = 0.2;
+/// How long an [`unfolding`] menu takes.
+pub const UNFOLD: f32 = 0.15;
+
+/// Dialogs and the like: they fade.
+pub fn fading(e: El) -> El {
+    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
+    e.transition(Transition::opacity())
+        .transition_motion(quad, quad)
+}
+
+/// A notification banner: down from above the edge, growing from 90%.
+pub fn dropping(e: El) -> El {
+    let back = Curve::tween(DROP, EASE_OUT_BACK);
+    let quad = Curve::tween(DROP, EASE_OUT_QUAD);
+    let away = Transition::move_edge(Edge::Top).combined(Transition::opacity());
+    let small = Transition::asymmetric(Transition::scale(0.9), Transition::opacity());
+    e.transition(away.combined(small))
+        .transition_motion(back, quad)
+        .transition_opacity_motion(quad, quad)
+}
+
+/// A menu of the top bar: from 96% and slightly higher up.
+pub fn unfolding(e: El) -> El {
+    let quad = Curve::tween(UNFOLD, EASE_OUT_QUAD);
+    let top = Vec2::new(0.5, 0.0);
+    let from = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
+    e.transition(from).transition_motion(quad, quad)
+}
+
 #[cfg(test)]
 mod tests {
     use rune::{Cx, Env, Runtime};
@@ -777,8 +1229,14 @@ mod tests {
                         .child(panel_icon("x")),
                 ),
             );
-        let toggle = quick_toggle("dark", "Dark Style", "x", d.dark, None)
-            .on_press(|d: &mut Demo| d.dark = !d.dark);
+        let look = QuickToggle {
+            key: "dark",
+            title: "Dark Style",
+            subtitle: None,
+            icon: "x",
+            on: d.dark,
+        };
+        let toggle = quick_toggle(&look, None).on_press(|d: &mut Demo| d.dark = !d.dark);
         col().size(1280.0, 800.0).child(bar).child(toggle)
     }
 
@@ -796,6 +1254,39 @@ mod tests {
             read.contains("Dark Style") && read.contains("Date and Time"),
             "{read}"
         );
+    }
+
+    /// What `view` tells a screen reader.
+    fn read(view: fn(&(), &mut Cx<()>) -> El) -> String {
+        let mut rt = Runtime::new((), view, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.accessibility_json().to_string()
+    }
+
+    #[test]
+    fn dialogs_have_a_name_and_buttons() {
+        let read = read(|_, _| {
+            let buttons = modal_buttons([modal_button("ok", "Log Out")]);
+            modal_card("Leave?", 400.0)
+                .child(modal_title("Leave?"))
+                .child(buttons)
+        });
+        for part in ["Leave?", "Log Out", "dialog", "button"] {
+            assert!(read.contains(part), "{part} is missing from {read}");
+        }
+    }
+
+    #[test]
+    fn window_menus_say_what_is_checked_and_what_is_off() {
+        let read = read(|_, _| {
+            window_menu("Window Menu")
+                .child(window_menu_row("top", "Always on Top", true, true))
+                .child(window_menu_line())
+                .child(window_menu_row("move", "Move", false, false))
+        });
+        for part in ["Window Menu", "Always on Top", "disabled", "checked"] {
+            assert!(read.contains(part), "{part} is missing from {read}");
+        }
     }
 
     #[test]

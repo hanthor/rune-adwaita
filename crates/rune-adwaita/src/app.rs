@@ -9,6 +9,9 @@ use rune::{AppHandle, AppSpec, Cx, El, TextEdit, Titlebar, Tx};
 use crate::style::{HEADER_HEIGHT, Preferences, Style};
 use crate::window::Window;
 
+/// GNOME's interface and monospace fonts, for `AppSpec::families`.
+pub const FONTS: (&str, &str) = ("Adwaita Sans, Inter", "Adwaita Mono, ui-monospace");
+
 const TOAST_SECONDS: f64 = 5.0;
 
 /// An Adwaita app.
@@ -289,7 +292,7 @@ impl<A: App> Application<A> {
         let spec = AppSpec::<Shell<A>> {
             min_size: Some((360.0, 294.0)),
             scenes: self.scenes,
-            families: ("Adwaita Sans, Inter", "Adwaita Mono, ui-monospace"),
+            families: FONTS,
             poll: Some(|s, _, tx| s.poll(tx)),
             on_key: Some(|s, key, tx| {
                 let mut used = false;
