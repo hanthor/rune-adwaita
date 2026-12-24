@@ -136,9 +136,17 @@ pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
 
 // The top bar.
 
+/// How the top bar and its buttons change colour: GNOME takes 250 ms, and Rune would take twice
+/// that and draw twice the frames.
+const PANEL_FADE: Spring = Spring::snappy(0.25, 0.0);
+
 /// The top bar: three equal parts keep the middle one in the middle. Give it no more than that.
 pub fn panel() -> El {
-    row().w_full().h(PANEL_HEIGHT).items_center()
+    row()
+        .w_full()
+        .h(PANEL_HEIGHT)
+        .items_center()
+        .motion(PANEL_FADE)
 }
 
 /// A side of the [`panel`]; end the second one with `justify_end`.
@@ -159,6 +167,7 @@ pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
         .radius(height / 2.0)
         .fill(tint(rest))
         .hover_fill(tint(hover))
+        .motion(PANEL_FADE)
 }
 
 /// Text in a [`panel_button`].
