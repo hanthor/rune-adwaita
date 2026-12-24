@@ -1509,19 +1509,21 @@ pub fn window_menu_line() -> El {
         .child(line)
 }
 
-// How things come and go, unless [`Look::still`]. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
-// or one that a key or click made.
-
 // A window of the shell's own, over everything.
 
 /// The card a window of the shell is on, such as the list of keyboard shortcuts.
 pub fn window_card(label: &str) -> El {
-    col()
+    let (fill, border) = menu_colors();
+    let card = col()
         .key("dialog")
         .role("dialog")
         .label(label.to_owned())
         .radius(15.0)
-        .fill(Color::srgb(MENU))
+        .fill(fill);
+    match look().high_contrast {
+        true => card.border(1.0, border),
+        false => card,
+    }
 }
 
 /// A line across a [`window_card`], or down it.
@@ -1532,6 +1534,9 @@ pub fn rule(down: bool) -> El {
         false => line.h(1.0).w_full(),
     }
 }
+
+// How things come and go, unless [`Look::still`]. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
+// or one that a key or click made.
 
 /// The box around a text field in a [`window_card`], which goes in it.
 pub fn field() -> El {
@@ -1882,7 +1887,7 @@ mod tests {
             let button = panel_button("activities", "Activities", 12.0, !desktop);
             panel().child(panel_black(*desktop)).child(button)
         };
-        let mut rt = Runtime::new(true, view, (1280.0, PANEL_HEIGHT), Env::new(true, 1.0));
+        let mut rt = Runtime::new(true, view, (1280.0, panel_height()), Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(!rt.frame(0.02), "it moves at rest");
         for desktop in [false, true] {
