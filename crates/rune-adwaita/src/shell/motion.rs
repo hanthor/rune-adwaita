@@ -29,3 +29,12 @@ pub fn time(seconds: f32) -> f32 {
 pub fn tween(seconds: f32, easing: Easing) -> Curve {
     Curve::tween(time(seconds), easing)
 }
+
+/// A motion that something else timed, such as the compositor when fingers let go: what it says
+/// is final, and 0 seconds are a jump.
+pub fn settling(seconds: f32) -> Curve {
+    match seconds > 0.0 {
+        true => Curve::tween(seconds, EASE_OUT_CUBIC),
+        false => Curve::Instant,
+    }
+}

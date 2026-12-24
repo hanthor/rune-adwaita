@@ -351,29 +351,51 @@ pub fn panel_stop_sharing(key: &str, label: &str) -> El {
         .child(icon("screencast-stop-symbolic"))
 }
 
-/// The Activities button's picture: a dot per workspace, and a pill for the `active` one.
-pub fn workspace_dots(count: usize, active: usize) -> El {
+/// How long the pill of [`workspace_dots`] takes to the next one, and dots to come.
+pub const DOTS_MOVE: f32 = 0.25;
+const DOTS_COME: f32 = 0.5;
+
+/// The Activities button's picture: a dot per workspace, and a pill for the active one. `position`
+/// is that one, or between two of them during a swipe. They get there with `motion`.
+pub fn workspace_dots(count: usize, position: f32, motion: Curve) -> El {
     const DOT: f32 = 8.0;
+    const GAP: f32 = 5.0;
     let wide = match count {
         0..=2 => 3.625,
         3..=5 => 3.25,
         _ => 2.75,
     };
-    row()
-        .gap(5.0)
-        .items_center()
+    let come = tween(DOTS_COME, EASE_OUT_CUBIC);
+    let mut x = 0.0;
+    let dots = (0..count).map(|i| {
+        let open = (1.0 - (i as f32 - position).abs()).max(0.0);
+        // Each has the room of a whole dot; the small ones are drawn in its middle.
+        let width = DOT * (1.0 + (wide - 1.0) * open);
+        let dot = el()
+            .key(format!("dot-{i}"))
+            .absolute(x, 0.0)
+            .size(width, DOT)
+            .frame_motion(motion)
+            .radius(DOT / 2.0)
+            .fill(FG)
+            .opacity(0.5 + 0.5 * open)
+            .opacity_motion(motion)
+            .scale(0.75 + 0.25 * open)
+            .scale_motion(motion);
+        x += width + GAP;
+        match look().still {
+            true => dot,
+            false => dot
+                .transition(Transition::scale(0.0).allow_small_scale())
+                .transition_motion(come, come),
+        }
+    });
+    let dots: Vec<El> = dots.collect();
+    // The dots move in it, and it stays: the bar isn't laid out again for them.
+    let width = count.saturating_sub(1) as f32 * (DOT + GAP) + DOT * wide;
+    el().size(if count > 0 { width } else { 0.0 }, DOT)
         .a11y_hidden()
-        .children((0..count).map(|i| {
-            let on = i == active;
-            // Each has the room of a whole dot; the small ones are drawn in its middle.
-            let size = if on { DOT } else { DOT * 0.75 };
-            el().key(format!("dot-{i}"))
-                .size(if on { DOT * wide } else { size }, size)
-                .mx((DOT - size) / 2.0)
-                .radius(size / 2.0)
-                .fill(tint(if on { 1.0 } else { 0.5 }))
-                .motion(Spring::snappy(0.25, 0.0))
-        }))
+        .children(dots)
 }
 
 // Menus.
@@ -2178,7 +2200,11 @@ mod tests {
     fn view(d: &Demo, _: &mut Cx<Demo>) -> El {
         let bar = panel()
             .child(panel_side().child(
-                panel_button("activities", "Activities", 12.0, false).child(workspace_dots(2, 0)),
+                panel_button("activities", "Activities", 12.0, false).child(workspace_dots(
+                    2,
+                    0.0,
+                    Curve::Instant,
+                )),
             ))
             .child(panel_button("clock", "Date and Time", 12.0, false).child(panel_text("13:37")))
             .child(
