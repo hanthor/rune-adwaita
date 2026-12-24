@@ -143,6 +143,10 @@ it, a screen reader says nothing of what is on one.
 GNOME's high contrast, bigger text and no animations are an `adw::shell::Look`, which the shell
 gives to `adw::shell::set_look` whenever the settings change.
 
+`patches/optional/rune-wayland-surface-facts.patch` is optional. With it a surface that opens during an
+animation no longer stops that animation while Mesa asks the compositor the same questions again.
+Tuna Desktop doesn't use it: frames that were lost are then drawn, which takes CPU time.
+
 ## Tests
 
 `cargo test --workspace`. More is checked with:
