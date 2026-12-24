@@ -22,8 +22,8 @@
 //! ```
 
 use rune::{
-    Align, Beat, Color, Curve, Easing, Edge, El, GridTrack, Pixels, Sequence, Shadow, Span, Spring,
-    TextStyle, Transition, Vec2, col, el, rich, row, text,
+    Align, Beat, Color, Curve, Easing, Edge, El, GridTrack, Pixels, ScreenEdge, Sequence, Shadow,
+    Span, Spring, TextStyle, Transition, Vec2, col, el, rich, row, text,
 };
 use rune_headless::Slider;
 
@@ -1234,24 +1234,70 @@ pub fn app_tile(key: &str, name: &str, picture: Option<&Pixels>, icon: f32, sele
 /// The dash's icons, and the room each has.
 pub const DASH_ICON: f32 = 64.0;
 /// See [`DASH_ICON`].
-pub const DASH_ITEM: f32 = DASH_ICON + 12.0 + 4.0;
+pub const DASH_ITEM: f32 = DASH_ICON + DASH_AROUND;
+/// Around an icon: the padding and the margin of its item.
+const DASH_AROUND: f32 = 12.0 + 4.0;
 
-/// How big a [`dash`] with this many items is.
-pub fn dash_size(items: usize, separator: bool) -> (f32, f32) {
-    let line = if separator { 9.0 } else { 0.0 };
-    (
-        items as f32 * DASH_ITEM + line + 20.0,
-        DASH_ICON + 12.0 + 24.0,
-    )
+/// How a dash looks: GNOME's own by default, or as a dock at an edge of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DashLook {
+    /// How big its icons are.
+    pub icon: f32,
+    /// The edge of the screen it is at.
+    pub edge: ScreenEdge,
+    /// Along the whole edge, without corners.
+    pub flat: bool,
 }
 
-/// The dash: a row of [`dash_item`]s.
-pub fn dash() -> El {
-    let dash = row()
-        .h(DASH_ICON + 12.0 + 24.0)
-        .px(10.0)
+impl Default for DashLook {
+    fn default() -> Self {
+        Self {
+            icon: DASH_ICON,
+            edge: ScreenEdge::Bottom,
+            flat: false,
+        }
+    }
+}
+
+impl DashLook {
+    /// It goes down a side of the screen.
+    pub fn vertical(&self) -> bool {
+        matches!(self.edge, ScreenEdge::Left | ScreenEdge::Right)
+    }
+
+    /// The room each item has.
+    pub fn item(&self) -> f32 {
+        self.icon + DASH_AROUND
+    }
+
+    /// How long the [`dash`] with this many items is, and how thick.
+    pub fn size(&self, items: usize, separator: bool) -> (f32, f32) {
+        let line = if separator { 9.0 } else { 0.0 };
+        (
+            items as f32 * self.item() + line + 20.0,
+            self.icon + 12.0 + 24.0,
+        )
+    }
+
+    /// `along` the dash and across it, as width and height or x and y.
+    pub fn turned(&self, along: f32, across: f32) -> (f32, f32) {
+        match self.vertical() {
+            true => (across, along),
+            false => (along, across),
+        }
+    }
+}
+
+/// The dash: a line of [`dash_item`]s.
+pub fn dash(look_: DashLook) -> El {
+    let thick = look_.size(0, false).1;
+    let dash = match look_.vertical() {
+        true => col().w(thick).py(10.0),
+        false => row().h(thick).px(10.0),
+    };
+    let dash = dash
         .items_center()
-        .radius(28.0)
+        .radius(if look_.flat { 0.0 } else { 28.0 })
         .fill(Color::srgb(pick(0x38383b, 0x252525)));
     match look().high_contrast {
         true => dash.border(2.0, tint(0.4)),
@@ -1260,29 +1306,86 @@ pub fn dash() -> El {
 }
 
 /// Between favourite apps and those that are only running.
-pub fn dash_separator() -> El {
-    el().size(1.0, 64.0)
-        .mx(4.0)
-        .fill(overview_text().alpha(pick(0.1, 0.5)))
+pub fn dash_separator(look: DashLook) -> El {
+    let (width, height) = look.turned(1.0, look.icon);
+    let line = el()
+        .size(width, height)
+        .fill(overview_text().alpha(pick(0.1, 0.5)));
+    match look.vertical() {
+        true => line.my(4.0),
+        false => line.mx(4.0),
+    }
 }
 
-/// An item of the [`dash`]: `icon` is [`DASH_ICON`] big. A dot marks a `running` app.
-pub fn dash_item(key: &str, label: &str, icon: El, running: bool, on: bool) -> El {
-    const SIDE: f32 = DASH_ICON + 12.0;
+/// What marks a running app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// A round one.
+    Dot,
+    /// A square one.
+    Square,
+    /// A short line.
+    Dash,
+    /// Several of them are one bar with gaps.
+    Segment,
+    /// One line over the whole icon.
+    Solid,
+}
+
+impl Mark {
+    /// How long and how thick one is.
+    fn size(self) -> (f32, f32) {
+        match self {
+            Self::Dot | Self::Square => (5.0, 5.0),
+            Self::Dash | Self::Segment => (10.0, 3.0),
+            Self::Solid => (32.0, 3.0),
+        }
+    }
+}
+
+/// An item of the [`dash`]: `icon` is as big as the look says. The marks are at the edge of the
+/// screen.
+pub fn dash_item(
+    look: DashLook,
+    key: &str,
+    label: &str,
+    icon: El,
+    (mark, count): (Mark, usize),
+    on: bool,
+) -> El {
+    let side = look.icon + 12.0;
     let item = pressable(col(), key, label)
-        .size(SIDE, SIDE)
-        .mx(2.0)
+        .size(side, side)
         .items_center()
         .justify_center()
         .radius(16.0)
         .fill(tint(if on { 0.1 } else { 0.0 }))
         .hover_fill(tint(if on { 0.13 } else { 0.06 }))
         .child(icon);
-    if !running {
+    let item = match look.vertical() {
+        true => item.my(2.0),
+        false => item.mx(2.0),
+    };
+    if count == 0 {
         return item;
     }
-    let dot = el().size(5.0, 5.0).radius(2.5).fill(overview_text());
-    item.child(dot.absolute((SIDE - 5.0) / 2.0, SIDE - 2.0))
+    let (long, thick) = mark.size();
+    let (width, height) = look.turned(long, thick);
+    let radius = if mark == Mark::Dot { 2.5 } else { 0.0 };
+    let one = || {
+        el().size(width, height)
+            .radius(radius)
+            .fill(overview_text())
+    };
+    let line = if look.vertical() { col() } else { row() };
+    let length = count as f32 * (long + 2.0) - 2.0;
+    let across = match look.edge {
+        ScreenEdge::Bottom | ScreenEdge::Right => side - thick,
+        ScreenEdge::Top | ScreenEdge::Left => 0.0,
+    };
+    let (x, y) = look.turned((side - length) / 2.0, across);
+    let marks = (0..count).map(|_| one());
+    item.child(line.gap(2.0).children(marks).absolute(x, y))
 }
 
 /// The size of the app icon over a window in the overview.
@@ -1502,8 +1605,12 @@ pub fn switcher_row(size: (f32, f32), scroll: f32, items: impl IntoIterator<Item
 
 /// What says that an app has several windows, for below its [`switcher_item`] of this size.
 pub fn switcher_arrow(item: f32, selected: bool) -> El {
-    symbolic("switcher-arrow-symbolic", 8.0, tint(if selected { 1.0 } else { 0.8 }))
-        .absolute((item / 2.0).floor() - 4.0, item + 4.0)
+    symbolic(
+        "switcher-arrow-symbolic",
+        8.0,
+        tint(if selected { 1.0 } else { 0.8 }),
+    )
+    .absolute((item / 2.0).floor() - 4.0, item + 4.0)
 }
 
 /// An item of the [`switcher`] for a window, with room for its picture and a line of text under
@@ -1924,6 +2031,16 @@ pub fn fading(e: El) -> El {
         .transition_motion(quad, quad)
 }
 
+/// The same in another time than GNOME's.
+pub fn fading_for(e: El, seconds: f32) -> El {
+    if look().still {
+        return e;
+    }
+    let quad = Curve::tween(seconds, EASE_OUT_QUAD);
+    e.transition(Transition::opacity())
+        .transition_motion(quad, quad)
+}
+
 /// The [`switcher`]: it is there at once, and fades when it goes.
 pub fn fading_out(e: El) -> El {
     if look().still {
@@ -2167,7 +2284,14 @@ mod tests {
     #[test]
     fn sizes_match_the_parts() {
         // Three favourites and Show Apps, as GNOME Shell lays them out.
-        assert_eq!(dash_size(4, false), (340.0, 100.0));
+        assert_eq!(DashLook::default().size(4, false), (340.0, 100.0));
+        let dock = DashLook {
+            icon: 48.0,
+            edge: ScreenEdge::Left,
+            flat: false,
+        };
+        assert_eq!(dock.size(4, true), (285.0, 84.0));
+        assert_eq!(dock.turned(285.0, 84.0), (84.0, 285.0));
         assert_eq!(menu_size((364.0, 158.0), QUICK_PADDING), (414.0, 208.0));
     }
 

@@ -2,9 +2,7 @@
 
 use rune::*;
 
-use super::{
-    DASH_ICON, DASH_ITEM, body, line, menu_colors, overview_text, pressable, tint, type_scale,
-};
+use super::{DashLook, body, line, menu_colors, overview_text, pressable, tint, type_scale};
 use crate::icon::symbolic;
 
 /// A folder in the app grid: `picture` is `icon` points big, as is an app's in
@@ -147,14 +145,15 @@ pub fn app_menu_heading(label: &str) -> El {
 }
 
 /// The room the dash makes for an app that is dragged over it.
-pub fn dash_room() -> El {
+pub fn dash_room(look: DashLook) -> El {
+    let (width, height) = look.turned(look.icon, look.icon / 2.0);
     let mark = el()
-        .size(DASH_ICON, DASH_ICON / 2.0)
+        .size(width, height)
         .radius(8.0)
         .fill(overview_text().alpha(0.12));
     col()
         .key("dash-room")
-        .size(DASH_ITEM, DASH_ITEM)
+        .size(look.item(), look.item())
         .items_center()
         .justify_center()
         .child(mark)
