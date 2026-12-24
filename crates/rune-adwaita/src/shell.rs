@@ -320,6 +320,32 @@ pub fn panel_icon(name: &str) -> El {
     symbolic(name, 16.0, FG).mx(4.0)
 }
 
+/// GNOME Shell's colour for what watches or listens.
+const PRIVACY: u32 = 0xff7800;
+
+/// A status icon in a [`panel_button`], for something that watches or listens.
+pub fn panel_alert(name: &str) -> El {
+    symbolic(name, 16.0, Color::srgb(PRIVACY)).mx(4.0)
+}
+
+/// The button of the top bar that stops others from seeing the screen.
+pub fn panel_stop_sharing(key: &str, label: &str) -> El {
+    let height = panel_height() - 6.0;
+    let icon = |name| symbolic(name, 16.0, FG);
+    pressable(row(), key, label)
+        .h(height)
+        .mx(3.0)
+        .px(9.0)
+        .gap(6.0)
+        .items_center()
+        .radius(height / 2.0)
+        .fill(Color::srgb(PRIVACY))
+        .hover_fill(Color::srgb(0xff8c26))
+        .motion(PANEL_FADE)
+        .child(icon("screen-shared-symbolic"))
+        .child(icon("screencast-stop-symbolic"))
+}
+
 /// The Activities button's picture: a dot per workspace, and a pill for the `active` one.
 pub fn workspace_dots(count: usize, active: usize) -> El {
     const DOT: f32 = 8.0;
@@ -595,13 +621,13 @@ pub fn network_icon(name: &str, locked: bool) -> El {
 pub const QUICK_SLIDER: f32 = 34.0;
 
 /// A slider of quick settings, from 0 to `limit`: an icon and a track as wide as what is left.
-/// `change` gets every new value.
+/// `change` gets every new value, and whether the pointer is done with it.
 pub fn quick_slider<S: 'static>(
     key: &str,
     label: &str,
     (value, limit): (f64, f64),
     accent: Option<Color>,
-    change: impl Fn(&mut S, f64) + 'static,
+    change: impl Fn(&mut S, f64, bool) + 'static,
 ) -> El {
     const KNOB: f32 = 20.0;
     const TRACK: f32 = 4.0;
@@ -649,7 +675,7 @@ pub fn quick_slider<S: 'static>(
         .keyboard_step_f64(limit / 20.0)
         .label(label)
         .knob_size(KNOB)
-        .on_change_f64(move |s: &mut S, v, _| change(s, v))
+        .on_change_f64(move |s: &mut S, v, done| change(s, v, done))
         .content(visual)
         .build()
 }
@@ -1376,6 +1402,22 @@ pub fn modal_button_if(enabled: bool, key: &str, label: &str) -> El {
         .disabled(!enabled)
         .child(line(label, bold()).color(color).a11y_hidden());
     if enabled { outlined(button) } else { button }
+}
+
+/// One of several things to choose from in a dialog: a picture over its name.
+pub fn modal_choice(key: &str, label: &str, picture: El) -> El {
+    let choice = pressable(col(), key, label)
+        .grow(1.0)
+        .px(12.0)
+        .py(17.0)
+        .gap(6.0)
+        .items_center()
+        .radius(12.0)
+        .hover_fill(tint(0.1))
+        .focus_fill(tint(0.1))
+        .child(picture.a11y_hidden())
+        .child(line(label, bold()).a11y_hidden());
+    outlined(choice)
 }
 
 /// The box around a dialog's text field, which goes in it.
