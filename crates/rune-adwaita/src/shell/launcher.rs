@@ -64,14 +64,15 @@ pub const FOLDER_CARD: (f32, f32) = (722.0, 720.0);
 
 /// The dialog of an open folder.
 pub fn folder_card(name: &str) -> El {
-    col()
+    let card = col()
         .key("folder")
         .role("dialog")
         .label(name.to_owned())
         .size(FOLDER_CARD.0, FOLDER_CARD.1)
         .radius(64.0)
         .fill(Color::srgb(0x38383b))
-        .border(1.0, overview_text().alpha(0.1))
+        .border(1.0, overview_text().alpha(0.1));
+    super::behind(card, super::glass().folder)
 }
 
 /// What the name of a folder is written in.

@@ -31,7 +31,9 @@ use std::cell::Cell;
 
 use crate::icon::{lookup, symbolic};
 
+mod glass;
 mod launcher;
+pub use glass::{Glass, behind, glass, set_glass};
 pub use launcher::*;
 
 /// What the user asks of every part, from GNOME's accessibility settings.
@@ -282,9 +284,20 @@ pub fn panel() -> El {
 }
 
 /// The black of the [`panel`], its first child: `shown` but in the overview, where the bar is over
-/// the wallpaper.
+/// the wallpaper. With [`Glass::panel`] another one takes its place, and either fades.
 pub fn panel_black(shown: bool) -> El {
-    panel_shade("black", Color::BLACK, 0.0, shown)
+    let Glass {
+        panel, panel_tint, ..
+    } = glass();
+    let black = panel_shade("black", Color::BLACK, 0.0, shown && !panel);
+    let over = panel_shade("glass", panel_tint, 0.0, shown && panel);
+    let over = behind(over, (shown && panel).then_some(panel_tint));
+    el().absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .a11y_hidden()
+        .child(black)
+        .child(over)
 }
 
 /// A side of the [`panel`]; end the second one with `justify_end`.
@@ -295,12 +308,16 @@ pub fn panel_side() -> El {
 /// A button of the top bar: a pill that shows under the pointer and while its menu is open.
 /// GNOME pads the clock and Activities by 12 points and the others by 9.
 pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
-    const OPEN: f32 = 0.28;
-    // White over what is there already: 32% in all when it is open.
+    // Less over a blur, where white text needs what is behind it to stay dark.
+    let (under, down, both) = match glass().panel {
+        true => (0.12, 0.18, 0.22),
+        false => (0.17, 0.28, 0.32),
+    };
+    // White over what is there already: `both` in all when it is open.
     let hover = if open {
-        1.0 - (1.0 - 0.32) / (1.0 - OPEN)
+        1.0 - (1.0 - both) / (1.0 - down)
     } else {
-        0.17
+        under
     };
     let height = panel_height() - 6.0;
     pressable(row(), key, label)
@@ -311,7 +328,7 @@ pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
         .radius(height / 2.0)
         .hover_fill(tint(hover))
         .motion(PANEL_FADE)
-        .child(panel_shade("open", tint(OPEN), height / 2.0, open))
+        .child(panel_shade("open", tint(down), height / 2.0, open))
 }
 
 /// Text in a [`panel_button`].
@@ -322,6 +339,18 @@ pub fn panel_text(content: impl Into<String>) -> El {
 /// A status icon in a [`panel_button`].
 pub fn panel_icon(name: &str) -> El {
     symbolic(name, 16.0, FG).mx(4.0)
+}
+
+/// The dot on an icon in the top bar that says something new came, such as a copy.
+pub fn panel_badge(on: bool) -> El {
+    el().key("badge")
+        .pin(None, None, Some(3.0), Some(0.0))
+        .size(6.0, 6.0)
+        .radius(3.0)
+        .fill(Color::srgb(0x26a269))
+        .opacity(if on { 1.0 } else { 0.0 })
+        .opacity_motion(Curve::tween(0.6, EASE_OUT_QUAD))
+        .a11y_hidden()
 }
 
 /// GNOME Shell's colour for what watches or listens.
@@ -385,11 +414,31 @@ pub fn menu_size(content: (f32, f32), padding: f32) -> (f32, f32) {
 
 /// The card of a menu, filling a surface of [`menu_size`] but for the margin.
 pub fn menu(radius: f32, padding: f32, content: El) -> El {
-    let (fill, border) = menu_colors();
-    menu_card(radius, padding, fill, border, content)
+    menu_over(glass().menus, radius, padding, content)
 }
 
-fn menu_card(radius: f32, padding: f32, fill: Color, border: Color, content: El) -> El {
+/// The [`menu`] of the clock.
+pub fn calendar_menu(radius: f32, padding: f32, content: El) -> El {
+    menu_over(glass().calendar, radius, padding, content)
+}
+
+/// The [`menu`] of quick settings.
+pub fn quick_settings_menu(radius: f32, padding: f32, content: El) -> El {
+    menu_over(glass().quick_settings, radius, padding, content)
+}
+
+fn menu_over(glass: Option<Color>, radius: f32, padding: f32, content: El) -> El {
+    let (fill, border) = menu_colors();
+    menu_card((fill, glass), border, radius, padding, content)
+}
+
+fn menu_card(
+    (fill, glass): (Color, Option<Color>),
+    border: Color,
+    radius: f32,
+    padding: f32,
+    content: El,
+) -> El {
     let card = col()
         .grow(1.0)
         .w_full()
@@ -405,6 +454,7 @@ fn menu_card(radius: f32, padding: f32, fill: Color, border: Color, content: El)
             ..Shadow::default()
         })
         .child(content);
+    let card = behind(card, glass);
     col().w_full().h_full().padding(MENU_MARGIN).child(card)
 }
 
@@ -538,7 +588,8 @@ pub fn dimmed_menu(radius: f32, padding: f32, content: El) -> El {
         (Color::srgb(0x202023), Color::srgb(0x28282b)),
         (Color::srgb(0x101010), tint(0.3)),
     );
-    menu_card(radius, padding, fill, border, content)
+    let fill = (fill, glass().quick_settings_dimmed);
+    menu_card(fill, border, radius, padding, content)
 }
 
 /// How high a row of a [`quick_menu`] is.
@@ -1264,10 +1315,8 @@ pub fn banner(message: El) -> El {
         color: Color::BLACK.alpha(0.2),
         ..Shadow::default()
     };
-    col()
-        .w_full()
-        .padding(BANNER_MARGIN)
-        .child(message.box_shadow(shadow))
+    let message = behind(message.box_shadow(shadow), glass().banners);
+    col().w_full().padding(BANNER_MARGIN).child(message)
 }
 
 // The overview.
@@ -1408,6 +1457,7 @@ pub fn dash(look_: DashLook) -> El {
         .items_center()
         .radius(if look_.flat { 0.0 } else { 28.0 })
         .fill(Color::srgb(pick(0x38383b, 0x252525)));
+    let dash = behind(dash, glass().dash);
     match look().high_contrast {
         true => dash.border(2.0, tint(0.4)),
         false => dash,
@@ -1553,6 +1603,10 @@ pub fn window_close(key: &str, label: &str) -> El {
 
 /// The pill of the on-screen display: a 32 point icon, a text, or what you add.
 pub fn osd(key: &str, label: &str) -> El {
+    behind(osd_pill(key, label), glass().osds)
+}
+
+fn osd_pill(key: &str, label: &str) -> El {
     row()
         .key(key.to_owned())
         .role("status")
@@ -1629,7 +1683,7 @@ pub fn monitor_label(label: &str) -> El {
 /// Where the active workspace is among `count`, shown for a moment after switching.
 pub fn workspace_switcher(count: usize, active: usize) -> El {
     let label = format!("Workspace {} of {count}", active + 1);
-    osd("workspace-switcher", &label).children((0..count).map(|i| {
+    osd_pill("workspace-switcher", &label).children((0..count).map(|i| {
         let (size, shade) = if i == active {
             (32.0 / 3.0, 1.0)
         } else {
@@ -1647,6 +1701,11 @@ pub fn workspace_switcher(count: usize, active: usize) -> El {
 
 /// The card behind the windows or apps that Alt+Tab goes through.
 pub fn switcher() -> El {
+    behind(window_switcher(), glass().switchers)
+}
+
+/// The same behind single windows, which is always opaque.
+pub fn window_switcher() -> El {
     col()
         .role("list")
         .padding(13.0)
@@ -1767,11 +1826,12 @@ pub fn modal_shade(width: f32, height: f32) -> El {
     // An ellipse through the corners.
     let radius = [width, height].map(|side| side * std::f32::consts::FRAC_1_SQRT_2);
     let dark = |amount| Color::srgb(0).alpha(amount);
-    el().absolute(0.0, 0.0).size(width, height).radial_gradient(
+    let shade = el().absolute(0.0, 0.0).size(width, height).radial_gradient(
         [0.5, 0.5],
         radius,
         [(0.0, dark(0.5)), (1.0, dark(0.854))],
-    )
+    );
+    behind(shade, glass().backdrops.then_some(Color::TRANSPARENT))
 }
 
 /// How wide a [`modal_card`] is. Bigger text makes it wider.
@@ -1781,7 +1841,7 @@ fn modal_width(width: f32) -> f32 {
 
 /// A dialog's card. `width` is without its padding.
 pub fn modal_card(label: &str, width: f32) -> El {
-    col()
+    let card = col()
         .key("dialog")
         .role("alertdialog")
         .label(label.to_owned())
@@ -1789,7 +1849,8 @@ pub fn modal_card(label: &str, width: f32) -> El {
         .padding(24.0)
         .pt(36.0)
         .radius(18.0)
-        .fill(menu_colors().0)
+        .fill(menu_colors().0);
+    behind(card, glass().dialogs)
 }
 
 /// The title of a [`modal_card`].
@@ -1823,6 +1884,67 @@ pub fn modal_buttons(buttons: impl IntoIterator<Item = El>) -> El {
         .children(buttons.into_iter().map(share))
 }
 
+/// Rows to choose one of in a dialog, each a [`modal_radio`].
+pub fn modal_radios(label: &str, rows: impl IntoIterator<Item = El>) -> El {
+    let mut list = col()
+        .role("radiogroup")
+        .label(label.to_owned())
+        .w_full()
+        .mt(23.0)
+        .radius(12.0)
+        .fill(tint(0.08));
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            list = list.child(el().w_full().h(1.0).fill(Color::srgb(0x2d2d31)));
+        }
+        list = list.child(row);
+    }
+    list
+}
+
+/// One of [`modal_radios`]: what it is, and what comes of it.
+pub fn modal_radio(key: &str, title: &str, detail: &str, on: bool) -> El {
+    let dot = el().size(8.0, 8.0).radius(4.0).fill(FG);
+    let mark = col()
+        .size(20.0, 20.0)
+        .items_center()
+        .justify_center()
+        .radius(10.0)
+        .children(on.then_some(dot));
+    let mark = match on {
+        true => mark.fill(Color::srgb(ACCENT)),
+        false => mark.border(2.0, tint(pick(0.15, 0.5))),
+    };
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(line(title, body()))
+        .child(line(detail, small(400.0)).color(secondary()));
+    pressable(row(), key, title)
+        .role("radio")
+        .description(detail.to_owned())
+        .checked(on)
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(4.0)
+        .items_center()
+        .radius(12.0)
+        .hover_fill(tint(0.07))
+        .child(mark)
+        .child(words.a11y_hidden())
+}
+
+/// A [`modal_button`] for what can't be undone.
+pub fn modal_destructive(key: &str, label: &str) -> El {
+    let red = Color::srgb(0xff938c);
+    labelled_button(true, key, label, red)
+        .fill(red.alpha(0.15))
+        .hover_fill(red.alpha(0.25))
+        .focus_ring(2.0, -2.0, red)
+}
+
 /// A button of [`modal_buttons`].
 pub fn modal_button(key: &str, label: &str) -> El {
     modal_button_if(true, key, label)
@@ -1830,7 +1952,10 @@ pub fn modal_button(key: &str, label: &str) -> El {
 
 /// A [`modal_button`] that can only be pressed when `enabled`.
 pub fn modal_button_if(enabled: bool, key: &str, label: &str) -> El {
-    let color = tint(if enabled { 1.0 } else { 0.5 });
+    labelled_button(enabled, key, label, tint(if enabled { 1.0 } else { 0.5 }))
+}
+
+fn labelled_button(enabled: bool, key: &str, label: &str, color: Color) -> El {
     let ring = Color::srgb(0x79a0d0);
     let button = pressable(row(), key, label)
         .h(room(43.0, bold().line_height, 14.0))
