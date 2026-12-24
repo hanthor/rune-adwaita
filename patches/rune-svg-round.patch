@@ -1,0 +1,83 @@
+diff --git a/crates/rune-svg/src/compile/shapes.rs b/crates/rune-svg/src/compile/shapes.rs
+index d8879c06..302ee20d 100644
+--- a/crates/rune-svg/src/compile/shapes.rs
++++ b/crates/rune-svg/src/compile/shapes.rs
+@@ -504,6 +504,7 @@ pub(crate) fn build_rect(
+         pb.line_to(x, y + h);
+         pb.close();
+     } else if (rx_v - ry_v).abs() < 1e-5 {
++        pb.set_conic_tolerance(ROUND_TOL * rx_v);
+         pb.push_round_rect(Point::new(x, y), Point::new(x + w, y + h), rx_v);
+     } else {
+         // Elliptical rounded corners using cubic kappa approximation.
+@@ -525,6 +526,11 @@ pub(crate) fn build_rect(
+     pb.finish()
+ }
+ 
++/// How far a round shape may be off, as a share of its radius. Paths are built in the drawing's own
++/// units, before its size on screen is known: a distance that is nothing in a drawing 1000 units wide
++/// makes the circles of a 16-unit icon square.
++const ROUND_TOL: f32 = 1e-3;
++
+ /// Builds a `<circle>` path.
+ pub(crate) fn build_circle(
+     cx: Option<&str>,
+@@ -541,6 +547,7 @@ pub(crate) fn build_circle(
+         return None;
+     }
+     let mut pb = PathBuilder::new();
++    pb.set_conic_tolerance(ROUND_TOL * r);
+     pb.push_circle(cx, cy, r);
+     pb.finish()
+ }
+@@ -563,6 +570,7 @@ pub(crate) fn build_ellipse(
+     }
+     let rect = Rect::from_xywh(cx - rx, cy - ry, rx * 2.0, ry * 2.0)?;
+     let mut pb = PathBuilder::new();
++    pb.set_conic_tolerance(ROUND_TOL * rx.min(ry));
+     pb.push_oval(rect);
+     pb.finish()
+ }
+diff --git a/crates/rune-svg/src/tests.rs b/crates/rune-svg/src/tests.rs
+index 50c2eee9..4b8152bb 100644
+--- a/crates/rune-svg/src/tests.rs
++++ b/crates/rune-svg/src/tests.rs
+@@ -993,3 +993,38 @@ fn to_canvas_ops_caps_cumulative_expanded_gradient_stops() {
+     assert!(plan(&over_fill).to_canvas_ops().is_none(), "fill overflow must return None");
+     assert!(plan(&over_stroke).to_canvas_ops().is_none(), "stroke overflow must return None");
+ }
++
++#[test]
++fn round_shapes_are_round_whatever_the_units_of_the_drawing() {
++    // The same drawing in units of 1/16 and of 1/1600 of its width, both 320 pixels wide.
++    for unit in [1.0, 100.0] {
++        let side = 16.0 * unit;
++        let (c, r) = (8.0 * unit, 3.0 * unit);
++        let (edge, d) = (5.0 * unit, 6.0 * unit);
++        for shape in [
++            format!(r#"<circle cx="{c}" cy="{c}" r="{r}"/>"#),
++            format!(r#"<ellipse cx="{c}" cy="{c}" rx="{r}" ry="{r}"/>"#),
++            format!(r#"<rect x="{edge}" y="{edge}" width="{d}" height="{d}" rx="{r}"/>"#),
++        ] {
++            let svg = format!(
++                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {side} {side}">{shape}</svg>"#
++            );
++            let (w, h, _, rgba) =
++                render_svg_rgba(svg.as_bytes(), 320, &SvgOptions::default()).unwrap();
++            assert_eq!((w, h), (320, 320));
++            for y in 0..h {
++                for x in 0..w {
++                    let (dx, dy) = (x as f32 + 0.5 - 160.0, y as f32 + 0.5 - 160.0);
++                    let off = (dx * dx + dy * dy).sqrt() - 60.0;
++                    // The pixels the edge goes through have any value.
++                    if off.abs() < 1.0 {
++                        continue;
++                    }
++                    let alpha = pixel_at(&rgba, w, x, y)[3];
++                    let want = if off < 0.0 { 255 } else { 0 };
++                    assert_eq!(alpha, want, "{shape}: {x},{y} is {off} from the edge");
++                }
++            }
++        }
++    }
++}

@@ -135,12 +135,14 @@ menus of a real panel need it. To use it, apply it to a checkout of Rune:
 git apply path/to/rune-layer-popups.patch
 git apply path/to/rune-overlay-a11y.patch
 git apply path/to/rune-popup-blur.patch
+git apply path/to/rune-svg-round.patch
 cargo run -p rune --example panel_menu
 ```
 
 The second patch tells assistive technology which layer-shell surface has the keyboard. Without
 it, a screen reader says nothing of what is on one. The third one has the compositor blur what is
-behind a menu with a `system_material`, as Rune asks for on layer-shell surfaces already.
+behind a menu with a `system_material`, as Rune asks for on layer-shell surfaces already. The fourth
+one keeps circles and rounded corners round when a small SVG, such as a logo, is drawn big.
 
 `adw::shell::Glass` says which parts of the shell are translucent, and in which colour. Without one
 nothing is.

@@ -22,8 +22,8 @@
 //! ```
 
 use rune::{
-    Align, Beat, Color, Curve, Easing, Edge, El, GridTrack, Pixels, ScreenEdge, Sequence, Shadow,
-    Span, Spring, TextStyle, Transition, Vec2, col, el, rich, row, text,
+    Align, Beat, Color, Curve, Edge, El, GridTrack, Pixels, ScreenEdge, Sequence, Shadow, Span,
+    Spring, TextStyle, Transition, Vec2, col, el, rich, row, text,
 };
 use rune_headless::Slider;
 
@@ -33,8 +33,11 @@ use crate::icon::{lookup, symbolic};
 
 mod glass;
 mod launcher;
+mod motion;
 pub use glass::{Glass, behind, glass, set_glass};
 pub use launcher::*;
+use motion::EASE_OUT_BACK;
+pub use motion::*;
 
 /// What the user asks of every part, from GNOME's accessibility settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -256,7 +259,9 @@ pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
 // The top bar.
 
 /// How the top bar's parts move and light up under the pointer. Rune would take twice that.
-const PANEL_FADE: Spring = Spring::snappy(0.25, 0.0);
+fn panel_fade() -> Spring {
+    Spring::snappy(time(0.25), 0.0)
+}
 
 /// A colour under a part of the top bar that comes and goes in GNOME's 250 ms. It is a fade and
 /// no change of the part's own colour, as that would be a spring: those are drawn for another
@@ -269,7 +274,7 @@ fn panel_shade(key: &str, color: Color, radius: f32, shown: bool) -> El {
         .radius(radius)
         .fill(color)
         .opacity(if shown { 1.0 } else { 0.0 })
-        .opacity_motion(Curve::tween(0.25, EASE_OUT_QUAD))
+        .opacity_motion(tween(0.25, EASE_OUT_QUAD))
         .a11y_hidden()
 }
 
@@ -280,7 +285,7 @@ pub fn panel() -> El {
         .w_full()
         .h(panel_height())
         .items_center()
-        .motion(PANEL_FADE)
+        .motion(panel_fade())
 }
 
 /// The black of the [`panel`], its first child: `shown` but in the overview, where the bar is over
@@ -298,6 +303,11 @@ pub fn panel_black(shown: bool) -> El {
         .a11y_hidden()
         .child(black)
         .child(over)
+}
+
+/// The near black of the [`panel`] over the shade of an open folder, after [`panel_black`].
+pub fn panel_dim(shown: bool) -> El {
+    panel_shade("dim", Color::srgb(0x070708), 0.0, shown)
 }
 
 /// A side of the [`panel`]; end the second one with `justify_end`.
@@ -327,7 +337,7 @@ pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
         .items_center()
         .radius(height / 2.0)
         .hover_fill(tint(hover))
-        .motion(PANEL_FADE)
+        .motion(panel_fade())
         .child(panel_shade("open", tint(down), height / 2.0, open))
 }
 
@@ -379,34 +389,56 @@ pub fn panel_stop_sharing(key: &str, label: &str) -> El {
         .radius(height / 2.0)
         .fill(Color::srgb(PRIVACY))
         .hover_fill(Color::srgb(0xff8c26))
-        .motion(PANEL_FADE)
+        .motion(panel_fade())
         .child(icon("screen-shared-symbolic"))
         .child(icon("screencast-stop-symbolic"))
 }
 
-/// The Activities button's picture: a dot per workspace, and a pill for the `active` one.
-pub fn workspace_dots(count: usize, active: usize) -> El {
+/// How long the pill of [`workspace_dots`] takes to the next one, and dots to come.
+pub const DOTS_MOVE: f32 = 0.25;
+const DOTS_COME: f32 = 0.5;
+
+/// The Activities button's picture: a dot per workspace, and a pill for the active one. `position`
+/// is that one, or between two of them during a swipe. They get there with `motion`.
+pub fn workspace_dots(count: usize, position: f32, motion: Curve) -> El {
     const DOT: f32 = 8.0;
+    const GAP: f32 = 5.0;
     let wide = match count {
         0..=2 => 3.625,
         3..=5 => 3.25,
         _ => 2.75,
     };
-    row()
-        .gap(5.0)
-        .items_center()
+    let come = tween(DOTS_COME, EASE_OUT_CUBIC);
+    let mut x = 0.0;
+    let dots = (0..count).map(|i| {
+        let open = (1.0 - (i as f32 - position).abs()).max(0.0);
+        // Each has the room of a whole dot; the small ones are drawn in its middle.
+        let width = DOT * (1.0 + (wide - 1.0) * open);
+        let dot = el()
+            .key(format!("dot-{i}"))
+            .absolute(x, 0.0)
+            .size(width, DOT)
+            .frame_motion(motion)
+            .radius(DOT / 2.0)
+            .fill(FG)
+            .opacity(0.5 + 0.5 * open)
+            .opacity_motion(motion)
+            .scale(0.75 + 0.25 * open)
+            .scale_motion(motion);
+        x += width + GAP;
+        match look().still {
+            true => dot,
+            false => dot
+                .transition(Transition::scale(0.0).allow_small_scale())
+                .transition_motion(come, come),
+        }
+    });
+    let dots: Vec<El> = dots.collect();
+    // The dots move in it, and it stays: the bar isn't laid out again for them.
+    let width = count.saturating_sub(1) as f32 * (DOT + GAP) + DOT * wide;
+    el().size(if count > 0 { width } else { 0.0 }, DOT)
         .a11y_hidden()
-        .children((0..count).map(|i| {
-            let on = i == active;
-            // Each has the room of a whole dot; the small ones are drawn in its middle.
-            let size = if on { DOT } else { DOT * 0.75 };
-            el().key(format!("dot-{i}"))
-                .size(if on { DOT * wide } else { size }, size)
-                .mx((DOT - size) / 2.0)
-                .radius(size / 2.0)
-                .fill(tint(if on { 1.0 } else { 0.5 }))
-                .motion(Spring::snappy(0.25, 0.0))
-        }))
+        .children(dots)
 }
 
 // Menus.
@@ -1767,7 +1799,7 @@ pub fn switcher_item(
 
 /// The items of a [`switcher`] in a row, of which `size` is seen. The rest is `scroll` to the left.
 pub fn switcher_row(size: (f32, f32), scroll: f32, items: impl IntoIterator<Item = El>) -> El {
-    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
+    let quad = tween(FADE, EASE_OUT_QUAD);
     let row = row()
         .gap(SWITCHER_GAP)
         .items_start()
@@ -2251,11 +2283,6 @@ pub fn chip(icon: Option<&str>, words: &str) -> El {
         .child(line(words, small(400.0)))
 }
 
-/// Clutter's ease-out-quad.
-pub const EASE_OUT_QUAD: Easing = Easing::cubic(0.5, 1.0, 0.89, 1.0);
-/// Clutter's ease-out-back, a bit too far and back.
-const EASE_OUT_BACK: Easing = Easing::cubic(0.34, 1.56, 0.64, 1.0);
-
 /// How long dialogs, the on-screen display and other [`fading`] things take.
 pub const FADE: f32 = 0.1;
 /// How long a [`dropping`] banner takes.
@@ -2271,7 +2298,7 @@ pub fn fading(e: El) -> El {
     if look().still {
         return e;
     }
-    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
+    let quad = tween(FADE, EASE_OUT_QUAD);
     e.transition(Transition::opacity())
         .transition_motion(quad, quad)
 }
@@ -2281,7 +2308,7 @@ pub fn fading_for(e: El, seconds: f32) -> El {
     if look().still {
         return e;
     }
-    let quad = Curve::tween(seconds, EASE_OUT_QUAD);
+    let quad = tween(seconds, EASE_OUT_QUAD);
     e.transition(Transition::opacity())
         .transition_motion(quad, quad)
 }
@@ -2292,7 +2319,7 @@ pub fn fading_in(e: El) -> El {
         return e;
     }
     // `WINDOW_OVERLAY_FADE_TIME`.
-    let quad = Curve::tween(0.2, EASE_OUT_QUAD);
+    let quad = tween(0.2, EASE_OUT_QUAD);
     e.transition(Transition::asymmetric(
         Transition::opacity(),
         Transition::none(),
@@ -2305,7 +2332,7 @@ pub fn fading_out(e: El) -> El {
     if look().still {
         return e;
     }
-    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
+    let quad = tween(FADE, EASE_OUT_QUAD);
     e.transition(Transition::asymmetric(
         Transition::none(),
         Transition::opacity(),
@@ -2318,8 +2345,8 @@ pub fn dropping(e: El) -> El {
     if look().still {
         return e;
     }
-    let back = Curve::tween(DROP, EASE_OUT_BACK);
-    let quad = Curve::tween(DROP, EASE_OUT_QUAD);
+    let back = tween(DROP, EASE_OUT_BACK);
+    let quad = tween(DROP, EASE_OUT_QUAD);
     let away = Transition::move_edge(Edge::Top).combined(Transition::opacity());
     let small = Transition::asymmetric(Transition::scale(0.9), Transition::opacity());
     e.transition(away.combined(small))
@@ -2327,15 +2354,21 @@ pub fn dropping(e: El) -> El {
         .transition_opacity_motion(quad, quad)
 }
 
+/// What a menu comes from and goes to: 96% of it, slightly higher up.
+fn folded() -> Transition {
+    let top = Vec2::new(0.5, 0.0);
+    Transition::scale_anchor(0.96, top)
+        .combined(Transition::offset(0.0, -6.0))
+        .combined(Transition::opacity())
+}
+
 /// A menu of the top bar: from 96% and slightly higher up.
 pub fn unfolding(e: El) -> El {
     if look().still {
         return e;
     }
-    let quad = Curve::tween(UNFOLD, EASE_OUT_QUAD);
-    let top = Vec2::new(0.5, 0.0);
-    let from = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
-    e.transition(from).transition_motion(quad, quad)
+    let quad = tween(UNFOLD, EASE_OUT_QUAD);
+    e.transition(folded()).transition_motion(quad, quad)
 }
 
 /// The two pages of a lock screen, its clock and its question: each leaves the way it came,
@@ -2423,7 +2456,11 @@ mod tests {
     fn view(d: &Demo, _: &mut Cx<Demo>) -> El {
         let bar = panel()
             .child(panel_side().child(
-                panel_button("activities", "Activities", 12.0, false).child(workspace_dots(2, 0)),
+                panel_button("activities", "Activities", 12.0, false).child(workspace_dots(
+                    2,
+                    0.0,
+                    Curve::Instant,
+                )),
             ))
             .child(panel_button("clock", "Date and Time", 12.0, false).child(panel_text("13:37")))
             .child(
