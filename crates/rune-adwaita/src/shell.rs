@@ -27,16 +27,86 @@ use rune::{
 };
 use rune_headless::Slider;
 
+use std::cell::Cell;
+
 use crate::icon::{lookup, symbolic};
 
+/// What the user asks of every part, from GNOME's accessibility settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// The colours of GNOME Shell's high contrast style.
+    pub high_contrast: bool,
+    /// How much bigger text is than usual. Parts grow as far as their text needs it.
+    pub text_scale: f32,
+    /// Nothing moves or fades.
+    pub still: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            high_contrast: false,
+            text_scale: 1.0,
+            still: false,
+        }
+    }
+}
+
+thread_local! {
+    static LOOK: Cell<Look> = const { Cell::new(Look {
+        high_contrast: false,
+        text_scale: 1.0,
+        still: false,
+    }) };
+}
+
+/// Makes parts look like this from now on, on this thread. Draw again after it.
+pub fn set_look(look: Look) {
+    let text_scale = match look.text_scale.is_finite() {
+        // As far as GNOME's own setting goes.
+        true => look.text_scale.clamp(0.5, 3.0),
+        false => 1.0,
+    };
+    LOOK.set(Look { text_scale, ..look });
+}
+
+/// What [`set_look`] was last given on this thread.
+pub fn look() -> Look {
+    LOOK.get()
+}
+
+/// `normal`, or `high` with high contrast.
+fn pick<T>(normal: T, high: T) -> T {
+    if look().high_contrast { high } else { normal }
+}
+
+/// The line that high contrast draws around what can be told apart by its fill otherwise.
+fn outlined(e: El) -> El {
+    match look().high_contrast {
+        true => e.border(1.0, tint(0.4)),
+        false => e,
+    }
+}
+
+/// `base`, or what a text `lines` points high needs with `around` it.
+fn room(base: f32, lines: f32, around: f32) -> f32 {
+    base.max(lines + around)
+}
+
 /// How high the top bar is.
-pub const PANEL_HEIGHT: f32 = 32.0;
+pub fn panel_height() -> f32 {
+    room(32.0, bold().line_height, 9.0)
+}
 /// The gap GNOME keeps between a menu and the edges of the screen. [`menu`] has it around it.
 pub const MENU_MARGIN: f32 = 6.0;
 /// The room around a [`banner`], for its shadow.
 pub const BANNER_MARGIN: f32 = 4.0;
 /// The size of a [`quick_toggle`].
-pub const QUICK_TOGGLE: (f32, f32) = (176.0, 48.0);
+pub fn quick_toggle_size() -> (f32, f32) {
+    let lines = bold().line_height + small(400.0).line_height;
+    let width = 176.0 * look().text_scale.max(1.0);
+    (width.round(), room(48.0, lines, 6.0))
+}
 /// Between the parts of quick settings, and around them.
 pub const QUICK_GAP: f32 = 12.0;
 /// See [`QUICK_GAP`].
@@ -44,25 +114,62 @@ pub const QUICK_PADDING: f32 = 18.0;
 /// The size of a [`round_button`].
 pub const ROUND_BUTTON: f32 = 38.0;
 /// The height of an [`osd`].
-pub const OSD_HEIGHT: f32 = 58.0;
+pub fn osd_height() -> f32 {
+    room(58.0, bold().line_height, 20.0)
+}
+/// The room a day of a [`calendar`] has. The date above needs a wider month for big text.
+fn day_size() -> (f32, f32) {
+    let width = (29.0 * look().text_scale).ceil();
+    let height = room(40.0, small(700.0).line_height, 8.0);
+    (width.max(height), height)
+}
 /// The width of a [`calendar`].
-pub const CALENDAR_WIDTH: f32 = 280.0;
+pub fn calendar_width() -> f32 {
+    7.0 * day_size().0
+}
+/// The height of a [`calendar`].
+pub fn calendar_height() -> f32 {
+    calendar_head() + weekday_height() + 6.0 * day_size().1
+}
+fn calendar_head() -> f32 {
+    room(ROUND_BUTTON, bold().line_height, 0.0)
+}
+fn weekday_height() -> f32 {
+    room(29.0, small(700.0).line_height, 6.0)
+}
 
 const FG: Color = Color::WHITE;
 /// Text over the wallpaper is a little less than white (`$system_fg_color`).
 const OVERVIEW_FG: u32 = 0xfafafb;
-const MENU: u32 = 0x36363a;
 const AMBER: u32 = 0xcd9309;
 const ACCENT: u32 = 0x3584e4;
-const MENU_BORDER: u32 = 0x424247;
-const BUTTON: u32 = 0x48484b;
-const BUTTON_HOVER: u32 = 0x525256;
-const DASH: u32 = 0x38383b;
-const OSD: u32 = 0x2e2e33;
-const BANNER: u32 = 0x54545a;
 const BLUE: u32 = 0x3584e4;
 /// How bright GNOME leaves quick settings around an open menu.
 const DIM: f32 = 0.6;
+
+/// The fill of menus and dialogs, and the line around menus.
+fn menu_colors() -> (Color, Color) {
+    pick(
+        (Color::srgb(0x36363a), Color::srgb(0x424247)),
+        (Color::srgb(0x1a1a1a), tint(0.5)),
+    )
+}
+/// The fill of the on-screen display and the switcher.
+fn floating_color() -> Color {
+    Color::srgb(pick(0x2e2e33, 0x000000))
+}
+/// Text that matters less, and lines between things.
+fn faint(normal: f32) -> Color {
+    tint(pick(normal, 1.0))
+}
+/// The colour of a line between things.
+pub fn separator() -> Color {
+    tint(pick(0.1, 0.5))
+}
+/// The line around what the keyboard is on.
+fn ring() -> Color {
+    Color::srgb(0x79a0d0).alpha(pick(0.8, 0.9))
+}
 
 /// White over what is below.
 pub fn tint(amount: f32) -> Color {
@@ -77,7 +184,7 @@ pub fn type_scale(em: f32, weight: f32) -> TextStyle {
     // How far Adwaita Sans goes above and below its baseline.
     const UP: f32 = 0.96875;
     const DOWN: f32 = 0.2412;
-    let size = EM * em;
+    let size = EM * em * look().text_scale;
     TextStyle {
         // Whole pixels for each, as Pango has it.
         line_height: (size * UP).ceil() + (size * DOWN).ceil(),
@@ -127,10 +234,13 @@ fn pressable(e: El, key: impl Into<String>, label: impl Into<String>) -> El {
     e.focusable(true)
 }
 
-/// Marks what the keyboard is on as GNOME Shell does, and lets Enter press it as Space does. Call
-/// it in the view of each surface.
+/// Marks what the keyboard is on as GNOME Shell does, lets Enter press it as Space does, and keeps
+/// things still for who wants that. Call it in the view of each surface.
 pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
-    cx.focus_ring(3.0, -3.0, Color::srgb(0x79a0d0).alpha(0.8));
+    cx.focus_ring(3.0, -3.0, ring());
+    if look().still {
+        cx.reduced_motion(true);
+    }
     cx.press_on_return();
 }
 
@@ -144,7 +254,7 @@ const PANEL_FADE: Spring = Spring::snappy(0.25, 0.0);
 pub fn panel() -> El {
     row()
         .w_full()
-        .h(PANEL_HEIGHT)
+        .h(panel_height())
         .items_center()
         .motion(PANEL_FADE)
 }
@@ -158,7 +268,7 @@ pub fn panel_side() -> El {
 /// GNOME pads the clock and Activities by 12 points and the others by 9.
 pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
     let (rest, hover) = if open { (0.28, 0.32) } else { (0.0, 0.17) };
-    let height = PANEL_HEIGHT - 6.0;
+    let height = panel_height() - 6.0;
     pressable(row(), key, label)
         .h(height)
         .mx(3.0)
@@ -215,7 +325,7 @@ pub fn menu_size(content: (f32, f32), padding: f32) -> (f32, f32) {
 
 /// The card of a menu, filling a surface of [`menu_size`] but for the margin.
 pub fn menu(radius: f32, padding: f32, content: El) -> El {
-    let (fill, border) = (Color::srgb(MENU), Color::srgb(MENU_BORDER));
+    let (fill, border) = menu_colors();
     menu_card(radius, padding, fill, border, content)
 }
 
@@ -242,10 +352,13 @@ fn menu_card(radius: f32, padding: f32, fill: Color, border: Color, content: El)
 fn button_fill(on: bool, accent: Option<Color>) -> (Color, Color) {
     match on {
         true => {
-            let accent = accent.unwrap_or(Color::srgb(BLUE));
+            let accent = lighter(accent.unwrap_or(Color::srgb(BLUE)), pick(0.0, 0.13));
             (accent, lighter(accent, 0.08))
         }
-        false => (Color::srgb(BUTTON), Color::srgb(BUTTON_HOVER)),
+        false => pick(
+            (Color::srgb(0x48484b), Color::srgb(0x525256)),
+            (Color::srgb(0x4a4a4a), Color::srgb(0x545454)),
+        ),
     }
 }
 
@@ -278,7 +391,7 @@ fn quick_content(t: &QuickToggle<'_>, end: f32) -> El {
         Some(subtitle) => e.description(subtitle.to_owned()),
         None => e,
     };
-    e.h(QUICK_TOGGLE.1)
+    e.h(quick_toggle_size().1)
         .pl(15.0)
         .pr(end)
         .gap(9.0)
@@ -290,11 +403,13 @@ fn quick_content(t: &QuickToggle<'_>, end: f32) -> El {
 /// A toggle of quick settings. `accent` is GNOME's blue when it is `None`.
 pub fn quick_toggle(t: &QuickToggle<'_>, accent: Option<Color>) -> El {
     let (fill, hover) = button_fill(t.on, accent);
-    quick_content(t, 12.0)
-        .w(QUICK_TOGGLE.0)
-        .radius(QUICK_TOGGLE.1 / 2.0)
+    let (width, height) = quick_toggle_size();
+    let e = quick_content(t, 12.0)
+        .w(width)
+        .radius(height / 2.0)
         .fill(fill)
-        .hover_fill(hover)
+        .hover_fill(hover);
+    if t.on { e } else { outlined(e) }
 }
 
 /// The two halves of a [`quick_toggle`] with a menu: the toggle, and the arrow that opens the
@@ -308,12 +423,15 @@ pub fn quick_halves(t: &QuickToggle<'_>, open: bool, accent: Option<Color>) -> (
         .hover_fill(hover);
     let (fill, hover) = match t.on {
         true => (lighter(fill, 0.15), lighter(fill, 0.21)),
-        false => (Color::srgb(0x5a5a5e), Color::srgb(0x646468)),
+        false => pick(
+            (Color::srgb(0x5a5a5e), Color::srgb(0x646468)),
+            (Color::srgb(0x767676), Color::srgb(0x808080)),
+        ),
     };
     let label = format!("{} Menu", t.title);
     let arrow = pressable(row(), format!("{}-menu", t.key), label)
         .expanded(open)
-        .size(36.0, QUICK_TOGGLE.1)
+        .size(36.0, quick_toggle_size().1)
         .items_center()
         .justify_center()
         .fill(fill)
@@ -329,12 +447,24 @@ pub fn quick_joined((toggle, arrow): (El, El), on: bool, accent: Option<Color>) 
         true => lighter(fill, 0.3),
         false => lighter(fill, 0.25),
     };
-    row()
-        .size(QUICK_TOGGLE.0, QUICK_TOGGLE.1)
-        .clip_rounded(QUICK_TOGGLE.1 / 2.0)
+    let (width, height) = quick_toggle_size();
+    let joined = row()
+        .size(width, height)
+        .clip_rounded(height / 2.0)
         .child(toggle)
         .child(el().w(1.0).h_full().fill(between))
-        .child(arrow)
+        .child(arrow);
+    if !look().high_contrast || on {
+        return joined;
+    }
+    // Over the halves, which fill it to its edge.
+    let line = el()
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .radius(height / 2.0)
+        .border(1.0, tint(0.4))
+        .a11y_hidden();
+    el().size(width, height).child(joined).child(line)
 }
 
 /// Darkens what is around the [`quick_menu`] that is open.
@@ -344,17 +474,23 @@ pub fn dimmed(e: El) -> El {
 
 /// The card of a [`menu`] with everything on it [`dimmed`] but one part.
 pub fn dimmed_menu(radius: f32, padding: f32, content: El) -> El {
-    let (fill, border) = (Color::srgb(0x202023), Color::srgb(0x28282b));
+    let (fill, border) = pick(
+        (Color::srgb(0x202023), Color::srgb(0x28282b)),
+        (Color::srgb(0x101010), tint(0.3)),
+    );
     menu_card(radius, padding, fill, border, content)
 }
 
 /// How high a row of a [`quick_menu`] is.
-pub const QUICK_ROW: f32 = 37.0;
+pub fn quick_row_height() -> f32 {
+    body().line_height + 18.0
+}
 
-/// How high a [`quick_menu`] is with `rows` of [`QUICK_ROW`], `lines` and `more` points of
+/// How high a [`quick_menu`] is with `rows` of [`quick_row_height`], `lines` and `more` points of
 /// something else.
 pub fn quick_menu_height(rows: usize, lines: usize, more: f32) -> f32 {
-    2.0 * 13.0 + 42.0 + 12.0 + rows as f32 * QUICK_ROW + lines as f32 * 19.0 + more
+    let head = room(42.0, large(700.0).line_height, 0.0);
+    2.0 * 13.0 + head + 12.0 + rows as f32 * quick_row_height() + lines as f32 * 19.0 + more
 }
 
 /// The menu of a [`quick_toggle`], under its row: a heading, then `content`.
@@ -373,25 +509,26 @@ pub fn quick_menu(title: &str, icon: &str, on: bool, accent: Option<Color>, cont
         .items_center()
         .child(round)
         .child(line(title, large(700.0)).role("heading"));
-    col()
+    let card = col()
         .w_full()
         .padding(13.0)
         .radius(24.0)
-        .fill(Color::srgb(BUTTON))
+        .fill(Color::srgb(pick(0x48484b, 0x383838)))
         .child(head)
-        .child(content)
+        .child(content);
+    outlined(card)
 }
 
 /// A line between the parts of a [`quick_menu`].
 pub fn quick_separator() -> El {
-    el().h(1.0).mx(12.0).my(9.0).fill(tint(0.1))
+    el().h(1.0).mx(12.0).my(9.0).fill(separator())
 }
 
 /// A row of a [`quick_menu`]. Add what goes before and after its text with [`quick_label`].
 pub fn quick_row(key: &str, label: &str) -> El {
     pressable(row(), key, label)
         .role("menuitem")
-        .h(QUICK_ROW)
+        .h(quick_row_height())
         .px(12.0)
         .gap(6.0)
         .items_center()
@@ -407,7 +544,7 @@ pub fn quick_label(text: &str) -> El {
 
 /// What pressing a [`quick_row`] does, at its end.
 pub fn quick_hint(text: &str) -> El {
-    line(text, body()).color(tint(0.5)).pt(1.0).a11y_hidden()
+    line(text, body()).color(faint(0.5)).pt(1.0).a11y_hidden()
 }
 
 /// The mark of the [`quick_row`] in use.
@@ -460,7 +597,7 @@ pub fn quick_slider<S: 'static>(
             bar("trough")
                 .grid_place(0, 3, 0, 1)
                 .mx(KNOB / 2.0)
-                .fill(tint(0.15)),
+                .fill(tint(pick(0.15, 0.4))),
         )
         .child(
             bar("fill")
@@ -499,19 +636,20 @@ pub fn quick_flat(key: &str, label: &str, icon: &str, padding: f32) -> El {
 /// A button of quick settings' first row, such as Settings.
 pub fn round_button(key: &str, label: &str, icon: &str) -> El {
     let (fill, hover) = button_fill(false, None);
-    pressable(col(), key, label)
+    let button = pressable(col(), key, label)
         .size(ROUND_BUTTON, ROUND_BUTTON)
         .items_center()
         .justify_center()
         .radius(ROUND_BUTTON / 2.0)
         .fill(fill)
         .hover_fill(hover)
-        .child(symbolic(icon, 16.0, FG))
+        .child(symbolic(icon, 16.0, FG));
+    outlined(button)
 }
 
 /// An icon and a text in the first row of quick settings, for the battery.
 pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
-    row()
+    let pill = row()
         .key(key.to_owned())
         .label(label.to_owned())
         .h(ROUND_BUTTON)
@@ -520,9 +658,10 @@ pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
         .gap(9.0)
         .items_center()
         .radius(ROUND_BUTTON / 2.0)
-        .fill(Color::srgb(BUTTON))
+        .fill(button_fill(false, None).0)
         .child(symbolic(icon, 16.0, FG))
-        .child(line(title, bold()).a11y_hidden())
+        .child(line(title, bold()).a11y_hidden());
+    outlined(pill)
 }
 
 /// A day shown by a [`calendar`].
@@ -532,39 +671,46 @@ pub struct Day {
     pub number: u8,
     /// It is today.
     pub today: bool,
+    /// The user has picked it.
+    pub selected: bool,
     /// It is on a weekend.
     pub weekend: bool,
     /// It belongs to the month before or after.
     pub other_month: bool,
 }
 
-/// A month: its `title`, a letter per weekday and rows of seven `days`. `previous` and `next`
-/// are the buttons on either side of the title, made by [`calendar_pager`]. `accent` is GNOME's
-/// blue when it is `None`.
+/// A month: its `title`, a letter and the name of each weekday, and rows of seven `days`, whose
+/// buttons `press` is given with their place among them. `previous` and `next` are the buttons on
+/// either side of the title, made by [`calendar_pager`]. `accent` is GNOME's blue when it is
+/// `None`.
 pub fn calendar(
     title: &str,
-    weekdays: [&str; 7],
+    weekdays: [(&str, String); 7],
     days: &[Day],
     accent: Option<Color>,
     [previous, next]: [El; 2],
+    press: impl Fn(usize, El) -> El,
 ) -> El {
     let accent = accent.unwrap_or(Color::srgb(BLUE));
-    const CELL: f32 = CALENDAR_WIDTH / 7.0;
+    let (wide, high) = day_size();
+    let round = high - 4.0;
     let head = row()
         .w_full()
-        .h(ROUND_BUTTON)
+        .h(calendar_head())
         .items_center()
         .child(previous)
         .child(row().grow(1.0).justify_center().child(line(title, bold())))
         .child(next);
-    let names = weekdays.into_iter().enumerate().map(|(i, name)| {
-        let name = line(name, small(700.0)).color(tint(0.5));
+    let names = weekdays.into_iter().enumerate().map(|(i, (letter, name))| {
+        let letter = line(letter, small(700.0)).color(faint(0.5));
         col()
             .key(format!("weekday-{i}"))
-            .size(CELL, 29.0)
+            .role("columnheader")
+            .label(name)
+            .size(wide, weekday_height())
             .items_center()
             .justify_center()
-            .child(name)
+            .child(letter.a11y_hidden())
     });
     let weeks = days.chunks(7).enumerate().map(|(w, week)| {
         row().children(week.iter().enumerate().map(|(d, day)| {
@@ -572,8 +718,8 @@ pub fn calendar(
                 Day { today: true, .. } => FG,
                 Day {
                     other_month: true, ..
-                } => tint(0.5),
-                Day { weekend: true, .. } => Color::srgb(0x9b9b9d),
+                } => faint(0.5),
+                Day { weekend: true, .. } => Color::srgb(pick(0x9b9b9d, 0xffffff)),
                 _ => FG,
             };
             let weight = if day.other_month && !day.today {
@@ -585,32 +731,38 @@ pub fn calendar(
                 features: "'tnum' 1",
                 ..small(weight)
             };
-            col()
-                .key(format!("day-{w}-{d}"))
-                .size(CELL - 4.0, CELL - 4.0)
-                .mx(2.0)
+            let number = format!("{:02}", day.number);
+            let cell = pressable(col(), format!("day-{w}-{d}"), number.clone())
+                .a11y_selected(day.selected)
+                .size(round, round)
+                .mx((wide - round) / 2.0)
                 .my(2.0)
                 // Text of an odd height goes to the upper of the two middles.
                 .pb(1.0)
                 .items_center()
                 .justify_center()
-                .radius(CELL / 2.0)
-                .fill(if day.today {
-                    accent
-                } else {
-                    Color::TRANSPARENT
+                .radius(high / 2.0)
+                .fill(match day {
+                    Day { today: true, .. } => accent,
+                    Day { selected: true, .. } => Color::srgb(pick(0x48484c, 0x4a4a4a)),
+                    _ => Color::TRANSPARENT,
                 })
-                .child(line(format!("{:02}", day.number), style).color(color))
+                .hover_fill(match day.today {
+                    true => lighter(accent, 0.08),
+                    false => Color::srgb(pick(0x444448, 0x4a4a4a)),
+                })
+                .child(line(number, style).color(color).a11y_hidden());
+            press(w * 7 + d, cell)
         }))
     });
     col()
         .key("calendar")
         .role("group")
         .label(title.to_owned())
-        .w(CALENDAR_WIDTH)
+        .w(calendar_width())
         .child(head)
         .child(row().children(names))
-        .children(weeks)
+        .child(col().directional_focus().children(weeks))
 }
 
 /// A button that turns the pages of a [`calendar`].
@@ -620,7 +772,7 @@ pub fn calendar_pager(key: &str, label: &str, icon: &str) -> El {
         .items_center()
         .justify_center()
         .radius(ROUND_BUTTON / 2.0)
-        .hover_fill(Color::srgb(0x444448))
+        .hover_fill(Color::srgb(pick(0x444448, 0x4a4a4a)))
         .child(symbolic(icon, 16.0, FG))
 }
 
@@ -631,21 +783,32 @@ pub fn placeholder(icon: &str, title: &str) -> El {
         .w_full()
         .items_center()
         .justify_center()
-        .child(symbolic(icon, 96.0, tint(0.45)).mb(12.0))
-        .child(line(title, large(700.0)).color(tint(0.45)))
+        .child(symbolic(icon, 96.0, faint(0.45)).mb(12.0))
+        .child(line(title, large(700.0)).color(faint(0.45)))
+}
+
+/// A line between two columns of a [`menu`].
+pub fn column_separator() -> El {
+    el().w(1.0).h_full().fill(separator())
 }
 
 /// A small filled button, such as Clear. Greyed when it isn't `enabled`.
 pub fn text_button(key: &str, label: &str, enabled: bool) -> El {
     let button = pressable(row(), key, label)
-        .h(28.0)
+        .h(room(28.0, bold().line_height, 6.0))
         .px(24.0)
         .items_center()
-        .radius(14.0)
+        .radius(room(28.0, bold().line_height, 6.0) / 2.0)
         .disabled(!enabled)
-        .fill(Color::srgb(if enabled { 0x47474b } else { 0x404043 }));
+        .fill(Color::srgb(match enabled {
+            true => pick(0x47474b, 0x4a4a4a),
+            false => pick(0x404043, 0x272727),
+        }));
     let (button, color) = match enabled {
-        true => (button.hover_fill(Color::srgb(0x515155)), FG),
+        true => (
+            outlined(button).hover_fill(Color::srgb(pick(0x515155, 0x545454))),
+            FG,
+        ),
         false => (button, tint(0.5)),
     };
     button.child(line(label, bold()).color(color).a11y_hidden())
@@ -653,13 +816,14 @@ pub fn text_button(key: &str, label: &str, enabled: bool) -> El {
 
 /// A part of the date menu with a title, such as Add World Clocks. Give it a width.
 pub fn section(key: &str, title: &str) -> El {
-    pressable(col(), key, title)
+    let card = pressable(col(), key, title)
         .padding(13.0)
         .pb(19.0)
         .radius(12.0)
-        .fill(Color::srgb(0x3f3f44))
-        .hover_fill(Color::srgb(0x4b4b50))
-        .child(line(title, bold()).a11y_hidden())
+        .fill(Color::srgb(pick(0x3f3f44, 0x383838)))
+        .hover_fill(Color::srgb(pick(0x4b4b50, 0x414141)))
+        .child(line(title, bold()).a11y_hidden());
+    outlined(card)
 }
 
 // Notifications.
@@ -689,10 +853,10 @@ pub fn message(m: Message<'_>, picture: Option<El>, close: El) -> El {
         title,
         body,
     } = m;
-    let secondary = Color::srgb(0xb2b2b4);
+    let secondary = Color::srgb(pick(0xb2b2b4, 0xffffff));
     let head = row()
         .w_full()
-        .h(34.0)
+        .h(room(34.0, bold().line_height, 6.0))
         .pl(6.0)
         .pr(3.0)
         .gap(6.0)
@@ -721,13 +885,14 @@ pub fn message(m: Message<'_>, picture: Option<El>, close: El) -> El {
         Some(picture) => content.child(picture),
         None => content,
     };
-    col()
+    let card = col()
         .w_full()
         .padding(7.0)
         .radius(16.0)
-        .fill(Color::srgb(BANNER))
+        .fill(Color::srgb(pick(0x54545a, 0x262626)))
         .child(head)
-        .child(content.child(words))
+        .child(content.child(words));
+    outlined(card)
 }
 
 /// The picture of a notification that only has a symbolic icon.
@@ -743,14 +908,15 @@ pub fn message_icon(icon: &str) -> El {
 
 /// A round button in a [`message`]'s corner.
 pub fn message_button(key: &str, label: &str, icon: &str) -> El {
-    pressable(col(), key, label)
+    let button = pressable(col(), key, label)
         .size(28.0, 28.0)
         .items_center()
         .justify_center()
         .radius(14.0)
-        .fill(tint(0.15))
-        .hover_fill(tint(0.25))
-        .child(symbolic(icon, 16.0, FG))
+        .fill(tint(pick(0.15, 0.26)))
+        .hover_fill(tint(pick(0.25, 0.39)))
+        .child(symbolic(icon, 16.0, FG));
+    outlined(button)
 }
 
 /// Floats a [`message`] over windows. Its surface is [`BANNER_MARGIN`] bigger all around.
@@ -772,25 +938,31 @@ pub fn banner(message: El) -> El {
 
 /// The search entry. Give it an icon and a text field; `active` while it has text.
 pub fn search_entry(active: bool) -> El {
-    let entry = row().h(40.0).px(9.0).gap(12.0).items_center().radius(20.0);
+    let height = room(40.0, body().line_height, 14.0);
+    let entry = row()
+        .h(height)
+        .px(9.0)
+        .gap(12.0)
+        .items_center()
+        .radius(height / 2.0);
     match active {
         true => entry
-            .fill(Color::srgb(0x43454d))
+            .fill(Color::srgb(pick(0x43454d, 0x323438)))
             .border(2.0, Color::srgb(0x86b5ef).alpha(0.8)),
-        false => entry
-            .fill(Color::srgb(0x404045))
-            .hover_fill(Color::srgb(0x4a4a50)),
+        false => outlined(entry)
+            .fill(Color::srgb(pick(0x404045, 0x2e2e2e)))
+            .hover_fill(Color::srgb(pick(0x4a4a50, 0x383838))),
     }
 }
 
 /// The colour of text over the overview.
 pub fn overview_text() -> Color {
-    Color::srgb(OVERVIEW_FG)
+    Color::srgb(pick(OVERVIEW_FG, 0xffffff))
 }
 
 /// The colour of a [`search_entry`]'s icon and text.
 pub fn search_color(active: bool) -> Color {
-    Color::srgb(OVERVIEW_FG).alpha(if active { 1.0 } else { 0.7 })
+    overview_text().alpha(if active { 1.0 } else { 0.7 })
 }
 
 /// An app's icon with nothing around it; a stand-in when there is none.
@@ -801,18 +973,23 @@ pub fn app_icon(picture: Option<&Pixels>, size: f32) -> El {
     }
 }
 
+/// How big an [`app_tile`] with an icon of this size is: 12 points of padding, and room for a line
+/// of text 6 points below the icon.
+pub fn app_tile_size(icon: f32) -> f32 {
+    icon + 30.0 + body().line_height
+}
+
 /// An app in the grid (64 point icons) and in search results (96), with its name below.
 pub fn app_tile(key: &str, name: &str, picture: Option<&Pixels>, icon: f32, selected: bool) -> El {
-    // 12 points of padding, and room for a line of text 6 points below the icon.
-    let size = icon + 25.0 + 24.0;
-    pressable(col(), key, name)
+    let size = app_tile_size(icon);
+    let tile = pressable(col(), key, name)
         .size(size, size)
         .padding(12.0)
         .gap(7.0)
         .items_center()
         .radius(24.0)
         .fill(if selected {
-            Color::srgb(0x35353b)
+            Color::srgb(pick(0x35353b, 0x4d4d4d))
         } else {
             Color::TRANSPARENT
         })
@@ -820,12 +997,11 @@ pub fn app_tile(key: &str, name: &str, picture: Option<&Pixels>, icon: f32, sele
         // The margin keeps the icon on whole pixels, as the room beside it is odd.
         .child(app_icon(picture, icon).mr(1.0))
         .child(
-            row().max_w(size - 24.0).child(
-                line(name, body())
-                    .color(Color::srgb(OVERVIEW_FG))
-                    .a11y_hidden(),
-            ),
-        )
+            row()
+                .max_w(size - 24.0)
+                .child(line(name, body()).color(overview_text()).a11y_hidden()),
+        );
+    if selected { outlined(tile) } else { tile }
 }
 
 /// The dash's icons, and the room each has.
@@ -844,19 +1020,23 @@ pub fn dash_size(items: usize, separator: bool) -> (f32, f32) {
 
 /// The dash: a row of [`dash_item`]s.
 pub fn dash() -> El {
-    row()
+    let dash = row()
         .h(DASH_ICON + 12.0 + 24.0)
         .px(10.0)
         .items_center()
         .radius(28.0)
-        .fill(Color::srgb(DASH))
+        .fill(Color::srgb(pick(0x38383b, 0x252525)));
+    match look().high_contrast {
+        true => dash.border(2.0, tint(0.4)),
+        false => dash,
+    }
 }
 
 /// Between favourite apps and those that are only running.
 pub fn dash_separator() -> El {
     el().size(1.0, 64.0)
         .mx(4.0)
-        .fill(Color::srgb(OVERVIEW_FG).alpha(0.1))
+        .fill(overview_text().alpha(pick(0.1, 0.5)))
 }
 
 /// An item of the [`dash`]: `icon` is [`DASH_ICON`] big. A dot marks a `running` app.
@@ -874,10 +1054,7 @@ pub fn dash_item(key: &str, label: &str, icon: El, running: bool, on: bool) -> E
     if !running {
         return item;
     }
-    let dot = el()
-        .size(5.0, 5.0)
-        .radius(2.5)
-        .fill(Color::srgb(OVERVIEW_FG));
+    let dot = el().size(5.0, 5.0).radius(2.5).fill(overview_text());
     item.child(dot.absolute((SIDE - 5.0) / 2.0, SIDE - 2.0))
 }
 
@@ -886,7 +1063,9 @@ pub const WINDOW_ICON: f32 = 64.0;
 /// The size of [`window_close`], which goes in the middle of the window's corner.
 pub const WINDOW_CLOSE: f32 = 32.0;
 /// The height of a [`window_caption`].
-pub const WINDOW_CAPTION: f32 = 33.0;
+pub fn window_caption_height() -> f32 {
+    body().line_height + 14.0
+}
 
 /// Where a window's icon goes: 70% of it is over the bottom edge of `[x, y, w, h]`.
 pub fn window_icon_at([x, y, w, h]: [f32; 4]) -> (f32, f32) {
@@ -896,12 +1075,12 @@ pub fn window_icon_at([x, y, w, h]: [f32; 4]) -> (f32, f32) {
 /// The title of the window under the pointer. It goes 6 points below its icon.
 pub fn window_caption(title: &str) -> El {
     row()
-        .h(WINDOW_CAPTION)
+        .h(window_caption_height())
         .px(13.0)
         .items_center()
-        .radius(WINDOW_CAPTION / 2.0)
+        .radius(window_caption_height() / 2.0)
         .fill(Color::BLACK.alpha(0.9))
-        .border(1.0, tint(0.1))
+        .border(1.0, tint(pick(0.1, 0.4)))
         .child(line(title, body()))
 }
 
@@ -914,20 +1093,21 @@ pub fn window_close(key: &str, label: &str) -> El {
     } else {
         "window-close-symbolic"
     };
-    pressable(col(), key, label)
+    let button = pressable(col(), key, label)
         .size(WINDOW_CLOSE, WINDOW_CLOSE)
         .items_center()
         .justify_center()
         .radius(WINDOW_CLOSE / 2.0)
-        .fill(Color::srgb(0x3f3f46).alpha(0.98))
-        .hover_fill(Color::srgb(0x505059).alpha(0.98))
+        .fill(Color::srgb(pick(0x3f3f46, 0x1f1f1f)).alpha(0.98))
+        .hover_fill(Color::srgb(pick(0x505059, 0x3d3d3d)).alpha(0.98))
         .box_shadow(Shadow {
             y: 2.0,
             blur: 4.0,
             color: Color::BLACK.alpha(0.2),
             ..Shadow::default()
         })
-        .child(symbolic(icon, 24.0, overview_text()))
+        .child(symbolic(icon, 24.0, overview_text()));
+    outlined(button)
 }
 
 // Over windows.
@@ -938,13 +1118,13 @@ pub fn osd(key: &str, label: &str) -> El {
         .key(key.to_owned())
         .role("status")
         .label(label.to_owned())
-        .h(OSD_HEIGHT)
+        .h(osd_height())
         .px(19.0)
         .gap(12.0)
         .items_center()
-        .radius(OSD_HEIGHT / 2.0)
-        .fill(Color::srgb(OSD))
-        .border(1.0, tint(0.02))
+        .radius(osd_height() / 2.0)
+        .fill(floating_color())
+        .border(pick(1.0, 2.0), tint(pick(0.02, 0.4)))
 }
 
 /// A bar in an [`osd`], filled from 0 to 1.
@@ -956,7 +1136,7 @@ pub fn osd_level(level: f32) -> El {
             .fill(tint(shade))
     };
     let level = level.clamp(0.0, 1.0);
-    part(width, 0.2).child(part((width * level).max(height * level.ceil()), 1.0))
+    part(width, pick(0.2, 0.4)).child(part((width * level).max(height * level.ceil()), 1.0))
 }
 
 /// Where the active workspace is among `count`, shown for a moment after switching.
@@ -981,11 +1161,12 @@ pub fn workspace_switcher(count: usize, active: usize) -> El {
 /// The card behind the windows or apps that Alt+Tab goes through.
 pub fn switcher() -> El {
     col()
+        .role("list")
         .padding(13.0)
         .items_center()
         .radius(28.0)
-        .fill(Color::srgb(OSD))
-        .border(1.0, tint(0.02))
+        .fill(floating_color())
+        .border(pick(1.0, 2.0), tint(pick(0.02, 0.4)))
         .box_shadow(Shadow {
             y: 8.0,
             blur: 8.0,
@@ -1012,20 +1193,23 @@ pub fn switcher_item(
     selected: bool,
 ) -> El {
     let size = switcher_item_size(icon);
-    col()
+    let item = col()
         .key(key.to_owned())
+        .role("listitem")
+        .a11y_selected(selected)
         .label(label.to_owned())
         .size(size, size)
         .padding(6.0)
         .items_center()
         .radius(16.0)
-        .fill(tint(if selected { 0.2 } else { 0.0 }))
+        .fill(tint(if selected { pick(0.2, 0.3) } else { 0.0 }))
         .child(app_icon(picture, icon))
         .child(
             row()
                 .max_w(size - 12.0)
                 .child(line(name, body()).a11y_hidden()),
-        )
+        );
+    if selected { outlined(item) } else { item }
 }
 
 // Dialogs over the whole session.
@@ -1042,17 +1226,22 @@ pub fn modal_shade(width: f32, height: f32) -> El {
     )
 }
 
+/// How wide a [`modal_card`] is. Bigger text makes it wider.
+fn modal_width(width: f32) -> f32 {
+    width * look().text_scale.max(1.0) + 48.0
+}
+
 /// A dialog's card. `width` is without its padding.
 pub fn modal_card(label: &str, width: f32) -> El {
     col()
         .key("dialog")
         .role("alertdialog")
         .label(label.to_owned())
-        .w(width + 48.0)
+        .w(modal_width(width))
         .padding(24.0)
         .pt(36.0)
         .radius(18.0)
-        .fill(Color::srgb(MENU))
+        .fill(menu_colors().0)
 }
 
 /// The title of a [`modal_card`].
@@ -1095,31 +1284,33 @@ pub fn modal_button(key: &str, label: &str) -> El {
 pub fn modal_button_if(enabled: bool, key: &str, label: &str) -> El {
     let color = tint(if enabled { 1.0 } else { 0.5 });
     let ring = Color::srgb(0x79a0d0);
-    pressable(row(), key, label)
-        .h(43.0)
+    let button = pressable(row(), key, label)
+        .h(room(43.0, bold().line_height, 14.0))
         .px(12.0)
         .items_center()
         .justify_center()
         .radius(9.0)
-        .fill(tint(0.1))
-        .hover_fill(tint(0.13))
+        .fill(tint(pick(0.1, 0.22)))
+        .hover_fill(tint(pick(0.13, 0.24)))
         // Together with the fill below it, a tint of the ring.
         .focus_fill(Color::srgb(0x32424a).alpha(0.5))
         .focus_ring(2.0, -2.0, ring)
         .disabled(!enabled)
-        .child(line(label, bold()).color(color).a11y_hidden())
+        .child(line(label, bold()).color(color).a11y_hidden());
+    if enabled { outlined(button) } else { button }
 }
 
 /// The box around a dialog's text field, which goes in it.
 pub fn modal_entry() -> El {
-    row()
+    let entry = row()
         .w_full()
-        .h(43.0)
+        .h(room(43.0, bold().line_height, 14.0))
         .px(9.0)
         .items_center()
         .radius(8.0)
-        .fill(Color::srgb(0x404045))
-        .focus_within_ring(2.0, -2.0, Color::srgb(0x79a0d0).alpha(0.8))
+        .fill(Color::srgb(pick(0x404045, 0x2e2e2e)))
+        .focus_within_ring(2.0, -2.0, ring());
+    outlined(entry)
 }
 
 /// What went wrong with an answer in a dialog, or something to know. Empty, it only takes its room.
@@ -1169,7 +1360,7 @@ pub fn modal_check(key: &str, label: &str, on: bool) -> El {
         .children(on.then_some(mark));
     let mark = match on {
         true => mark.fill(Color::srgb(ACCENT)),
-        false => mark.border(2.0, tint(0.15)),
+        false => mark.border(2.0, tint(pick(0.15, 0.5))),
     };
     let label_text = text(label.to_owned()).font(body()).color(FG).wrap();
     pressable(row(), key, label)
@@ -1190,8 +1381,8 @@ pub fn window_menu(label: &str) -> El {
         .label(label.to_owned())
         .padding(7.0)
         .radius(20.0)
-        .fill(Color::srgb(MENU))
-        .border(1.0, Color::srgb(MENU_BORDER))
+        .fill(menu_colors().0)
+        .border(1.0, menu_colors().1)
         .shadow(2.0, 4.0, Color::srgb(0).alpha(0.2))
 }
 
@@ -1208,14 +1399,14 @@ pub fn window_menu_row(key: &str, label: &str, enabled: bool, checked: bool) -> 
     };
     item.disabled(!enabled)
         .w_full()
-        .h(WINDOW_MENU_ROW)
+        .h(window_menu_row_height())
         .pl(6.0)
         .pr(12.0)
         .gap(6.0)
         .items_center()
         .radius(12.0)
-        .hover_fill(Color::srgb(0x535359))
-        .focus_fill(Color::srgb(0x535359))
+        .hover_fill(Color::srgb(pick(0x535359, 0x4d4d4d)))
+        .focus_fill(Color::srgb(pick(0x535359, 0x4d4d4d)))
         .no_focus_ring()
         .child(ornament)
         .child(
@@ -1226,13 +1417,15 @@ pub fn window_menu_row(key: &str, label: &str, enabled: bool, checked: bool) -> 
 }
 
 /// The height of a [`window_menu_row`].
-pub const WINDOW_MENU_ROW: f32 = 37.0;
+pub fn window_menu_row_height() -> f32 {
+    body().line_height + 18.0
+}
 /// The height of a [`window_menu_line`].
 pub const WINDOW_MENU_LINE: f32 = 19.0;
 
 /// Between groups of rows of a [`window_menu`].
 pub fn window_menu_line() -> El {
-    let line = el().w_full().h(1.0).fill(tint(0.1));
+    let line = el().w_full().h(1.0).fill(separator());
     col()
         .w_full()
         .h(WINDOW_MENU_LINE)
@@ -1241,8 +1434,7 @@ pub fn window_menu_line() -> El {
         .child(line)
 }
 
-// How things come and go. Rune drops the movement and keeps a fade when the user wants less
-// motion. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
+// How things come and go, unless [`Look::still`]. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
 // or one that a key or click made.
 
 /// Clutter's ease-out-quad.
@@ -1262,6 +1454,9 @@ pub const CURTAIN: f32 = 0.3;
 
 /// Dialogs and the like: they fade.
 pub fn fading(e: El) -> El {
+    if look().still {
+        return e;
+    }
     let quad = Curve::tween(FADE, EASE_OUT_QUAD);
     e.transition(Transition::opacity())
         .transition_motion(quad, quad)
@@ -1269,6 +1464,9 @@ pub fn fading(e: El) -> El {
 
 /// A notification banner: down from above the edge, growing from 90%.
 pub fn dropping(e: El) -> El {
+    if look().still {
+        return e;
+    }
     let back = Curve::tween(DROP, EASE_OUT_BACK);
     let quad = Curve::tween(DROP, EASE_OUT_QUAD);
     let away = Transition::move_edge(Edge::Top).combined(Transition::opacity());
@@ -1280,6 +1478,9 @@ pub fn dropping(e: El) -> El {
 
 /// A menu of the top bar: from 96% and slightly higher up.
 pub fn unfolding(e: El) -> El {
+    if look().still {
+        return e;
+    }
     let quad = Curve::tween(UNFOLD, EASE_OUT_QUAD);
     let top = Vec2::new(0.5, 0.0);
     let from = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
@@ -1289,6 +1490,9 @@ pub fn unfolding(e: El) -> El {
 /// The two pages of a lock screen, its clock and its question: each leaves the way it came,
 /// `away` points off and shrinking, while the other takes its place.
 pub fn curtain(e: El, away: f32) -> El {
+    if look().still {
+        return e;
+    }
     let quad = Curve::tween(CURTAIN, EASE_OUT_QUAD);
     let from = Transition::scale(0.3).combined(Transition::offset(0.0, away));
     e.transition(from.combined(Transition::opacity()))
@@ -1302,6 +1506,7 @@ pub fn wiggling(e: El, count: u32) -> El {
     const PLAYS: [&[Beat]; 2] = [&wiggle(6.0), &wiggle(6.001)];
     match count {
         0 => e,
+        _ if look().still => e,
         n => e.sequence(Sequence::new(PLAYS[n as usize % 2]).release()),
     }
 }
@@ -1320,7 +1525,7 @@ const fn wiggle(by: f32) -> [Beat; 5] {
 /// The field for a password: `field` with room at the ends, on glass, and `buttons` after it.
 pub fn glass_entry(field: El, buttons: impl IntoIterator<Item = El>) -> El {
     row()
-        .h(45.0)
+        .h(room(45.0, body().line_height, 14.0))
         .pl(17.0)
         .pr(8.0)
         .items_center()
@@ -1335,8 +1540,8 @@ pub fn glass_entry(field: El, buttons: impl IntoIterator<Item = El>) -> El {
 /// further apart.
 pub fn dots() -> TextStyle {
     TextStyle {
-        size: EM * 2.3,
-        tracking: -5.9,
+        size: EM * 2.3 * look().text_scale,
+        tracking: -5.9 * look().text_scale,
         ..body()
     }
 }
@@ -1450,6 +1655,34 @@ mod tests {
         let heights = [small(400.0), body(), large(400.0)].map(|t| t.line_height);
         assert_eq!(heights, [15.0, 19.0, 25.0]);
         assert_eq!(switcher_item_size(96.0), 127.0);
+    }
+
+    #[test]
+    fn parts_follow_the_look() {
+        let plain = (panel_height(), quick_toggle_size(), menu_colors().0);
+        assert_eq!((plain.0, plain.1), (32.0, (176.0, 48.0)));
+        assert_eq!((calendar_width(), calendar_height()), (280.0, 307.0));
+        assert_eq!((osd_height(), window_menu_row_height()), (58.0, 37.0));
+        assert_eq!((quick_row_height(), app_tile_size(64.0)), (37.0, 113.0));
+        assert_eq!(window_caption_height(), 33.0);
+        set_look(Look {
+            high_contrast: true,
+            text_scale: 2.0,
+            still: true,
+        });
+        assert_eq!(body().size, 2.0 * EM);
+        // Two lines, one above the other, still fit in a toggle.
+        let lines = bold().line_height + small(400.0).line_height;
+        assert!(quick_toggle_size().1 >= lines);
+        assert!(panel_height() >= bold().line_height + 6.0);
+        assert_eq!(menu_colors().0.hex(), Color::srgb(0x1a1a1a).hex());
+        set_look(Look {
+            text_scale: f32::NAN,
+            ..Look::default()
+        });
+        assert_eq!(look(), Look::default());
+        assert_eq!((panel_height(), quick_toggle_size()), (plain.0, plain.1));
+        assert_eq!(menu_colors().0.hex(), plain.2.hex());
     }
 
     #[test]

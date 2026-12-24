@@ -133,8 +133,15 @@ menus of a real panel need it. To use it, apply it to a checkout of Rune:
 
 ```sh
 git apply path/to/rune-layer-popups.patch
+git apply path/to/rune-overlay-a11y.patch
 cargo run -p rune --example panel_menu
 ```
+
+The second patch tells assistive technology which layer-shell surface has the keyboard. Without
+it, a screen reader says nothing of what is on one.
+
+GNOME's high contrast, bigger text and no animations are an `adw::shell::Look`, which the shell
+gives to `adw::shell::set_look` whenever the settings change.
 
 ## Tests
 
