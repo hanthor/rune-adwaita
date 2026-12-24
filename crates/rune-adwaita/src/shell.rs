@@ -134,6 +134,10 @@ pub fn calendar_width() -> f32 {
 pub fn calendar_height() -> f32 {
     calendar_head() + weekday_height() + 6.0 * day_size().1
 }
+/// What [`week_number`]s add to the width of a [`calendar`].
+pub fn week_number_width() -> f32 {
+    (37.0 * look().text_scale).ceil()
+}
 fn calendar_head() -> f32 {
     room(ROUND_BUTTON, bold().line_height, 0.0)
 }
@@ -739,14 +743,40 @@ pub struct Day {
     pub events: bool,
 }
 
+/// The number of a week beside its days, called `name` by screen readers.
+fn week_number(key: String, number: &str, name: &str) -> El {
+    let style = TextStyle {
+        features: "'tnum' 1",
+        ..small(700.0)
+    };
+    let quiet = Color::srgb(pick(0x9b9b9d, 0xffffff));
+    let (_, high) = day_size();
+    let number = line(number, style).color(quiet);
+    col()
+        .key(key)
+        .role("rowheader")
+        .label(name.to_owned())
+        .w(week_number_width() - 12.0)
+        .h(high - 12.0)
+        .mx(6.0)
+        .my(6.0)
+        .radius(4.0)
+        .fill(quiet.alpha(0.2))
+        .items_center()
+        .justify_center()
+        .child(number.a11y_hidden())
+}
+
 /// A month: its `title`, the letter and name of each weekday, and rows of seven `days`, whose
-/// buttons `press` is given with their place among them. `previous` and `next` are the buttons on
-/// either side of the title, made by [`calendar_pager`]. `accent` is GNOME's blue when it is
-/// `None`.
+/// buttons `press` is given with their place among them. `weeks` has the number of each row and
+/// what it is called; without any, the calendar is narrower by [`week_number_width`]. `previous`
+/// and `next` are the buttons on either side of the title, made by [`calendar_pager`]. `accent` is
+/// GNOME's blue when it is `None`.
 pub fn calendar(
     title: &str,
     weekdays: [(&str, &str); 7],
     days: &[Day],
+    weeks: &[(String, String)],
     accent: Option<Color>,
     [previous, next]: [El; 2],
     press: impl Fn(usize, El) -> El,
@@ -824,18 +854,26 @@ pub fn calendar(
         let number = line(number, style).color(color);
         press(at, e.child(number.a11y_hidden()))
     };
-    let weeks = days.chunks(7).enumerate().map(|(w, week)| {
+    let numbered = match weeks.is_empty() {
+        true => 0.0,
+        false => week_number_width(),
+    };
+    let rows = days.chunks(7).enumerate().map(|(w, week)| {
+        let number = weeks.get(w);
+        let number = number.map(|(n, name)| week_number(format!("week-{w}"), n, name));
         let week = week.iter().enumerate();
-        row().children(week.map(|(d, day)| cell(w * 7 + d, day)))
+        row()
+            .children(number)
+            .children(week.map(|(d, day)| cell(w * 7 + d, day)))
     });
     col()
         .key("calendar")
         .role("group")
         .label(title.to_owned())
-        .w(calendar_width())
+        .w(calendar_width() + numbered)
         .child(head)
-        .child(row().children(names))
-        .child(col().directional_focus().children(weeks))
+        .child(row().pl(numbered).children(names))
+        .child(col().directional_focus().children(rows))
 }
 
 /// A button that turns the pages of a [`calendar`].
@@ -2067,6 +2105,7 @@ mod tests {
         let plain = (panel_height(), quick_toggle_size(), menu_colors().0);
         assert_eq!((plain.0, plain.1), (32.0, (176.0, 48.0)));
         assert_eq!((calendar_width(), calendar_height()), (280.0, 307.0));
+        assert_eq!(week_number_width(), 37.0);
         assert_eq!((osd_height(), window_menu_row_height()), (58.0, 37.0));
         assert_eq!((quick_row_height(), app_tile_size(64.0)), (37.0, 113.0));
         assert_eq!(window_caption_height(), 33.0);
