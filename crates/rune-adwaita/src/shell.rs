@@ -328,10 +328,9 @@ pub fn panel_alert(name: &str) -> El {
     symbolic(name, 16.0, Color::srgb(PRIVACY)).mx(4.0)
 }
 
-/// The button of the top bar that stops others from seeing the screen.
-pub fn panel_stop_sharing(key: &str, label: &str) -> El {
+/// A filled button of the top bar, for something that is going on.
+fn panel_stop(key: &str, label: &str, fill: u32, hover: u32) -> El {
     let height = panel_height() - 6.0;
-    let icon = |name| symbolic(name, 16.0, FG);
     pressable(row(), key, label)
         .h(height)
         .mx(3.0)
@@ -339,11 +338,24 @@ pub fn panel_stop_sharing(key: &str, label: &str) -> El {
         .gap(6.0)
         .items_center()
         .radius(height / 2.0)
-        .fill(Color::srgb(PRIVACY))
-        .hover_fill(Color::srgb(0xff8c26))
+        .fill(Color::srgb(fill))
+        .hover_fill(Color::srgb(hover))
         .motion(PANEL_FADE)
+}
+
+/// The button of the top bar that stops others from seeing the screen.
+pub fn panel_stop_sharing(key: &str, label: &str) -> El {
+    let icon = |name| symbolic(name, 16.0, FG);
+    panel_stop(key, label, PRIVACY, 0xff8c26)
         .child(icon("screen-shared-symbolic"))
         .child(icon("screencast-stop-symbolic"))
+}
+
+/// The button of the top bar that ends a recording of the screen, with how long that has taken.
+pub fn panel_stop_recording(key: &str, label: &str, time: &str) -> El {
+    panel_stop(key, label, 0xc01c28, 0xdc1624)
+        .child(line(time, bold()).color(Color::WHITE).a11y_hidden())
+        .child(symbolic("screencast-stop-symbolic", 16.0, Color::WHITE))
 }
 
 /// The Activities button's picture: a dot per workspace, and a pill for the `active` one.
@@ -1283,6 +1295,69 @@ pub fn dash_item(key: &str, label: &str, icon: El, running: bool, on: bool) -> E
     }
     let dot = el().size(5.0, 5.0).radius(2.5).fill(overview_text());
     item.child(dot.absolute((SIDE - 5.0) / 2.0, SIDE - 2.0))
+}
+
+/// What an app says on its icon in the [`dash`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DashMarks<'a> {
+    /// A count in few letters.
+    pub badge: Option<&'a str>,
+    /// How much of something is done, from 0 to 1.
+    pub progress: Option<f32>,
+    /// It wants to be looked at.
+    pub urgent: bool,
+}
+
+/// The icon of a [`dash_item`] with its marks, as Dash to Dock draws them. Say them in the label of
+/// the item too.
+pub fn dash_marked(icon: El, marks: DashMarks<'_>) -> El {
+    const EDGE: f32 = DASH_ICON * 0.05;
+    let mut icon = el().size(DASH_ICON, DASH_ICON).child(icon);
+    if marks.urgent {
+        icon = icon.radius(8.0).box_shadow(Shadow {
+            spread: 2.0,
+            color: Color::srgb(0xffa348).alpha(0.9),
+            ..Shadow::default()
+        });
+    }
+    if let Some(done) = marks.progress {
+        let (width, height) = (DASH_ICON - 2.0 * EDGE - 1.0, 11.0);
+        // Its ends are round, however little is done.
+        let room = width - 4.0;
+        let done = (done.clamp(0.0, 1.0) * room).ceil();
+        let part = (done > 0.0).then(|| {
+            el().size(done.max(height - 4.0), height - 4.0)
+                .radius(height / 2.0)
+                .fill(Color::srgb(0xcccccc))
+                .border(1.0, Color::srgb(0xe6e6e6))
+        });
+        let bar = row()
+            .size(width, height)
+            .px(1.0)
+            .items_center()
+            .radius(height / 2.0)
+            .linear_gradient(
+                std::f32::consts::FRAC_PI_2,
+                [(0.4, Color::srgb(0x404040)), (0.9, Color::srgb(0x595959))],
+            )
+            .border(1.0, Color::srgb(0xcccccc).alpha(0.3))
+            .children(part);
+        icon = icon.child(bar.absolute(EDGE + 0.5, DASH_ICON - EDGE - height - 0.5));
+    }
+    if let Some(count) = marks.badge {
+        // Dash to Dock's size for an icon this big.
+        let style = type_scale(0.9 * DASH_ICON / 48.0, 700.0);
+        let em = style.size;
+        let badge = row()
+            .px(em * 0.5)
+            .py(em * 0.2)
+            .radius(em)
+            .fill(Color::srgb(0xff0000))
+            .child(line(count, style).color(Color::WHITE));
+        let side = row().w(DASH_ICON - 2.0).justify_end().child(badge);
+        icon = icon.child(side.absolute(0.0, 2.0));
+    }
+    icon.a11y_hidden()
 }
 
 /// The size of the app icon over a window in the overview.
