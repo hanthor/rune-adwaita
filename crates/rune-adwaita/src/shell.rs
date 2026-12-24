@@ -43,6 +43,8 @@ pub struct Look {
     pub text_scale: f32,
     /// Nothing moves or fades.
     pub still: bool,
+    /// Things fade, but don't move or grow.
+    pub fades_only: bool,
 }
 
 impl Default for Look {
@@ -51,6 +53,7 @@ impl Default for Look {
             high_contrast: false,
             text_scale: 1.0,
             still: false,
+            fades_only: false,
         }
     }
 }
@@ -60,6 +63,7 @@ thread_local! {
         high_contrast: false,
         text_scale: 1.0,
         still: false,
+        fades_only: false,
     }) };
 }
 
@@ -237,11 +241,12 @@ fn pressable(e: El, key: impl Into<String>, label: impl Into<String>) -> El {
     e.focusable(true)
 }
 
-/// Marks what the keyboard is on as GNOME Shell does, lets Enter press it as Space does, and keeps
-/// things still for who wants that. Call it in the view of each surface.
+/// Marks what the keyboard is on as GNOME Shell does, for as long as it is there; lets Enter press
+/// it as Space does; and keeps things still for who wants that. Call it in the view of each
+/// surface.
 pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
     cx.focus_ring(3.0, -3.0, ring());
-    if look().still {
+    if look().still || look().fades_only {
         cx.reduced_motion(true);
     }
     cx.press_on_return();
@@ -250,7 +255,12 @@ pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
 // The top bar.
 
 /// How the top bar's parts move and light up under the pointer. Rune would take twice that.
-const PANEL_FADE: Spring = Spring::snappy(0.25, 0.0);
+fn panel_fade() -> Spring {
+    match look().still {
+        true => Spring::NONE,
+        false => Spring::snappy(0.25, 0.0),
+    }
+}
 
 /// A colour under a part of the top bar that comes and goes in GNOME's 250 ms. It is a fade and
 /// no change of the part's own colour, as that would be a spring: those are drawn for another
@@ -263,7 +273,10 @@ fn panel_shade(key: &str, color: Color, radius: f32, shown: bool) -> El {
         .radius(radius)
         .fill(color)
         .opacity(if shown { 1.0 } else { 0.0 })
-        .opacity_motion(Curve::tween(0.25, EASE_OUT_QUAD))
+        .opacity_motion(match look().still {
+            true => Curve::Instant,
+            false => Curve::tween(0.25, EASE_OUT_QUAD),
+        })
         .a11y_hidden()
 }
 
@@ -274,7 +287,7 @@ pub fn panel() -> El {
         .w_full()
         .h(panel_height())
         .items_center()
-        .motion(PANEL_FADE)
+        .motion(panel_fade())
 }
 
 /// The black of the [`panel`], its first child: `shown` but in the overview, where the bar is over
@@ -306,7 +319,7 @@ pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
         .items_center()
         .radius(height / 2.0)
         .hover_fill(tint(hover))
-        .motion(PANEL_FADE)
+        .motion(panel_fade())
         .child(panel_shade("open", tint(OPEN), height / 2.0, open))
 }
 
@@ -341,7 +354,7 @@ pub fn panel_stop_sharing(key: &str, label: &str) -> El {
         .radius(height / 2.0)
         .fill(Color::srgb(PRIVACY))
         .hover_fill(Color::srgb(0xff8c26))
-        .motion(PANEL_FADE)
+        .motion(panel_fade())
         .child(icon("screen-shared-symbolic"))
         .child(icon("screencast-stop-symbolic"))
 }
@@ -367,7 +380,7 @@ pub fn workspace_dots(count: usize, active: usize) -> El {
                 .mx((DOT - size) / 2.0)
                 .radius(size / 2.0)
                 .fill(tint(if on { 1.0 } else { 0.5 }))
-                .motion(Spring::snappy(0.25, 0.0))
+                .motion(panel_fade())
         }))
 }
 
@@ -1751,7 +1764,7 @@ pub fn rule(down: bool) -> El {
     }
 }
 
-// How things come and go, unless [`Look::still`]. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
+// How things come and go, unless [`Look::still`]; with [`Look::fades_only`] they only fade. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
 // or one that a key or click made.
 
 /// The box around a text field in a [`window_card`], which goes in it.
@@ -1859,49 +1872,53 @@ pub const CURTAIN: f32 = 0.3;
 
 /// Dialogs and the like: they fade.
 pub fn fading(e: El) -> El {
-    if look().still {
+    coming(e, FADE, |e, _| e)
+}
+
+/// What fades within so many seconds, or comes with `motion` for who wants to see that.
+fn coming(e: El, seconds: f32, motion: impl FnOnce(El, Curve) -> El) -> El {
+    // Without a transition of its own Rune would fade it.
+    let quad = match look().still {
+        true => Curve::Instant,
+        false => Curve::tween(seconds, EASE_OUT_QUAD),
+    };
+    let e = e
+        .transition(Transition::opacity())
+        .transition_motion(quad, quad);
+    if look().still || look().fades_only {
         return e;
     }
-    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
-    e.transition(Transition::opacity())
-        .transition_motion(quad, quad)
+    motion(e, quad)
 }
 
 /// A notification banner: down from above the edge, growing from 90%.
 pub fn dropping(e: El) -> El {
-    if look().still {
-        return e;
-    }
-    let back = Curve::tween(DROP, EASE_OUT_BACK);
-    let quad = Curve::tween(DROP, EASE_OUT_QUAD);
-    let away = Transition::move_edge(Edge::Top).combined(Transition::opacity());
-    let small = Transition::asymmetric(Transition::scale(0.9), Transition::opacity());
-    e.transition(away.combined(small))
-        .transition_motion(back, quad)
-        .transition_opacity_motion(quad, quad)
+    coming(e, DROP, |e, quad| {
+        let back = Curve::tween(DROP, EASE_OUT_BACK);
+        let away = Transition::move_edge(Edge::Top).combined(Transition::opacity());
+        let small = Transition::asymmetric(Transition::scale(0.9), Transition::opacity());
+        e.transition(away.combined(small))
+            .transition_motion(back, quad)
+            .transition_opacity_motion(quad, quad)
+    })
 }
 
 /// A menu of the top bar: from 96% and slightly higher up.
 pub fn unfolding(e: El) -> El {
-    if look().still {
-        return e;
-    }
-    let quad = Curve::tween(UNFOLD, EASE_OUT_QUAD);
-    let top = Vec2::new(0.5, 0.0);
-    let from = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
-    e.transition(from).transition_motion(quad, quad)
+    coming(e, UNFOLD, |e, _| {
+        let top = Vec2::new(0.5, 0.0);
+        let from = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
+        e.transition(from)
+    })
 }
 
 /// The two pages of a lock screen, its clock and its question: each leaves the way it came,
 /// `away` points off and shrinking, while the other takes its place.
 pub fn curtain(e: El, away: f32) -> El {
-    if look().still {
-        return e;
-    }
-    let quad = Curve::tween(CURTAIN, EASE_OUT_QUAD);
-    let from = Transition::scale(0.3).combined(Transition::offset(0.0, away));
-    e.transition(from.combined(Transition::opacity()))
-        .transition_motion(quad, quad)
+    coming(e, CURTAIN, |e, _| {
+        let from = Transition::scale(0.3).combined(Transition::offset(0.0, away));
+        e.transition(from.combined(Transition::opacity()))
+    })
 }
 
 /// Shakes `e` once more whenever `count` goes up, as GNOME does with the field after a wrong
@@ -2075,6 +2092,7 @@ mod tests {
             high_contrast: true,
             text_scale: 2.0,
             still: true,
+            ..Look::default()
         });
         assert_eq!(body().size, 2.0 * EM);
         // Two lines, one above the other, still fit in a toggle.
@@ -2121,6 +2139,52 @@ mod tests {
             }
             assert!(!rt.frame(0.02), "it is still drawn when the fade is over");
         }
+    }
+
+    /// How far a part is off its place, and how much of it can be seen, 40 ms after it came.
+    fn coming_in(look: Look, how: fn(El) -> El) -> (f32, f32) {
+        set_look(look);
+        type State = (bool, fn(El) -> El);
+        fn view((here, how): &State, cx: &mut Cx<State>) -> El {
+            focus_ring(cx);
+            let part = el().size(100.0, 100.0).fill(Color::WHITE).key("part");
+            col().children(here.then(|| how(part)))
+        }
+        let env = Env::new(true, 1.0);
+        let mut rt = Runtime::new((false, how), view, (300.0, 300.0), env);
+        rt.frame(0.0);
+        rt.update(|state, tx| {
+            state.0 = true;
+            tx.animated();
+        });
+        rt.frame(0.0);
+        rt.frame(0.04);
+        set_look(Look::default());
+        let part = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("part"));
+        let part = part.expect("it is there");
+        (part.rect[1].abs() + (1.0 - part.scale).abs(), part.opacity)
+    }
+
+    #[test]
+    fn what_comes_only_fades_with_reduced_motion() {
+        let fades = Look {
+            fades_only: true,
+            ..Look::default()
+        };
+        let still = Look {
+            still: true,
+            ..Look::default()
+        };
+        for how in [fading, dropping, unfolding] {
+            let (off, seen) = coming_in(fades, how);
+            assert_eq!(off, 0.0, "it moves");
+            assert!(seen > 0.0 && seen < 1.0, "it doesn't fade: {seen}");
+            assert_eq!(coming_in(still, how), (0.0, 1.0));
+        }
+        assert!(coming_in(Look::default(), unfolding).0 > 0.0);
     }
 
     #[test]
