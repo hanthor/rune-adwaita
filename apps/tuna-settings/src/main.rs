@@ -169,6 +169,16 @@ impl Tuna {
         }
     }
 
+    /// Opens a part of the panel: `app-details` takes the app's id, and `shortcut-section` the
+    /// section's name.
+    fn start_at(&mut self, what: Option<String>) {
+        match (what, self.panel.id) {
+            (Some(section), "shortcut-section") => self.typing.start_with(section),
+            (Some(app), _) => self.start_with_app(&app),
+            (None, _) => {}
+        }
+    }
+
     /// Starts what a panel only needs while it is open.
     fn enter(&mut self) {
         use bus::*;
@@ -486,6 +496,19 @@ impl App for Tuna {
         self.leave();
         self.settings.sync();
     }
+
+    /// As GNOME Settings does: the window that is open turns to the panel asked for.
+    fn started_again(&mut self, args: &[String], ev: &mut Event<'_>) {
+        let mut args = args.iter();
+        if let Some(panel) = args.next().and_then(|id| panels::find(id)) {
+            self.window = None;
+            self.leave();
+            self.panel = panel;
+            self.start_at(args.next().cloned());
+            self.enter();
+            ev.show_content(true);
+        }
+    }
 }
 
 fn main() {
@@ -499,18 +522,13 @@ fn main() {
     }
     Application::new("org.tunaos.Settings", "Settings")
         .size(980.0, 640.0)
+        .single()
         .run(move |handle| {
             adw::icon::add(art::ICONS.iter().copied());
             let settings = Settings::system();
             settings.watch(handle.clone(), keys::SCHEMAS.iter().copied());
             let mut tuna = Tuna::new(settings, Bus::system(handle), first.as_deref());
-            // `app-details` takes the app's id too, and `shortcut-section` the section's name.
-            if let Some(what) = std::env::args().nth(2) {
-                match tuna.panel.id {
-                    "shortcut-section" => tuna.typing.start_with(what),
-                    _ => tuna.start_with_app(&what),
-                }
-            }
+            tuna.start_at(std::env::args().nth(2));
             tuna.enter();
             tuna
         });
@@ -544,6 +562,22 @@ mod tests {
             ..tuna.input
         };
         Tester::new(tuna, (980.0, 1400.0))
+    }
+
+    /// Quick settings open panels while the window is there already.
+    #[test]
+    fn starting_it_again_turns_to_the_panel() {
+        let mut t = start("sound");
+        let again = |t: &mut Tester<Tuna>, args: &[&str]| {
+            let args: Vec<_> = args.iter().map(|a| a.to_string()).collect();
+            t.act(move |app, ev| app.started_again(&args, ev));
+            t.app().panel.id
+        };
+        assert_eq!(again(&mut t, &["power"]), "power");
+        assert_eq!(again(&mut t, &["app-details", "org.x.App"]), "app-details");
+        // Only brought to the front.
+        assert_eq!(again(&mut t, &[]), "app-details");
+        assert_eq!(again(&mut t, &["no-such-panel"]), "app-details");
     }
 
     /// Only for schemas chosen for it: an older GNOME rightly lacks some keys, which are hidden.

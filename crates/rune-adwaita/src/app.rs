@@ -38,6 +38,10 @@ pub trait App: Sized + 'static {
 
     /// Runs as the window closes.
     fn closing(&mut self) {}
+
+    /// The app was started again with these arguments, while it is running: see
+    /// [`Application::single`].
+    fn started_again(&mut self, _args: &[String], _ev: &mut Event<'_>) {}
 }
 
 /// What a view can read about its window.
@@ -342,6 +346,7 @@ pub struct Application<A: App> {
     title: String,
     size: (f32, f32),
     scenes: &'static [Scene<A>],
+    single: bool,
 }
 
 impl<A: App> Application<A> {
@@ -352,7 +357,15 @@ impl<A: App> Application<A> {
             title: title.into(),
             size: (800.0, 600.0),
             scenes: &[],
+            single: false,
         }
+    }
+
+    /// Runs once for each user. Starting it again hands the arguments to the one that runs, which
+    /// comes to the front: see [`App::started_again`].
+    pub fn single(mut self) -> Self {
+        self.single = true;
+        self
     }
 
     /// The window's first size, in points.
@@ -370,6 +383,11 @@ impl<A: App> Application<A> {
     /// Opens the window and runs until it closes. `init` makes the app; the handle it gets
     /// reaches the app from other threads.
     pub fn run(self, init: impl FnOnce(Handle<A>) -> A + 'static) {
+        // Not for `--snap` and the like, which are about this very program.
+        let tool = std::env::args().any(|a| a.starts_with("--"));
+        if self.single && !tool && !rune::single_instance(&self.id) {
+            return;
+        }
         rune::set_app_id(self.id.clone());
         let spec = AppSpec::<Shell<A>> {
             min_size: Some((360.0, 294.0)),
@@ -390,6 +408,13 @@ impl<A: App> Application<A> {
             .titlebar(Titlebar::new(HEADER_HEIGHT).controls(false).own_frame(true))
             .on_close(|s, _| s.app.closing());
         let handle = Handle(app.handle());
+        let window = app.handle();
+        let app = app.on_open_args(move |s: &mut Shell<A>, launch, tx| {
+            let args = launch.args.iter().map(|a| a.to_string_lossy().into_owned());
+            let args: Vec<_> = args.collect();
+            s.event(tx, |app, ev| app.started_again(&args, ev));
+            window.open();
+        });
         app.init(move || Shell::new(init(handle))).run();
     }
 }
