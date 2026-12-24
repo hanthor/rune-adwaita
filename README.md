@@ -136,6 +136,10 @@ git apply path/to/rune-layer-popups.patch
 cargo run -p rune --example panel_menu
 ```
 
+`patches/rune-wayland-surface-facts.patch` is optional. With it a surface that opens during an
+animation no longer stops that animation while Mesa asks the compositor the same questions again.
+Tuna Desktop doesn't use it: frames that were lost are then drawn, which takes CPU time.
+
 ## Tests
 
 `cargo test --workspace`. More is checked with:
