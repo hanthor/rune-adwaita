@@ -28,14 +28,19 @@ pub fn folder_tile(key: &str, name: &str, picture: El, icon: f32) -> El {
 /// The height of a [`page_dot`] with the space around it.
 pub const PAGE_DOT: f32 = 28.0;
 
-/// One of the dots under pages: the page that is shown has a bigger and brighter one.
-pub fn page_dot(key: &str, label: &str, on: bool) -> El {
+/// One of the dots under pages: the page that is shown has a bigger and brighter one. `part` is how
+/// much of its page is seen, which it gets to with `motion`.
+pub fn page_dot(key: &str, label: &str, on: bool, part: f32, motion: Anim) -> El {
+    const OFF: (f32, f32) = (128.0 / 255.0, 2.0 / 3.0);
+    let between = |off: f32| off + (1.0 - off) * part.clamp(0.0, 1.0);
     let dot = el()
         .size(10.0, 10.0)
         .radius(5.0)
         .fill(overview_text())
-        .opacity(if on { 1.0 } else { 0.5 })
-        .scale(if on { 1.0 } else { 2.0 / 3.0 });
+        .opacity(between(OFF.0))
+        .opacity_motion(motion)
+        .scale(between(OFF.1))
+        .scale_motion(motion);
     let button = pressable(col(), key, label)
         .size(34.0, PAGE_DOT)
         .items_center()
