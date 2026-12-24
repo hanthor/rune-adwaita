@@ -1487,6 +1487,63 @@ pub fn switcher_item(
     if selected { outlined(item) } else { item }
 }
 
+/// The items of a [`switcher`] in a row, of which `size` is seen. The rest is `scroll` to the left.
+pub fn switcher_row(size: (f32, f32), scroll: f32, items: impl IntoIterator<Item = El>) -> El {
+    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
+    let row = row()
+        .gap(SWITCHER_GAP)
+        .items_start()
+        .absolute(0.0, 0.0)
+        .offset(-scroll, 0.0)
+        .offset_motion(quad)
+        .children(items);
+    el().size(size.0, size.1).clip_soft(0.0).child(row)
+}
+
+/// What says that an app has several windows, for below its [`switcher_item`] of this size.
+pub fn switcher_arrow(item: f32, selected: bool) -> El {
+    symbolic("switcher-arrow-symbolic", 8.0, tint(if selected { 1.0 } else { 0.8 }))
+        .absolute((item / 2.0).floor() - 4.0, item + 4.0)
+}
+
+/// An item of the [`switcher`] for a window, with room for its picture and a line of text under
+/// that when it has a `title`.
+pub fn switcher_window(
+    key: &str,
+    label: &str,
+    (width, height): (f32, f32),
+    title: Option<&str>,
+    selected: bool,
+) -> El {
+    let around = if title.is_some() { 8.0 } else { 6.0 };
+    let picture = el().size(width, height);
+    let item = col()
+        .key(key.to_owned())
+        .role("listitem")
+        .a11y_selected(selected)
+        .label(label.to_owned())
+        .padding(around)
+        .items_center()
+        .radius(16.0)
+        .fill(tint(if selected { pick(0.2, 0.3) } else { 0.0 }))
+        .child(picture);
+    let item = match title {
+        Some(title) => item.gap(6.0).child(switcher_title(title, width)),
+        None => item,
+    };
+    if selected { outlined(item) } else { item }
+}
+
+/// A line of text in the [`switcher`], in the middle of its `width`.
+pub fn switcher_title(title: &str, width: f32) -> El {
+    let line = line(title, body()).a11y_hidden();
+    let height = body().line_height;
+    row()
+        .size(width, height)
+        .justify_center()
+        .child(row().max_w(width).child(line))
+}
+
 // Dialogs over the whole session.
 
 /// The dark vignette behind a dialog, on a screen `width` by `height`.
@@ -1865,6 +1922,19 @@ pub fn fading(e: El) -> El {
     let quad = Curve::tween(FADE, EASE_OUT_QUAD);
     e.transition(Transition::opacity())
         .transition_motion(quad, quad)
+}
+
+/// The [`switcher`]: it is there at once, and fades when it goes.
+pub fn fading_out(e: El) -> El {
+    if look().still {
+        return e;
+    }
+    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
+    e.transition(Transition::asymmetric(
+        Transition::none(),
+        Transition::opacity(),
+    ))
+    .transition_motion(quad, quad)
 }
 
 /// A notification banner: down from above the edge, growing from 90%.

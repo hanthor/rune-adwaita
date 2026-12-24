@@ -25,10 +25,15 @@ const CONTEXTS: [&str; 10] = [
 ];
 
 /// Drawn for this library, for systems without an icon theme.
-static FALLBACKS: [Icon; 14] = [
+static FALLBACKS: [Icon; 15] = [
     glyph(
         "adw-expander-arrow-symbolic",
         r#"<path d="M3 5.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
+    // GNOME draws this one itself (altTab.js `drawArrow`).
+    glyph(
+        "switcher-arrow-symbolic",
+        r#"<path d="M0 0h16L8 8z" fill="currentColor" stroke="currentColor" stroke-width="2"/>"#,
     ),
     // GTK apps get this one from inside libadwaita, so no theme has it.
     glyph(
