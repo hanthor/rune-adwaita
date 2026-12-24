@@ -1,0 +1,250 @@
+diff --git a/crates/rune-a11y/src/linux/adapter.rs b/crates/rune-a11y/src/linux/adapter.rs
+index 921b38c3..31fb8562 100644
+--- a/crates/rune-a11y/src/linux/adapter.rs
++++ b/crates/rune-a11y/src/linux/adapter.rs
+@@ -273,13 +273,22 @@ impl TreeAdapter {
+     }
+ 
+     fn register_tree(&self) {
+-        fn add_children(node: NodeRef<'_>, to_add: &mut Vec<(NodeId, InterfaceSet)>) {
++        fn add_children(
++            node: NodeRef<'_>,
++            to_add: &mut Vec<(NodeId, InterfaceSet)>,
++            alerts: &mut Vec<NodeId>,
++        ) {
+             for child in node.filtered_children(&filter) {
+-                to_add.push((child.id(), NodeWrapper(&child).interfaces()));
+-                add_children(child, to_add);
++                let wrapper = NodeWrapper(&child);
++                to_add.push((child.id(), wrapper.interfaces()));
++                if wrapper.shows_alert() {
++                    alerts.push(child.id());
++                }
++                add_children(child, to_add, alerts);
+             }
+         }
+         let mut objects_to_add = Vec::new();
++        let mut alerts = Vec::new();
+         let (adapter_index, root_id, is_window) = {
+             let tree = self.context.read_tree();
+             let mut app_context = self.context.write_app_context();
+@@ -290,7 +299,7 @@ impl TreeAdapter {
+             let root_id = root.id();
+             let is_window = root.role() == Role::Window;
+             objects_to_add.push((root_id, NodeWrapper(&root).interfaces()));
+-            add_children(root, &mut objects_to_add);
++            add_children(root, &mut objects_to_add, &mut alerts);
+             (adapter_index, root_id, is_window)
+         };
+         for (id, interfaces) in objects_to_add {
+@@ -299,6 +308,9 @@ impl TreeAdapter {
+         if is_window {
+             self.window_created(adapter_index, root_id);
+         }
++        for id in alerts {
++            self.emit_object_event(id, ObjectEvent::StateChanged(State::Showing, true));
++        }
+     }
+ 
+     pub(crate) fn platform_node(&self, id: NodeId) -> PlatformNode {
+diff --git a/crates/rune-a11y/src/linux/adapter_tests.rs b/crates/rune-a11y/src/linux/adapter_tests.rs
+index aa34749e..d3c35b75 100644
+--- a/crates/rune-a11y/src/linux/adapter_tests.rs
++++ b/crates/rune-a11y/src/linux/adapter_tests.rs
+@@ -121,6 +121,38 @@ fn add_node_emits_one_added() {
+     assert_eq!(cache_ops(&log), vec![CacheOp::Added(NodeId(2))]);
+ }
+ 
++#[test]
++fn an_alert_reports_that_it_shows() {
++    let shown = |log: &Arc<Mutex<Vec<TestSignal>>>| {
++        let signals = log.lock().unwrap();
++        let shown = signals.iter().filter_map(|sig| match sig {
++            TestSignal::Event(Event::Object {
++                target: NodeIdOrRoot::Node(id),
++                event: ObjectEvent::StateChanged(State::Showing, true),
++            }) => Some(*id),
++            _ => None,
++        });
++        shown.collect::<Vec<_>>()
++    };
++    let nodes = || {
++        vec![
++            (NodeId(0), with_children(Role::Window, &[NodeId(1), NodeId(2)])),
++            (NodeId(1), Node::new(Role::Button)),
++            (NodeId(2), Node::new(Role::Alert)),
++        ]
++    };
++    let (mut adapter, log) = build_adapter(initial_tree());
++    assert!(shown(&log).is_empty());
++    adapter.update(update(nodes()));
++    assert_eq!(shown(&log), vec![NodeId(2)]);
++
++    let (_adapter, log) = build_adapter(TreeUpdate {
++        nodes: nodes(),
++        ..initial_tree()
++    });
++    assert_eq!(shown(&log), vec![NodeId(2)]);
++}
++
+ #[test]
+ fn remove_node_emits_removed_for_same_id() {
+     let (mut adapter, log) = build_adapter(initial_tree());
+diff --git a/crates/rune-a11y/src/linux/bus.rs b/crates/rune-a11y/src/linux/bus.rs
+index f76b92db..1db2660d 100644
+--- a/crates/rune-a11y/src/linux/bus.rs
++++ b/crates/rune-a11y/src/linux/bus.rs
+@@ -209,7 +209,8 @@ impl Bus {
+             },
+             ObjectEvent::Announcement(message, politeness) => EventBody {
+                 detail1: politeness as i32,
+-                any_data: message.into(),
++                // The marker that makes the same words news again is for the tree, not to be spoken.
++                any_data: message.trim_end_matches('\u{200B}').to_owned().into(),
+                 ..EventBody::default()
+             },
+             ObjectEvent::BoundsChanged(bounds) => EventBody {
+diff --git a/crates/rune-a11y/src/linux/handler.rs b/crates/rune-a11y/src/linux/handler.rs
+index d8edef1d..c82ee4a3 100644
+--- a/crates/rune-a11y/src/linux/handler.rs
++++ b/crates/rune-a11y/src/linux/handler.rs
+@@ -74,6 +74,10 @@ impl<'a> AdapterChangeHandler<'a> {
+             self.adapter
+                 .emit_object_event(id, ObjectEvent::Announcement(name, live));
+         }
++        if wrapper.shows_alert() {
++            self.adapter
++                .emit_object_event(id, ObjectEvent::StateChanged(State::Showing, true));
++        }
+         if node.is_selected() == Some(true) {
+             self.enqueue_selection_changed_if_needed(node);
+         }
+diff --git a/crates/rune-a11y/src/linux/wrapper.rs b/crates/rune-a11y/src/linux/wrapper.rs
+index 2c4a2dfb..a6120bbe 100644
+--- a/crates/rune-a11y/src/linux/wrapper.rs
++++ b/crates/rune-a11y/src/linux/wrapper.rs
+@@ -433,6 +433,12 @@ impl NodeWrapper<'_> {
+         interfaces
+     }
+ 
++    /// Whether this is an alert that can be seen. Screen readers read one when its `showing`
++    /// state turns on, which a node that is there from the start has to report as well.
++    pub(crate) fn shows_alert(&self) -> bool {
++        self.0.role() == Role::Alert && self.state(false).contains(State::Showing)
++    }
++
+     pub(crate) fn live(&self) -> Politeness {
+         match self.0.live() {
+             Live::Off => Politeness::None,
+diff --git a/crates/rune-host/src/overlay.rs b/crates/rune-host/src/overlay.rs
+index 0b77e5b8..5faa1ecd 100644
+--- a/crates/rune-host/src/overlay.rs
++++ b/crates/rune-host/src/overlay.rs
+@@ -509,6 +509,8 @@ impl Backing {
+     /// Set when the live accessibility adapter's waker fires so `a11y_turn` probes
+     /// `system_screen_reader_active()` only after an actual accessibility wake or attach.
+     #[doc(hidden)] pub a11y_woken: Option<Arc<AtomicBool>>,
++    /// Whether the live accessibility adapter was last told that the overlay is the active window.
++    #[doc(hidden)] pub a11y_focused: bool,
+     #[cfg(any(target_os = "macos", target_os = "windows"))]
+     #[doc(hidden)] pub frame_wake: Option<Waker>,
+     /// Windows: asks the loop for the frame whose swap chain has room (`WakeEvent::FrameSlot`).
+diff --git a/crates/rune-host/src/overlay/any_host.rs b/crates/rune-host/src/overlay/any_host.rs
+index 5dbedfea..9dd58751 100644
+--- a/crates/rune-host/src/overlay/any_host.rs
++++ b/crates/rune-host/src/overlay/any_host.rs
+@@ -21,6 +21,13 @@ impl OverlayCore {
+         #[cfg(not(target_os = "windows"))]
+         let adapter = self.surface.live_mut().and_then(|l| l.a11y.as_mut());
+         let Some(adapter) = adapter else { return false };
++        // A window's host hears of this from its events. Assistive clients skip what is in a
++        // window that isn't active, so without it nothing in an overlay is ever read out.
++        let popup = self.shared.popup_active.load(std::sync::atomic::Ordering::Acquire);
++        let focused = rt.window_has_focus() && !popup;
++        if std::mem::replace(&mut self.a11y_focused, focused) != focused {
++            adapter.focus(focused);
++        }
+         let sr_queued = Self::refresh_screen_reader_if_woken(
+             self.presence.shown(),
+             self.a11y_woken.as_deref(),
+diff --git a/crates/rune-host/src/overlay/handle.rs b/crates/rune-host/src/overlay/handle.rs
+index 90dd7138..801d43aa 100644
+--- a/crates/rune-host/src/overlay/handle.rs
++++ b/crates/rune-host/src/overlay/handle.rs
+@@ -39,6 +39,8 @@ use super::*;
+     #[doc(hidden)] pub pointer_edge: AtomicU8,
+     /// The configured Wayland layer surface popups can open from, while there is one.
+     #[doc(hidden)] pub layer_popup: super::popup_parent::LayerPopupSlot,
++    /// One of its popups is open and is the active window for assistive clients.
++    #[doc(hidden)] pub popup_active: AtomicBool,
+     /// `OverlayHandle::close` was called; further calls on this handle neither queue nor wake.
+     #[doc(hidden)] pub closed: AtomicBool,
+ }
+diff --git a/crates/rune-host/src/overlay/init.rs b/crates/rune-host/src/overlay/init.rs
+index 2d5d6ed0..b6d2ab63 100644
+--- a/crates/rune-host/src/overlay/init.rs
++++ b/crates/rune-host/src/overlay/init.rs
+@@ -126,6 +126,7 @@ impl OverlayCore {
+             hidden_pace: Default::default(),
+             app_woken: None,
+             a11y_woken: None,
++            a11y_focused: false,
+             #[cfg(any(target_os = "macos", target_os = "windows"))]
+             frame_wake: None,
+             #[cfg(target_os = "windows")]
+diff --git a/crates/rune-host/src/overlay/pacing.rs b/crates/rune-host/src/overlay/pacing.rs
+index d57ae411..9d91bef2 100644
+--- a/crates/rune-host/src/overlay/pacing.rs
++++ b/crates/rune-host/src/overlay/pacing.rs
+@@ -123,6 +123,7 @@ impl OverlayCore {
+     #[doc(hidden)] pub fn wrap_a11y_wake(&mut self, base: Waker) -> Waker {
+         let woken = Arc::new(AtomicBool::new(true));
+         self.a11y_woken = Some(Arc::clone(&woken));
++        self.a11y_focused = false;
+         Arc::new(move || {
+             woken.store(true, Ordering::Release);
+             base();
+diff --git a/crates/rune-shell/src/popup/host.rs b/crates/rune-shell/src/popup/host.rs
+index 2c95f096..3268d45d 100644
+--- a/crates/rune-shell/src/popup/host.rs
++++ b/crates/rune-shell/src/popup/host.rs
+@@ -188,6 +188,8 @@ pub struct PopupHost {
+     pending_parent_focus_restore: bool,
+     /// Wakes the parent for an assistive client; `None` leaves popups off the bus.
+     a11y_wake: Option<crate::Waker>,
++    /// The overlay the popups open from, which is not the active window while one is open.
++    a11y_parent: Option<std::sync::Arc<crate::overlay::handle::SharedCore>>,
+     backend: HostBackend,
+     _not_send_sync: PhantomData<*const ()>,
+ }
+@@ -270,6 +272,7 @@ impl PopupHost {
+             clock: PopupClock::System,
+             pending_parent_focus_restore: false,
+             a11y_wake: None,
++            a11y_parent: None,
+             backend,
+             _not_send_sync: PhantomData,
+         }
+@@ -317,6 +320,7 @@ impl PopupHost {
+         self.parent = None;
+         let overlay = parent.clone();
+         self.a11y_wake = Some(std::sync::Arc::new(move || overlay.update(|_, _| {})));
++        self.a11y_parent = Some(std::sync::Arc::clone(&parent.shared.core));
+         self.last_observed_wire_serial = None;
+         #[cfg(all(
+             unix,
+diff --git a/crates/rune-shell/src/popup/host/a11y.rs b/crates/rune-shell/src/popup/host/a11y.rs
+index 511df346..59d2dca1 100644
+--- a/crates/rune-shell/src/popup/host/a11y.rs
++++ b/crates/rune-shell/src/popup/host/a11y.rs
+@@ -48,6 +48,10 @@ impl PopupHost {
+ 
+     /// Sends what changed in the popups since the last call.
+     #[doc(hidden)] pub fn sync_a11y(&mut self) {
++        if let Some(parent) = &self.a11y_parent {
++            let open = self.entries.values().any(|e| e.state.is_open() && e.a11y.is_some());
++            parent.popup_active.store(open, std::sync::atomic::Ordering::Release);
++        }
+         for entry in self.entries.values_mut() {
+             if let Some(adapter) = entry.a11y.as_mut().and_then(|a| a.adapter.as_mut())
+                 && let Some(content) = entry.content.as_deref_mut()
