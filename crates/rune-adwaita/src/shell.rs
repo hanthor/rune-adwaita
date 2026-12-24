@@ -22,8 +22,8 @@
 //! ```
 
 use rune::{
-    Align, Beat, Color, Curve, Easing, Edge, El, GridTrack, Pixels, Sequence, Shadow, Spring,
-    TextStyle, Transition, Vec2, col, el, row, text,
+    Align, Beat, Color, Curve, Easing, Edge, El, GridTrack, Pixels, Sequence, Shadow, Span, Spring,
+    TextStyle, Transition, Vec2, col, el, rich, row, text,
 };
 use rune_headless::Slider;
 
@@ -695,27 +695,31 @@ pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
 }
 
 /// A day shown by a [`calendar`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Day {
     /// Its number.
     pub number: u8,
+    /// Its full date, which screen readers say after the number.
+    pub label: String,
     /// It is today.
     pub today: bool,
-    /// The user has picked it.
-    pub selected: bool,
     /// It is on a weekend.
     pub weekend: bool,
     /// It belongs to the month before or after.
     pub other_month: bool,
+    /// It is the one that more is shown of.
+    pub selected: bool,
+    /// Something happens on it.
+    pub events: bool,
 }
 
-/// A month: its `title`, a letter and the name of each weekday, and rows of seven `days`, whose
+/// A month: its `title`, the letter and name of each weekday, and rows of seven `days`, whose
 /// buttons `press` is given with their place among them. `previous` and `next` are the buttons on
 /// either side of the title, made by [`calendar_pager`]. `accent` is GNOME's blue when it is
 /// `None`.
 pub fn calendar(
     title: &str,
-    weekdays: [(&str, String); 7],
+    weekdays: [(&str, &str); 7],
     days: &[Day],
     accent: Option<Color>,
     [previous, next]: [El; 2],
@@ -736,54 +740,67 @@ pub fn calendar(
         col()
             .key(format!("weekday-{i}"))
             .role("columnheader")
-            .label(name)
+            .label(name.to_owned())
             .size(wide, weekday_height())
             .items_center()
             .justify_center()
             .child(letter.a11y_hidden())
     });
+    let cell = |at: usize, day: &Day| {
+        let color = match day {
+            Day { today: true, .. } => FG,
+            Day {
+                other_month: true, ..
+            } => faint(0.5),
+            Day { weekend: true, .. } => Color::srgb(pick(0x9b9b9d, 0xffffff)),
+            _ => FG,
+        };
+        let weight = if day.other_month && !day.today {
+            400.0
+        } else {
+            700.0
+        };
+        let style = TextStyle {
+            features: "'tnum' 1",
+            ..small(weight)
+        };
+        let fill = match day {
+            Day { today: true, .. } => accent,
+            Day { selected: true, .. } => Color::srgb(pick(0x48484c, 0x4a4a4a)),
+            _ => Color::TRANSPARENT,
+        };
+        let number = format!("{:02}", day.number);
+        let e = pressable(col(), format!("day-{at}"), number.clone())
+            .description(day.label.clone())
+            .size(round, round)
+            .mx((wide - round) / 2.0)
+            .my(2.0)
+            // Text of an odd height goes to the upper of the two middles.
+            .pb(1.0)
+            .items_center()
+            .justify_center()
+            .radius(round / 2.0)
+            .fill(fill)
+            .a11y_selected(day.selected);
+        let e = match day.today || day.selected {
+            true => e,
+            false => e.hover_fill(Color::srgb(pick(0x444448, 0x4a4a4a))),
+        };
+        let e = match day.events {
+            true => e.child(
+                el().absolute((round - 4.5) / 2.0, round - 6.75)
+                    .size(4.5, 4.5)
+                    .radius(2.25)
+                    .fill(faint(0.858)),
+            ),
+            false => e,
+        };
+        let number = line(number, style).color(color);
+        press(at, e.child(number.a11y_hidden()))
+    };
     let weeks = days.chunks(7).enumerate().map(|(w, week)| {
-        row().children(week.iter().enumerate().map(|(d, day)| {
-            let color = match day {
-                Day { today: true, .. } => FG,
-                Day {
-                    other_month: true, ..
-                } => faint(0.5),
-                Day { weekend: true, .. } => Color::srgb(pick(0x9b9b9d, 0xffffff)),
-                _ => FG,
-            };
-            let weight = if day.other_month && !day.today {
-                400.0
-            } else {
-                700.0
-            };
-            let style = TextStyle {
-                features: "'tnum' 1",
-                ..small(weight)
-            };
-            let number = format!("{:02}", day.number);
-            let cell = pressable(col(), format!("day-{w}-{d}"), number.clone())
-                .a11y_selected(day.selected)
-                .size(round, round)
-                .mx((wide - round) / 2.0)
-                .my(2.0)
-                // Text of an odd height goes to the upper of the two middles.
-                .pb(1.0)
-                .items_center()
-                .justify_center()
-                .radius(high / 2.0)
-                .fill(match day {
-                    Day { today: true, .. } => accent,
-                    Day { selected: true, .. } => Color::srgb(pick(0x48484c, 0x4a4a4a)),
-                    _ => Color::TRANSPARENT,
-                })
-                .hover_fill(match day.today {
-                    true => lighter(accent, 0.08),
-                    false => Color::srgb(pick(0x444448, 0x4a4a4a)),
-                })
-                .child(line(number, style).color(color).a11y_hidden());
-            press(w * 7 + d, cell)
-        }))
+        let week = week.iter().enumerate();
+        row().children(week.map(|(d, day)| cell(w * 7 + d, day)))
     });
     col()
         .key("calendar")
@@ -844,46 +861,81 @@ pub fn text_button(key: &str, label: &str, enabled: bool) -> El {
     button.child(line(label, bold()).color(color).a11y_hidden())
 }
 
-/// A part of the date menu with a title, such as Add World Clocks. Give it a width.
-pub fn section(key: &str, title: &str) -> El {
-    let card = pressable(col(), key, title)
-        .padding(13.0)
-        .pb(19.0)
+const SECTION_PADDING: f32 = 13.0;
+
+/// A part of the date menu: a card with a title, something short at the end of its line, and what
+/// it shows below that. A title that `asks` for something is as bright as text.
+pub fn section(key: &str, title: &str, asks: bool, aside: Option<&str>, content: Option<El>) -> El {
+    let color = if asks { FG } else { secondary() };
+    let name = line(title, bold()).color(color);
+    let aside = aside.map(|text| line(text, body()).color(secondary()));
+    let head = row()
+        .w_full()
+        .gap(6.0)
+        .child(name.grow(1.0))
+        .children(aside);
+    let e = pressable(col(), key, title)
+        .w_full()
+        .padding(SECTION_PADDING)
+        .pt(SECTION_PADDING + 1.0)
+        .pb(SECTION_PADDING - 1.0)
         .radius(12.0)
         .fill(Color::srgb(pick(0x3f3f44, 0x383838)))
-        .hover_fill(Color::srgb(pick(0x4b4b50, 0x414141)))
-        .child(line(title, bold()).a11y_hidden());
-    outlined(card)
+        .hover_fill(Color::srgb(pick(0x49494f, 0x414141)))
+        .child(head.a11y_hidden());
+    outlined(match content {
+        Some(content) => e.child(content.mt(6.0).a11y_hidden()),
+        None => e.pb(SECTION_PADDING + 4.0),
+    })
+}
+
+/// How high a [`section`] is whose content is this high, with 6 points over each of its rows.
+pub fn section_height(rows: f32) -> f32 {
+    let rows = if rows == 0.0 { 5.0 } else { rows };
+    2.0 * SECTION_PADDING + bold().line_height + rows
 }
 
 // Notifications.
 
-/// What a [`message`] says.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Message<'a> {
-    /// The app it is from, and its symbolic icon.
-    pub source: &'a str,
-    /// See `source`.
-    pub icon: &'a str,
-    /// When it came, such as Just now.
-    pub time: &'a str,
-    /// The first line.
-    pub title: &'a str,
-    /// The rest, which may be empty.
-    pub body: &'a str,
+/// The colour of a [`message`]'s first line, and of other things that matter less.
+pub fn secondary() -> Color {
+    Color::srgb(pick(0xb2b2b4, 0xffffff))
 }
 
-/// A notification's card. `picture` is 48 points square and goes before the text, and `close` is
-/// the button in its corner. Buttons go below, as children.
-pub fn message(m: Message<'_>, picture: Option<El>, close: El) -> El {
-    let Message {
-        source,
-        icon,
-        time,
-        title,
-        body,
-    } = m;
-    let secondary = Color::srgb(pick(0xb2b2b4, 0xffffff));
+/// What a [`message`] says.
+#[derive(Default)]
+pub struct Message<'a> {
+    /// The app it is from.
+    pub source: &'a str,
+    /// The app's icon, 16 points square.
+    pub icon: Option<El>,
+    /// When it came, such as Just now.
+    pub time: &'a str,
+    /// Buttons at the end of the first line, made by [`message_button`].
+    pub buttons: Vec<El>,
+    /// 48 points square, before the text.
+    pub picture: Option<El>,
+    /// The first line of the text.
+    pub title: &'a str,
+    /// How many lines the title may take.
+    pub title_lines: usize,
+    /// The rest of the text: see [`message_text`].
+    pub body: Option<El>,
+    /// After the text, such as the buttons of a media player.
+    pub end: Option<El>,
+}
+
+/// The text of a [`message`], at most `lines` lines of it.
+pub fn message_text(content: impl Into<String>, spans: Vec<Span>, lines: usize) -> El {
+    rich(content.into(), spans)
+        .font(body())
+        .color(FG)
+        .max_lines(lines)
+}
+
+/// A notification's card. More rows, such as its buttons, go below as children.
+pub fn message(m: Message<'_>) -> El {
+    let time = line(m.time, small(400.0)).color(secondary()).pb(1.0);
     let head = row()
         .w_full()
         .h(room(34.0, bold().line_height, 6.0))
@@ -891,39 +943,47 @@ pub fn message(m: Message<'_>, picture: Option<El>, close: El) -> El {
         .pr(3.0)
         .gap(6.0)
         .items_center()
-        .child(symbolic(icon, 16.0, secondary))
-        .child(line(source, bold()).color(secondary))
-        .child(line(time, small(400.0)).color(secondary).grow(1.0))
-        .child(close);
-    let mut words = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(4.0)
-        .child(line(title, bold()));
-    if !body.is_empty() {
-        let body = text(body.to_owned());
-        words = words.child(body.font(self::body()).color(FG).max_lines(6));
-    }
+        .children(m.icon)
+        .child(line(m.source, bold()).color(secondary()))
+        .child(time.grow(1.0))
+        .children(m.buttons);
+    let title = message_text(m.title, Vec::new(), m.title_lines.max(1)).font(bold());
+    // A media player's cover has room around it, and its lines are closer to each other.
+    let player = m.end.is_some();
+    let words = col().grow(1.0).min_w(0.0).child(title).children(m.body);
+    let words = match player {
+        true => words.ml(18.0),
+        false => words.gap(4.0).pt(1.0),
+    };
+    let picture = m.picture.map(|e| match player {
+        true => e.my(6.0).ml(6.0),
+        false => e.mb(1.0),
+    });
     let content = row()
         .w_full()
         .px(6.0)
-        .pt(7.0)
-        .pb(5.0)
-        .gap(12.0)
-        .items_center();
-    let content = match picture {
-        Some(picture) => content.child(picture),
-        None => content,
-    };
+        .pt(6.0)
+        .pb(if player { 6.0 } else { 5.0 })
+        .gap(6.0)
+        .items_start()
+        .children(picture)
+        .child(match player {
+            true => words.mt(7.0),
+            false => words,
+        })
+        .children(m.end.map(|e| e.self_center()));
     let card = col()
         .w_full()
         .padding(7.0)
         .radius(16.0)
         .fill(Color::srgb(pick(0x54545a, 0x262626)))
         .child(head)
-        .child(content.child(words));
+        .child(content);
     outlined(card)
 }
+
+/// How far the corners of a [`message`] in a list are round.
+pub const MESSAGE_RADIUS: f32 = 18.0;
 
 /// The picture of a notification that only has a symbolic icon.
 pub fn message_icon(icon: &str) -> El {
@@ -933,7 +993,40 @@ pub fn message_icon(icon: &str) -> El {
         .justify_center()
         .radius(24.0)
         .fill(tint(0.07))
-        .child(symbolic(icon, 32.0, FG))
+        .child(symbolic(icon, 16.0, FG))
+}
+
+/// The picture of what a media player plays. Without a `cover`, a note.
+pub fn message_cover(cover: Option<&Pixels>) -> El {
+    let tile = col()
+        .size(48.0, 48.0)
+        .items_center()
+        .justify_center()
+        .radius(8.0)
+        .clip_rounded(8.0);
+    match cover {
+        Some(cover) => tile.child(app_icon(Some(cover), 48.0)),
+        None => tile
+            .fill(tint(0.07))
+            .child(symbolic("audio-x-generic-symbolic", 32.0, FG)),
+    }
+}
+
+/// A button of a media player, such as Pause.
+pub fn message_control(key: &str, label: &str, icon: &str, enabled: bool) -> El {
+    let button = pressable(col(), key, label)
+        .h(36.0)
+        .px(19.0)
+        .items_center()
+        .justify_center()
+        .radius(8.0)
+        .disabled(!enabled);
+    match enabled {
+        true => button
+            .hover_fill(Color::srgb(pick(0x5c5c61, 0x454545)))
+            .child(symbolic(icon, 16.0, FG)),
+        false => button.child(symbolic(icon, 16.0, Color::srgb(0xa8a8aa))),
+    }
 }
 
 /// A round button in a [`message`]'s corner.
@@ -947,6 +1040,84 @@ pub fn message_button(key: &str, label: &str, icon: &str) -> El {
         .hover_fill(tint(pick(0.25, 0.39)))
         .child(symbolic(icon, 16.0, FG));
     outlined(button)
+}
+
+/// Several notifications as one: the newest over the edges of the `count` there are.
+pub fn message_stack(top: El, count: usize) -> El {
+    // How far each edge is in from the sides, and out below the one above it.
+    let edges = [
+        (6.0, 10.0, pick(0x45454a, 0x202020)),
+        (12.0, 17.0, pick(0x3d3d42, 0x1d1d1d)),
+    ];
+    let edges = &edges[..count.saturating_sub(1).min(edges.len())];
+    let room = edges.last().map_or(0.0, |(_, out, _)| *out);
+    let under = edges.iter().rev().map(|(inset, out, color)| {
+        let edge = el()
+            .pin(Some(*inset), Some(0.0), Some(*inset), Some(room - out))
+            .radius(MESSAGE_RADIUS)
+            .fill(Color::srgb(*color));
+        outlined(edge)
+    });
+    col().w_full().pb(room).children(under).child(top)
+}
+
+/// The first row of an open group of notifications: whose they are, and `end`.
+pub fn message_group(title: &str, end: impl IntoIterator<Item = El>) -> El {
+    row()
+        .w_full()
+        .padding(6.0)
+        .items_center()
+        .child(line(title, large(800.0)).mx(4.0).grow(1.0))
+        .children(end)
+}
+
+/// How many notifications a conversation has.
+pub fn message_count(count: usize) -> El {
+    col()
+        .mx(6.0)
+        .px(8.0)
+        .radius(12.0)
+        .fill(tint(0.1))
+        .child(line(count.to_string(), bold()))
+}
+
+/// How high a [`message_entry`] and a [`message_action`] are.
+fn message_row() -> f32 {
+    room(34.0, bold().line_height, 8.0)
+}
+
+/// The field for an answer to a notification, which goes in it.
+pub fn message_entry() -> El {
+    let entry = row()
+        .grow(1.0)
+        .h(message_row())
+        .px(9.0)
+        .items_center()
+        .radius(8.0)
+        .fill(tint(0.1))
+        .focus_within_ring(2.0, -2.0, ring());
+    outlined(entry)
+}
+
+/// A button in the last row of a [`message`], such as Reply.
+pub fn message_action(key: &str, label: &str, enabled: bool) -> El {
+    let button = pressable(row(), key, label)
+        .h(message_row())
+        .px(17.0)
+        .items_center()
+        .radius(6.0)
+        .disabled(!enabled)
+        .fill(tint(if enabled { pick(0.1, 0.2) } else { 0.05 }))
+        .hover_fill(tint(pick(0.15, 0.3)))
+        .child(
+            line(label, bold())
+                .color(tint(if enabled { 1.0 } else { 0.5 }))
+                .a11y_hidden(),
+        );
+    match enabled {
+        true => outlined(button),
+        false => button,
+    }
 }
 
 /// Floats a [`message`] over windows. Its surface is [`BANNER_MARGIN`] bigger all around.
@@ -1857,6 +2028,7 @@ mod tests {
         assert_eq!((osd_height(), window_menu_row_height()), (58.0, 37.0));
         assert_eq!((quick_row_height(), app_tile_size(64.0)), (37.0, 113.0));
         assert_eq!(window_caption_height(), 33.0);
+        assert_eq!((section_height(0.0), message_row()), (50.0, 34.0));
         set_look(Look {
             high_contrast: true,
             text_scale: 2.0,
@@ -1867,6 +2039,9 @@ mod tests {
         let lines = bold().line_height + small(400.0).line_height;
         assert!(quick_toggle_size().1 >= lines);
         assert!(panel_height() >= bold().line_height + 6.0);
+        assert!(message_row() >= bold().line_height + 6.0);
+        assert_eq!(section_height(0.0), 31.0 + bold().line_height);
+        assert_eq!(secondary().hex(), FG.hex());
         assert_eq!(menu_colors().0.hex(), Color::srgb(0x1a1a1a).hex());
         set_look(Look {
             text_scale: f32::NAN,
