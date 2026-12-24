@@ -353,6 +353,11 @@ pub fn panel_badge(on: bool) -> El {
         .a11y_hidden()
 }
 
+/// A [`panel_icon`] of this colour, for something that asks for attention.
+pub fn panel_tinted(name: &str, tint: Color) -> El {
+    symbolic(name, 16.0, tint).mx(4.0)
+}
+
 /// GNOME Shell's colour for what watches or listens.
 const PRIVACY: u32 = 0xff7800;
 
@@ -485,6 +490,8 @@ pub struct QuickToggle<'a> {
     pub icon: &'a str,
     /// Whether it is on.
     pub on: bool,
+    /// The icon's colour, for one that asks for attention. It is white otherwise.
+    pub tint: Option<Color>,
 }
 
 fn quick_content(t: &QuickToggle<'_>, end: f32) -> El {
@@ -506,7 +513,7 @@ fn quick_content(t: &QuickToggle<'_>, end: f32) -> El {
         .pr(end)
         .gap(9.0)
         .items_center()
-        .child(symbolic(t.icon, 16.0, FG))
+        .child(symbolic(t.icon, 16.0, t.tint.unwrap_or(FG)))
         .child(words.a11y_hidden())
 }
 
@@ -2432,6 +2439,7 @@ mod tests {
             subtitle: None,
             icon: "x",
             on: d.dark,
+            tint: None,
         };
         let toggle = quick_toggle(&look, None).on_press(|d: &mut Demo| d.dark = !d.dark);
         col().size(1280.0, 800.0).child(bar).child(toggle)

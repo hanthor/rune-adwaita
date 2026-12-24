@@ -437,7 +437,7 @@ pub(crate) fn shadow(y: f32, blur: f32, spread: f32, color: Color) -> Shadow {
 }
 
 /// `oklab(from c min(l, 0.5) a b)`, or `max(l, 0.85)` on dark.
-fn standalone(c: Color, dark: bool) -> Color {
+pub fn standalone(c: Color, dark: bool) -> Color {
     let [l, a, b, alpha] = c.to_oklab();
     Color::from_oklab_mapped([if dark { l.max(0.85) } else { l.min(0.5) }, a, b, alpha])
 }
