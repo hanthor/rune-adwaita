@@ -136,17 +136,38 @@ pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
 
 // The top bar.
 
-/// How the top bar and its buttons change colour: GNOME takes 250 ms, and Rune would take twice
-/// that and draw twice the frames.
+/// How the top bar's parts move and light up under the pointer. Rune would take twice that.
 const PANEL_FADE: Spring = Spring::snappy(0.25, 0.0);
 
-/// The top bar: three equal parts keep the middle one in the middle. Give it no more than that.
+/// A colour under a part of the top bar that comes and goes in GNOME's 250 ms. It is a fade and
+/// no change of the part's own colour, as that would be a spring: those are drawn for another
+/// 150 ms, in which nothing changes.
+fn panel_shade(key: &str, color: Color, radius: f32, shown: bool) -> El {
+    el().key(key.to_owned())
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .radius(radius)
+        .fill(color)
+        .opacity(if shown { 1.0 } else { 0.0 })
+        .opacity_motion(Curve::tween(0.25, EASE_OUT_QUAD))
+        .a11y_hidden()
+}
+
+/// The top bar: three equal parts keep the middle one in the middle. Give it no more than that,
+/// after [`panel_black`].
 pub fn panel() -> El {
     row()
         .w_full()
         .h(PANEL_HEIGHT)
         .items_center()
         .motion(PANEL_FADE)
+}
+
+/// The black of the [`panel`], its first child: `shown` but in the overview, where the bar is over
+/// the wallpaper.
+pub fn panel_black(shown: bool) -> El {
+    panel_shade("black", Color::BLACK, 0.0, shown)
 }
 
 /// A side of the [`panel`]; end the second one with `justify_end`.
@@ -157,7 +178,13 @@ pub fn panel_side() -> El {
 /// A button of the top bar: a pill that shows under the pointer and while its menu is open.
 /// GNOME pads the clock and Activities by 12 points and the others by 9.
 pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
-    let (rest, hover) = if open { (0.28, 0.32) } else { (0.0, 0.17) };
+    const OPEN: f32 = 0.28;
+    // White over what is there already: 32% in all when it is open.
+    let hover = if open {
+        1.0 - (1.0 - 0.32) / (1.0 - OPEN)
+    } else {
+        0.17
+    };
     let height = PANEL_HEIGHT - 6.0;
     pressable(row(), key, label)
         .h(height)
@@ -165,9 +192,9 @@ pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
         .px(padding)
         .items_center()
         .radius(height / 2.0)
-        .fill(tint(rest))
         .hover_fill(tint(hover))
         .motion(PANEL_FADE)
+        .child(panel_shade("open", tint(OPEN), height / 2.0, open))
 }
 
 /// Text in a [`panel_button`].
@@ -1457,6 +1484,28 @@ mod tests {
         // Three favourites and Show Apps, as GNOME Shell lays them out.
         assert_eq!(dash_size(4, false), (340.0, 100.0));
         assert_eq!(menu_size((364.0, 158.0), QUICK_PADDING), (414.0, 208.0));
+    }
+
+    #[test]
+    fn the_bar_fades_for_a_quarter_of_a_second_and_no_longer() {
+        let view = |desktop: &bool, _: &mut Cx<bool>| {
+            let button = panel_button("activities", "Activities", 12.0, !desktop);
+            panel().child(panel_black(*desktop)).child(button)
+        };
+        let mut rt = Runtime::new(true, view, (1280.0, PANEL_HEIGHT), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(!rt.frame(0.02), "it moves at rest");
+        for desktop in [false, true] {
+            rt.update(|d, tx| {
+                *d = desktop;
+                tx.animated();
+            });
+            rt.frame(0.0);
+            for at in 1..25 {
+                assert!(rt.frame(0.01), "it ended after {at}0 ms");
+            }
+            assert!(!rt.frame(0.02), "it is still drawn when the fade is over");
+        }
     }
 
     #[test]
