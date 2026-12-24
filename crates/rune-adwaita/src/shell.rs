@@ -288,6 +288,11 @@ pub fn panel_black(shown: bool) -> El {
     panel_shade("black", Color::BLACK, 0.0, shown)
 }
 
+/// The near black of the [`panel`] over the shade of an open folder, after [`panel_black`].
+pub fn panel_dim(shown: bool) -> El {
+    panel_shade("dim", Color::srgb(0x070708), 0.0, shown)
+}
+
 /// A side of the [`panel`]; end the second one with `justify_end`.
 pub fn panel_side() -> El {
     row().grow(1.0).flex_basis(0.0).min_w(0.0).items_center()
