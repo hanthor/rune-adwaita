@@ -29,6 +29,9 @@ use rune_headless::Slider;
 
 use crate::icon::{lookup, symbolic};
 
+mod launcher;
+pub use launcher::*;
+
 /// How high the top bar is.
 pub const PANEL_HEIGHT: f32 = 32.0;
 /// The gap GNOME keeps between a menu and the edges of the screen. [`menu`] has it around it.
