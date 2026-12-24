@@ -737,6 +737,11 @@ pub fn round_button(key: &str, label: &str, icon: &str) -> El {
 
 /// An icon and a text in the first row of quick settings, for the battery.
 pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
+    quick_pill_with(key, label, symbolic(icon, 16.0, FG), title)
+}
+
+/// A [`quick_pill`] with a picture of its own.
+pub fn quick_pill_with(key: &str, label: &str, picture: El, title: &str) -> El {
     let pill = row()
         .key(key.to_owned())
         .label(label.to_owned())
@@ -747,7 +752,7 @@ pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
         .items_center()
         .radius(ROUND_BUTTON / 2.0)
         .fill(button_fill(false, None).0)
-        .child(symbolic(icon, 16.0, FG))
+        .child(picture)
         .child(line(title, bold()).a11y_hidden());
     outlined(pill)
 }
