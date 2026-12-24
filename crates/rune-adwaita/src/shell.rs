@@ -621,6 +621,25 @@ pub fn quick_check() -> El {
     symbolic("object-select-symbolic", 16.0, FG)
 }
 
+/// The switch at the end of a [`quick_row`], which handles the pressing.
+pub fn quick_switch(on: bool, accent: Option<Color>) -> El {
+    let knob = el().size(20.0, 20.0).radius(10.0).fill(FG);
+    let track = row()
+        .size(46.0, 26.0)
+        .shrink_by(0.0)
+        .padding(3.0)
+        .radius(13.0)
+        .fill(match on {
+            true => button_fill(true, accent).0,
+            false => tint(0.2),
+        })
+        .a11y_hidden();
+    outlined(match on {
+        true => track.justify_end().child(knob),
+        false => track.child(knob),
+    })
+}
+
 /// A Wi-Fi network's icon, with a small padlock when it asks for a password.
 pub fn network_icon(name: &str, locked: bool) -> El {
     let icon = row().items_end().child(symbolic(name, 16.0, FG));
