@@ -2,9 +2,7 @@
 
 use rune::*;
 
-use super::{
-    DASH_ICON, DASH_ITEM, body, line, menu_colors, overview_text, pressable, tint, type_scale,
-};
+use super::{DashLook, body, line, menu_colors, overview_text, pressable, tint, type_scale};
 use crate::icon::symbolic;
 
 /// A folder in the app grid: `picture` is `icon` points big, as is an app's in
@@ -30,14 +28,19 @@ pub fn folder_tile(key: &str, name: &str, picture: El, icon: f32) -> El {
 /// The height of a [`page_dot`] with the space around it.
 pub const PAGE_DOT: f32 = 28.0;
 
-/// One of the dots under pages: the page that is shown has a bigger and brighter one.
-pub fn page_dot(key: &str, label: &str, on: bool) -> El {
+/// One of the dots under pages: the page that is shown has a bigger and brighter one. `part` is how
+/// much of its page is seen, which it gets to with `motion`.
+pub fn page_dot(key: &str, label: &str, on: bool, part: f32, motion: Anim) -> El {
+    const OFF: (f32, f32) = (128.0 / 255.0, 2.0 / 3.0);
+    let between = |off: f32| off + (1.0 - off) * part.clamp(0.0, 1.0);
     let dot = el()
         .size(10.0, 10.0)
         .radius(5.0)
         .fill(overview_text())
-        .opacity(if on { 1.0 } else { 0.5 })
-        .scale(if on { 1.0 } else { 2.0 / 3.0 });
+        .opacity(between(OFF.0))
+        .opacity_motion(motion)
+        .scale(between(OFF.1))
+        .scale_motion(motion);
     let button = pressable(col(), key, label)
         .size(34.0, PAGE_DOT)
         .items_center()
@@ -66,14 +69,15 @@ pub const FOLDER_CARD: (f32, f32) = (722.0, 720.0);
 
 /// The dialog of an open folder.
 pub fn folder_card(name: &str) -> El {
-    col()
+    let card = col()
         .key("folder")
         .role("dialog")
         .label(name.to_owned())
         .size(FOLDER_CARD.0, FOLDER_CARD.1)
         .radius(64.0)
         .fill(Color::srgb(0x38383b))
-        .border(1.0, overview_text().alpha(0.1))
+        .border(1.0, overview_text().alpha(0.1));
+    super::behind(card, super::glass().folder)
 }
 
 /// What the name of a folder is written in.
@@ -147,14 +151,15 @@ pub fn app_menu_heading(label: &str) -> El {
 }
 
 /// The room the dash makes for an app that is dragged over it.
-pub fn dash_room() -> El {
+pub fn dash_room(look: DashLook) -> El {
+    let (width, height) = look.turned(look.icon, look.icon / 2.0);
     let mark = el()
-        .size(DASH_ICON, DASH_ICON / 2.0)
+        .size(width, height)
         .radius(8.0)
         .fill(overview_text().alpha(0.12));
     col()
         .key("dash-room")
-        .size(DASH_ITEM, DASH_ITEM)
+        .size(look.item(), look.item())
         .items_center()
         .justify_center()
         .child(mark)

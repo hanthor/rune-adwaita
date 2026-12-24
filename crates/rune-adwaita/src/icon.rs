@@ -25,10 +25,15 @@ const CONTEXTS: [&str; 10] = [
 ];
 
 /// Drawn for this library, for systems without an icon theme.
-static FALLBACKS: [Icon; 14] = [
+static FALLBACKS: [Icon; 15] = [
     glyph(
         "adw-expander-arrow-symbolic",
         r#"<path d="M3 5.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
+    // GNOME draws this one itself (altTab.js `drawArrow`).
+    glyph(
+        "switcher-arrow-symbolic",
+        r#"<path d="M0 0h16L8 8z" fill="currentColor" stroke="currentColor" stroke-width="2"/>"#,
     ),
     // GTK apps get this one from inside libadwaita, so no theme has it.
     glyph(
@@ -170,8 +175,21 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
 }
 
 /// `name` drawn `size` points square in `color`; an empty box of that size when it is missing.
+/// Where the layout runs from right to left, an icon that points along the line is turned around.
 pub fn symbolic(name: &str, size: f32, color: Color) -> El {
-    draw(lookup(name), size, color)
+    let icon = draw(lookup(name), size, color);
+    if points(name) {
+        icon.mirror_in_rtl()
+    } else {
+        icon
+    }
+}
+
+/// Whether the themes have another drawing of `name` for languages that are read from right to
+/// left, which is the usual one mirrored. The icons that are built in have none.
+fn points(name: &str) -> bool {
+    matches!(name, "go-next-symbolic" | "go-previous-symbolic")
+        || lookup(&format!("{name}-rtl")).is_some()
 }
 
 /// A full-colour icon at `points` square and `scale` pixels per point: an app's `Icon` key, which
@@ -468,6 +486,14 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn what_points_along_the_line_is_known() {
+        const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg>"#;
+        add([("adw-test-points-symbolic-rtl", SVG)]);
+        assert!(points("adw-test-points-symbolic") && points("go-next-symbolic"));
+        assert!(!points("window-close-symbolic"));
     }
 
     #[test]

@@ -1,0 +1,156 @@
+diff --git a/crates/rune-host/src/platform/wayland/backdrop.rs b/crates/rune-host/src/platform/wayland/backdrop.rs
+index 4838a9c9..8a77c492 100644
+--- a/crates/rune-host/src/platform/wayland/backdrop.rs
++++ b/crates/rune-host/src/platform/wayland/backdrop.rs
+@@ -14,4 +14,4 @@
+ #[doc(hidden)] pub mod wire;
+ 
+ #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
+-#[doc(hidden)] pub use wire::SurfaceBlur;
++#[doc(hidden)] pub use wire::{SurfaceBlur, popup_materials};
+diff --git a/crates/rune-host/src/platform/wayland/backdrop/wire.rs b/crates/rune-host/src/platform/wayland/backdrop/wire.rs
+index 0d50110f..2c3c585b 100644
+--- a/crates/rune-host/src/platform/wayland/backdrop/wire.rs
++++ b/crates/rune-host/src/platform/wayland/backdrop/wire.rs
+@@ -93,6 +93,17 @@ impl WaylandBlurSeam for RealBlurSeam<'_> {
+     }
+ }
+ 
++thread_local! {
++    /// Whether the last surface synced on this UI thread could blur behind single elements.
++    static MATERIALS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// Whether a popup opened now can have `El::system_material` blurred: its parent surface could.
++/// Known before the popup has a surface of its own, so that its first frame is right.
++#[doc(hidden)] pub fn popup_materials() -> bool {
++    MATERIALS.get()
++}
++
+ /// Per-surface Wayland blur controller attached to one live `wl_surface` (either a winit
+ /// toplevel window or a `LayerSurface` overlay).
+ ///
+@@ -298,6 +309,7 @@ impl SurfaceBlur {
+         if outcome.needs_commit {
+             self.globals.flush_blur();
+         }
++        MATERIALS.set(outcome.material_blur_enabled);
+         outcome
+     }
+ 
+diff --git a/crates/rune-shell/src/popup/gpu_surface.rs b/crates/rune-shell/src/popup/gpu_surface.rs
+index 00ae054a..ad7127c7 100644
+--- a/crates/rune-shell/src/popup/gpu_surface.rs
++++ b/crates/rune-shell/src/popup/gpu_surface.rs
+@@ -110,6 +110,12 @@ impl PopupGpuSurface {
+         })
+     }
+ 
++    /// How the configured surface blends with what is behind it.
++    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
++    #[doc(hidden)] pub fn alpha_mode(&self) -> Option<rune_gpu::CompositeAlphaMode> {
++        self.config.as_ref().map(|config| config.alpha_mode)
++    }
++
+     #[doc(hidden)] pub fn max_texture_dim(&self) -> u32 {
+         crate::window::max_surface_dim(Some(&self.gpu))
+     }
+diff --git a/crates/rune-shell/src/popup/host/runtime.rs b/crates/rune-shell/src/popup/host/runtime.rs
+index 4294528a..fd58b577 100644
+--- a/crates/rune-shell/src/popup/host/runtime.rs
++++ b/crates/rune-shell/src/popup/host/runtime.rs
+@@ -73,6 +73,9 @@ fn to_view_point(rt: &RuntimeCore, x: f32, y: f32) -> Option<(f32, f32)> {
+     // Apply discrete wheel notches immediately during `poll_events()` without an idle timer.
+     rt.set_wheel_glide(false);
+     rt.core_mut().transparent = true;
++    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
++    rt.core_mut()
++        .set_wayland_blur_materials(crate::platform::wayland::backdrop::popup_materials());
+     rt
+ }
+ 
+diff --git a/crates/rune-shell/src/popup/wayland/surface.rs b/crates/rune-shell/src/popup/wayland/surface.rs
+index d0ed8a9d..e7098feb 100644
+--- a/crates/rune-shell/src/popup/wayland/surface.rs
++++ b/crates/rune-shell/src/popup/wayland/surface.rs
+@@ -16,6 +16,7 @@ use raw_window_handle::{
+ use super::positioner::PopupBufferLayout;
+ #[doc(hidden)] pub use crate::popup::gpu_surface::has_live_gpu;
+ use crate::popup::gpu_surface::{PopupConfigOpts, PopupGpuSurface, live_gpu};
++use crate::platform::wayland::backdrop::SurfaceBlur;
+ use crate::popup::{PopupFallbackReason, PresentOutcome};
+ use crate::runtime::RuntimeCore;
+ 
+@@ -84,7 +85,11 @@ unsafe fn create_wayland_wgpu_surface(
+ }
+ 
+ /// Rune-owned Wayland `xdg_popup` GPU surface sharing the parent window's live `Gpu`.
+-#[doc(hidden)] pub struct PopupSurface(PopupGpuSurface);
++#[doc(hidden)] pub struct PopupSurface {
++    gpu: PopupGpuSurface,
++    /// What the compositor blurs behind this popup (`El::system_material`).
++    blur: Option<SurfaceBlur>,
++}
+ 
+ impl PopupSurface {
+     /// Attaches a new `wgpu::Surface<'static>` for `wl_surface` on `display_ptr`, reusing Rune's
+@@ -107,13 +112,20 @@ impl PopupSurface {
+         // SAFETY: caller upholds live UI-thread Wayland display and surface ownership until teardown.
+         let surface = unsafe { create_wayland_wgpu_surface(&gpu.instance, wl_display, wl_surface) }
+             .ok_or(PopupFallbackReason::SurfaceCreationFailed)?;
+-        Ok(Box::new(Self(PopupGpuSurface::new(gpu, surface, true)?)))
++        let blur = SurfaceBlur::from_raw_handles(
++            RawDisplayHandle::Wayland(WaylandDisplayHandle::new(wl_display)),
++            RawWindowHandle::Wayland(WaylandWindowHandle::new(wl_surface)),
++        );
++        Ok(Box::new(Self {
++            gpu: PopupGpuSurface::new(gpu, surface, true)?,
++            blur,
++        }))
+     }
+ }
+ 
+ impl PopupSurfaceOps for PopupSurface {
+     fn max_texture_dim(&self) -> u32 {
+-        self.0.max_texture_dim()
++        self.gpu.max_texture_dim()
+     }
+ 
+     fn configure_and_present(
+@@ -133,12 +145,33 @@ impl PopupSurfaceOps for PopupSurface {
+             true,
+             false,
+         );
+-        self.0.validate_and_configure(size, rt, opts)?;
+-        self.0
++        self.gpu.validate_and_configure(size, rt, opts)?;
++        // Before the commit that shows this frame, as overlays do.
++        if let Some(blur) = self.blur.as_mut() {
++            blur.sync_frame_materials(
++                crate::WindowBackdrop::None,
++                rt.transparent,
++                self.gpu.alpha_mode(),
++                false,
++                size,
++                rt.window_scale(),
++                rt.paint.wayland_material_blurs(),
++                rt.paint.has_materials(),
++                true,
++            );
++        }
++        self.gpu
+             .present_configured(size, [0.0; 4], rt, before_present)
+     }
+ 
+     fn teardown(mut self: Box<Self>, display_dead: bool) {
+-        self.0.teardown(display_dead);
++        if let Some(blur) = self.blur.take() {
++            if display_dead {
++                std::mem::forget(blur);
++            } else {
++                drop(blur);
++            }
++        }
++        self.gpu.teardown(display_dead);
+     }
+ }
