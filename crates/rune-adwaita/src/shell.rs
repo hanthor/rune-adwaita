@@ -707,6 +707,77 @@ pub fn round_button(key: &str, label: &str, icon: &str) -> El {
     outlined(button)
 }
 
+/// A button with text in the first row of quick settings, called `label` by screen readers.
+pub fn quick_button(key: &str, label: &str, text: &str) -> El {
+    boxy(key, label, text, ROUND_BUTTON)
+}
+
+/// The square-cornered buttons of quick settings' editor.
+fn boxy(key: &str, label: &str, text: &str, height: f32) -> El {
+    let (fill, hover) = button_fill(false, None);
+    let button = pressable(row(), key, label)
+        .h(height)
+        .px(17.0)
+        .items_center()
+        .radius(5.0)
+        .fill(fill)
+        .hover_fill(hover)
+        .child(line(text, bold()).a11y_hidden());
+    outlined(button)
+}
+
+fn quick_edit_height() -> f32 {
+    room(34.0, body().line_height, 10.0)
+}
+const EDIT_GAP: f32 = 8.0;
+
+/// The room a [`quick_editor`] needs across.
+pub fn quick_editor_width() -> f32 {
+    (371.0 * look().text_scale).ceil()
+}
+
+/// How high a [`quick_editor`] with this many titles and rows is.
+pub fn quick_editor_height(titles: usize, rows: usize) -> f32 {
+    let lines = titles as f32 * bold().line_height + rows as f32 * quick_edit_height();
+    lines + (titles + rows).saturating_sub(1) as f32 * EDIT_GAP
+}
+
+/// Groups of [`quick_edit_row`]s, each under its title.
+pub fn quick_editor(groups: impl IntoIterator<Item = (&'static str, Vec<El>)>) -> El {
+    let mut all = col().w_full().gap(EDIT_GAP);
+    for (title, rows) in groups {
+        all = all
+            .child(line(title, bold()).role("heading"))
+            .children(rows);
+    }
+    all
+}
+
+/// Whether a toggle is shown, and the buttons that move it.
+pub fn quick_edit_row(check: El, buttons: [El; 2]) -> El {
+    row()
+        .h(quick_edit_height())
+        .items_center()
+        .gap(6.0)
+        .child(check.grow(1.0).min_w(0.0))
+        .children(buttons)
+}
+
+/// The check box of a [`quick_edit_row`].
+pub fn quick_edit_check(key: &str, label: &str, on: bool) -> El {
+    let text = line(label, body()).min_w(0.0);
+    check(key, label, on, text).h(quick_edit_height()).pl(4.0)
+}
+
+/// A button of a [`quick_edit_row`]. One that can't do anything now keeps the keyboard.
+pub fn quick_edit_button(key: &str, label: &str, text: &str, enabled: bool) -> El {
+    let button = boxy(key, label, text, quick_edit_height());
+    match enabled {
+        true => button,
+        false => button.aria_disabled(true).opacity(0.5),
+    }
+}
+
 /// An icon and a text in the first row of quick settings, for the battery.
 pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
     let pill = row()
@@ -1680,6 +1751,11 @@ pub fn modal_user(name: &str, administrator: bool) -> El {
 
 /// A check box of a dialog.
 pub fn modal_check(key: &str, label: &str, on: bool) -> El {
+    let text = text(label.to_owned()).font(body()).color(FG).wrap();
+    check(key, label, on, text)
+}
+
+fn check(key: &str, label: &str, on: bool, text: El) -> El {
     let mark = symbolic("object-select-symbolic", 14.0, FG);
     let mark = col()
         .size(20.0, 20.0)
@@ -1691,7 +1767,6 @@ pub fn modal_check(key: &str, label: &str, on: bool) -> El {
         true => mark.fill(Color::srgb(ACCENT)),
         false => mark.border(2.0, tint(pick(0.15, 0.5))),
     };
-    let label_text = text(label.to_owned()).font(body()).color(FG).wrap();
     pressable(row(), key, label)
         .role("checkbox")
         .checked(on)
@@ -1699,7 +1774,7 @@ pub fn modal_check(key: &str, label: &str, on: bool) -> El {
         .items_center()
         .radius(6.0)
         .child(mark)
-        .child(label_text.a11y_hidden())
+        .child(text.a11y_hidden())
 }
 
 /// The menu of a window's title bar, to put [`window_menu_row`]s in.
