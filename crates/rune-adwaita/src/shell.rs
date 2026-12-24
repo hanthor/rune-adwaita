@@ -31,6 +31,9 @@ use std::cell::Cell;
 
 use crate::icon::{lookup, symbolic};
 
+mod launcher;
+pub use launcher::*;
+
 /// What the user asks of every part, from GNOME's accessibility settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
