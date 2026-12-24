@@ -3,7 +3,7 @@ use std::rc::Rc;
 use rune::{Align, Color, El, col, el, row, text};
 
 use crate::app::{Action, App, Build, Callback, Event, Shell};
-use crate::button::ButtonStyle;
+use crate::button::{Button, ButtonStyle};
 use crate::icon::symbolic;
 use crate::page::PreferencesGroup;
 use crate::rows::{ActionRow, NavigationRow};
@@ -112,7 +112,7 @@ impl<A: App> AlertDialog<A> {
             .open(true)
             .label(self.heading)
             .description(self.body)
-            .scrim(el().fill(Color::BLACK.alpha(0.32)))
+            .scrim(el().fill(s.scrim()))
             .content(panel)
             .on_close_tx(move |shell: &mut Shell<A>, tx| {
                 shell.event(tx, |app, ev| on_response(app, "close".into(), ev));
@@ -129,6 +129,7 @@ pub struct Dialog<A> {
     content: Box<dyn Widget<A>>,
     /// The content draws its own header bar.
     pub(crate) bare: bool,
+    answers: Option<(Button<A>, Button<A>)>,
     on_close: Action<A>,
 }
 
@@ -140,6 +141,7 @@ impl<A: App> Dialog<A> {
             size: (420.0, 0.0),
             content: Box::new(content),
             bare: false,
+            answers: None,
             on_close: Rc::new(|_, _| {}),
         }
     }
@@ -158,6 +160,12 @@ impl<A: App> Dialog<A> {
     /// The width, and the least height, to use when the window has room.
     pub fn size(mut self, width: f32, height: f32) -> Self {
         self.size = (width, height);
+        self
+    }
+
+    /// Buttons in the header bar instead of the one that closes, such as Cancel and Done.
+    pub fn answers(mut self, start: Button<A>, end: Button<A>) -> Self {
+        self.answers = Some((start, end));
         self
     }
 
@@ -185,7 +193,7 @@ impl<A: App> Dialog<A> {
             .size(34.0, 34.0)
             .radius(17.0)
             .center();
-        let x = x.role("button").label("Close").focusable(true);
+        let x = x.role("button").label("Close");
         let x = x.hover(s.tint(0.05)).press(s.tint(0.15));
         let circle = row()
             .size(24.0, 24.0)
@@ -204,7 +212,12 @@ impl<A: App> Dialog<A> {
                 .child(content)
                 .child(x.pin(Some(6.0), Some(6.0), None, None))
         } else {
-            let bar = Box::new(HeaderBar::new(self.title.clone()).end(Raw(x))).build(b);
+            let bar = HeaderBar::new(self.title.clone());
+            let bar = match self.answers {
+                Some((start, end)) => bar.start(start).end(end),
+                None => bar.end(Raw(x)),
+            };
+            let bar = Box::new(bar).build(b);
             let content = self.content.build(b).w_full();
             let scroll = col().key("dialog-content").w_full().shrink().min_h(0.0);
             let scroll = scroll.scroll(rune::ScrollSpec::default()).child(content);
@@ -232,7 +245,7 @@ impl<A: App> Dialog<A> {
         rune_headless::Dialog::new(format!("dialog-{}", self.title))
             .open(true)
             .label(self.title)
-            .scrim(el().fill(Color::BLACK.alpha(0.32)))
+            .scrim(el().fill(s.scrim()))
             .layer_box(layer)
             .content(panel)
             .on_close_tx(b.press(move |app, ev| close(app, ev)))

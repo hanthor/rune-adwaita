@@ -86,6 +86,7 @@ pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
     let more = found.len().saturating_sub(SHOWN);
     let search = PreferencesGroup::new().row(
         EntryRow::new("picker-search", "Search")
+            .autofocus()
             .text(picker.search.clone())
             .on_change(|t: &mut Tuna, text, _| {
                 if let Some(picker) = &mut t.picker {

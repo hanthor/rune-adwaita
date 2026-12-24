@@ -1,11 +1,14 @@
 //! Every panel of the app.
 
 use adw::prelude::*;
-use adw::{Accent, Build};
-use rune::{El, col, el, row};
 
+use crate::art::Illustration;
 use crate::keys::*;
-use crate::{Tuna, apps, battery, bluetooth, displays, network, proxy, system, users};
+use crate::{
+    Tuna, access, appearance, apps, battery, bluetooth, color, displays, hardware, mouse, network,
+    online, printers, privacy, proxy, remote, sharing, system, tablet, tuna, typing, users,
+    wellbeing, wwan,
+};
 
 /// One panel, or a page inside one.
 pub struct Panel {
@@ -14,14 +17,7 @@ pub struct Panel {
     pub icon: &'static str,
     /// The panel a page is inside.
     pub parent: Option<&'static str>,
-    pub kind: Kind,
-}
-
-pub enum Kind {
-    /// Built here.
-    Page(fn(&Tuna, Page<Tuna>) -> Page<Tuna>),
-    /// Not remade yet: says what it is for, and opens GNOME Settings.
-    Gnome(&'static str),
+    pub build: fn(&Tuna, Page<Tuna>) -> Page<Tuna>,
 }
 
 const fn page(
@@ -35,7 +31,7 @@ const fn page(
         title,
         icon,
         parent: None,
-        kind: Kind::Page(f),
+        build: f,
     }
 }
 
@@ -50,22 +46,7 @@ const fn sub(
         title,
         icon: "",
         parent: Some(parent),
-        kind: Kind::Page(f),
-    }
-}
-
-const fn gnome(
-    id: &'static str,
-    title: &'static str,
-    icon: &'static str,
-    about: &'static str,
-) -> Panel {
-    Panel {
-        id,
-        title,
-        icon,
-        parent: None,
-        kind: Kind::Gnome(about),
+        build: f,
     }
 }
 
@@ -77,14 +58,20 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "network",
             "Network",
-            "network-wired-symbolic",
+            "org.gnome.Settings-network-symbolic",
             network::network,
         ),
         sub("network", "proxy", "Proxy", proxy::page),
         page(
+            "wwan",
+            "Mobile Network",
+            "org.gnome.Settings-mobile-network-symbolic",
+            wwan::panel,
+        ),
+        page(
             "bluetooth",
             "Bluetooth",
-            "bluetooth-active-symbolic",
+            "org.gnome.Settings-bluetooth-symbolic",
             bluetooth::panel,
         ),
     ],
@@ -92,8 +79,14 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "display",
             "Displays",
-            "video-display-symbolic",
+            "org.gnome.Settings-display-symbolic",
             displays::panel,
+        ),
+        sub(
+            "display",
+            "display-settings",
+            "Display",
+            displays::screen_page,
         ),
         sub(
             "display",
@@ -104,7 +97,7 @@ pub const SECTIONS: &[&[Panel]] = &[
         page(
             "sound",
             "Sound",
-            "audio-speakers-symbolic",
+            "org.gnome.Settings-sound-symbolic",
             crate::sound::panel,
         ),
         sub(
@@ -120,25 +113,44 @@ pub const SECTIONS: &[&[Panel]] = &[
             "Devices in Quick Settings",
             crate::sound::menu,
         ),
-        page("power", "Power", "battery-good-symbolic", power_page),
-        page("windows", "Multitasking", "focus-windows-symbolic", windows),
+        page(
+            "power",
+            "Power",
+            "org.gnome.Settings-power-symbolic",
+            battery::panel,
+        ),
+        page(
+            "windows",
+            "Multitasking",
+            "org.gnome.Settings-multitasking-symbolic",
+            windows,
+        ),
         sub("windows", "scrolling", "Scrolling Layout", scrolling),
+        sub(
+            "scrolling",
+            "window-rules",
+            "Window Rules",
+            tuna::window_rules,
+        ),
+        sub("scrolling", "animations", "Animations", tuna::animations),
         page(
             "appearance",
             "Appearance",
-            "preferences-desktop-appearance-symbolic",
-            appearance,
+            "org.gnome.Settings-appearance-symbolic",
+            appearance::panel,
         ),
         sub("appearance", "dock", "Dock", dock),
         sub("dock", "dock-behavior", "Dock Behavior", dock_behavior),
         sub("appearance", "top-bar", "Top Bar", top_bar_page),
         sub("appearance", "blur", "Blur", blur_page),
+        sub("blur", "blur-popups", "Blurred Menus", tuna::blur_popups),
+        sub("blur", "blur-apps", "Blurred Apps", tuna::blur_apps),
     ],
     &[
         page(
             "applications",
             "Apps",
-            "preferences-desktop-apps-symbolic",
+            "org.gnome.Settings-applications-symbolic",
             apps::panel,
         ),
         sub(
@@ -147,11 +159,25 @@ pub const SECTIONS: &[&[Panel]] = &[
             "Default Apps",
             apps::defaults,
         ),
+        sub(
+            "applications",
+            "extensions",
+            "Extensions",
+            tuna::extensions_page,
+        ),
         sub("applications", "app-details", "App Settings", apps::app),
+        sub(
+            "app-details",
+            "app-fixed",
+            "Required Permissions",
+            apps::required,
+        ),
+        sub("app-details", "app-types", "Files & Links", apps::types),
+        sub("app-details", "app-storage", "Storage", apps::storage),
         page(
             "notifications",
             "Notifications",
-            "preferences-system-notifications-symbolic",
+            "org.gnome.Settings-notifications-symbolic",
             apps::notifications_panel,
         ),
         sub(
@@ -160,73 +186,173 @@ pub const SECTIONS: &[&[Panel]] = &[
             "App Notifications",
             apps::app_notifications,
         ),
-        page("search", "Search", "edit-find-symbolic", apps::search),
+        page(
+            "search",
+            "Search",
+            "org.gnome.Settings-search-symbolic",
+            apps::search,
+        ),
         sub(
             "search",
             "search-locations",
             "Search Locations",
             apps::locations,
         ),
-        gnome(
+        page(
             "online-accounts",
             "Online Accounts",
-            "goa-panel-symbolic",
-            "cloud accounts",
+            "org.gnome.Settings-online-accounts-symbolic",
+            online::panel,
         ),
-        gnome(
+        sub(
+            "online-accounts",
+            "online-account",
+            "Account",
+            online::account,
+        ),
+        page(
             "sharing",
             "Sharing",
-            "folder-publicshare-symbolic",
-            "file and media sharing",
+            "org.gnome.Settings-sharing-symbolic",
+            sharing::panel,
+        ),
+        sub("sharing", "file-sharing", "File Sharing", sharing::files),
+        sub("sharing", "media-sharing", "Media Sharing", sharing::media),
+        page(
+            "wellbeing",
+            "Wellbeing",
+            "org.gnome.Settings-wellbeing-symbolic",
+            wellbeing::panel,
         ),
     ],
     &[
         page(
             "mouse",
             "Mouse & Touchpad",
-            "input-mouse-symbolic",
-            mouse_page,
+            "org.gnome.Settings-mouse-symbolic",
+            mouse::panel,
         ),
+        sub("mouse", "mouse-test", "Test Mouse & Touchpad", mouse::test),
         page(
             "keyboard",
             "Keyboard",
-            "input-keyboard-symbolic",
+            "org.gnome.Settings-keyboard-symbolic",
             keyboard_page,
         ),
-        sub("keyboard", "shortcuts", "Keyboard Shortcuts", shortcuts),
-        gnome(
+        sub(
+            "keyboard",
+            "shortcuts",
+            "Keyboard Shortcuts",
+            typing::shortcuts,
+        ),
+        sub(
+            "shortcuts",
+            "shortcut-section",
+            "Shortcuts",
+            typing::section,
+        ),
+        sub(
+            "keyboard",
+            "alternate-characters",
+            "Alternate Characters Key",
+            typing::alternate,
+        ),
+        sub("keyboard", "compose-key", "Compose Key", typing::compose),
+        page(
             "color",
             "Color Management",
-            "preferences-color-symbolic",
-            "color profiles",
+            "org.gnome.Settings-color-symbolic",
+            color::panel,
         ),
-        gnome(
+        page(
             "printers",
             "Printers",
-            "printer-symbolic",
-            "printers and print jobs",
+            "org.gnome.Settings-printers-symbolic",
+            printers::panel,
         ),
+        sub("printers", "printer", "Printer", printers::printer),
+        sub("printers", "add-printer", "Add Printer", printers::add),
+        page(
+            "tablet",
+            "Graphics Tablets",
+            "org.gnome.Settings-wacom-symbolic",
+            tablet::panel,
+        ),
+    ],
+    &[
         page(
             "accessibility",
             "Accessibility",
-            "preferences-desktop-accessibility-symbolic",
-            accessibility,
+            "org.gnome.Settings-accessibility-symbolic",
+            access::panel,
         ),
+        sub("accessibility", "seeing", "Seeing", access::seeing),
+        sub("accessibility", "hearing", "Hearing", access::hearing),
+        sub("accessibility", "typing", "Typing", access::typing),
+        sub(
+            "accessibility",
+            "pointing",
+            "Pointing & Clicking",
+            access::pointing,
+        ),
+        sub("accessibility", "zoom", "Zoom", access::zoom),
+        sub("seeing", "cursor-size", "Cursor Size", access::cursor_size),
         page(
             "privacy",
             "Privacy & Security",
-            "preferences-system-privacy-symbolic",
-            privacy_page,
+            "org.gnome.Settings-privacy-symbolic",
+            privacy::panel,
+        ),
+        sub(
+            "privacy",
+            "screen-lock",
+            "Screen Lock",
+            privacy::screen_lock,
+        ),
+        sub("privacy", "location", "Location", privacy::location),
+        sub(
+            "privacy",
+            "file-history",
+            "File History & Trash",
+            privacy::file_history,
+        ),
+        sub(
+            "privacy",
+            "clipboard",
+            "Clipboard History",
+            privacy::clipboard,
+        ),
+        sub(
+            "privacy",
+            "diagnostics",
+            "Diagnostics",
+            privacy::diagnostics,
+        ),
+        sub("privacy", "cameras", "Cameras", privacy::cameras),
+        sub("privacy", "app-access", "App Access", tuna::app_access),
+        sub(
+            "privacy",
+            "thunderbolt",
+            "Thunderbolt",
+            hardware::thunderbolt,
+        ),
+        sub(
+            "privacy",
+            "device-security",
+            "Device Security",
+            hardware::security,
         ),
         page(
             "system",
             "System",
-            "applications-system-symbolic",
+            "org.gnome.Settings-system-symbolic",
             system::panel,
         ),
         sub("system", "region", "Region & Language", system::region),
         sub("system", "datetime", "Date & Time", system::date_time),
         sub("system", "users", "Users", users::panel),
+        sub("users", "user", "User", users::other),
+        sub("system", "remote-desktop", "Remote Desktop", remote::page),
         sub("system", "updates", "Updates", system::updates_page),
         sub(
             "system",
@@ -237,6 +363,39 @@ pub const SECTIONS: &[&[Panel]] = &[
         sub("system", "about", "About", system::about_page),
     ],
 ];
+
+/// The pages that only Tuna Desktop has.
+pub const TUNA: &[&str] = &[
+    "scrolling",
+    "window-rules",
+    "animations",
+    "dock",
+    "dock-behavior",
+    "top-bar",
+    "blur",
+    "blur-popups",
+    "blur-apps",
+    "extensions",
+    "clipboard",
+    "app-access",
+    "updates",
+];
+
+/// The icon GNOME Settings lists an inner page with when searching.
+pub fn own_icon(panel: &Panel) -> Option<&'static str> {
+    Some(match panel.id {
+        "about" => "org.gnome.Settings-about-symbolic",
+        "datetime" => "org.gnome.Settings-time-symbolic",
+        "region" => "org.gnome.Settings-region-symbolic",
+        "users" => "org.gnome.Settings-users-symbolic",
+        _ => return None,
+    })
+}
+
+/// The panel in the sidebar that a page is inside.
+pub fn root(panel: &'static Panel) -> &'static Panel {
+    panel.parent.and_then(find).map_or(panel, root)
+}
 
 /// The panel or inner page called `id`.
 pub fn find(id: &str) -> Option<&'static Panel> {
@@ -271,7 +430,7 @@ pub fn slider(
         .ends(ends.0, ends.1)
 }
 
-fn open(id: &'static str) -> NavigationRow<Tuna> {
+pub fn open(id: &'static str) -> NavigationRow<Tuna> {
     let title = find(id).map_or(id, |p| p.title);
     NavigationRow::new(format!("open-{id}"), title)
         .on_activated(move |t: &mut Tuna, ev| t.open(id, ev))
@@ -282,36 +441,44 @@ pub fn id(key: Key) -> String {
     format!("{}.{}", key.schema, key.name)
 }
 
-/// A choice of times, in seconds. A value set elsewhere is offered as well.
-fn time(t: &Tuna, key: Key, title: &str, times: &[f64], zero: &str) -> ComboRow<Tuna> {
+/// A choice of times, in seconds, in the order given. `zero` is what no time means, if it is
+/// offered. A value set elsewhere is as well.
+pub fn time(t: &Tuna, key: Key, title: &str, times: &[f64], zero: Option<&str>) -> ComboRow<Tuna> {
     let now = t.settings.number(key);
     let mut times = times.to_vec();
-    if t.settings.has(key) && !times.contains(&now) {
-        times.push(now);
-        times.sort_by(f64::total_cmp);
+    if t.settings.has(key) && now > 0.0 && !times.contains(&now) {
+        let at = times.iter().position(|s| *s > now);
+        let end = times.len() - usize::from(times.len() > 1 && times.last() == Some(&0.0));
+        times.insert(at.unwrap_or(end), now);
     }
-    let choice = |s: &f64| {
-        (
-            s.to_string(),
-            if *s == 0.0 { zero.into() } else { duration(*s) },
-        )
+    let choice = |s: &f64| match zero {
+        Some(zero) if *s == 0.0 => Choice::new("0", zero),
+        _ => Choice::new(s.to_string(), duration(*s)),
     };
-    ComboRow::new(
-        id(key),
-        title,
-        times.iter().map(choice).map(|(i, l)| Choice::new(i, l)),
-    )
-    .bind_number(&t.settings, key)
+    ComboRow::new(id(key), title, times.iter().map(choice)).bind_number(&t.settings, key)
 }
 
-fn duration(seconds: f64) -> String {
-    let (n, unit) = match seconds {
-        s if s >= 86400.0 && s % 86400.0 == 0.0 => (s / 86400.0, "day"),
-        s if s >= 3600.0 && s % 3600.0 == 0.0 => (s / 3600.0, "hour"),
-        s if s >= 60.0 && s % 60.0 == 0.0 => (s / 60.0, "minute"),
-        s => (s, "second"),
+/// "2 hours 5 minutes".
+pub fn duration(seconds: f64) -> String {
+    let seconds = seconds as u64;
+    let one = |n: u64, unit: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {unit}")),
+        n => Some(format!("{n} {unit}s")),
     };
-    format!("{n} {unit}{}", if n == 1.0 { "" } else { "s" })
+    if seconds >= 86400 && seconds.is_multiple_of(86400) {
+        return one(seconds / 86400, "day").unwrap_or_default();
+    }
+    let parts = [
+        one(seconds / 3600, "hour"),
+        one(seconds / 60 % 60, "minute"),
+        one(seconds % 60, "second"),
+    ];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    if parts.is_empty() {
+        return "0 seconds".into();
+    }
+    parts.join(" ")
 }
 
 fn top_bar_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -342,7 +509,7 @@ fn top_bar_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     )
 }
 
-fn caffeine_group(t: &Tuna) -> PreferencesGroup<Tuna> {
+pub fn caffeine_group(t: &Tuna) -> PreferencesGroup<Tuna> {
     group("Caffeine")
         .row(
             switch(t, caffeine::TOGGLE, "Caffeine Toggle")
@@ -359,6 +526,7 @@ fn caffeine_group(t: &Tuna) -> PreferencesGroup<Tuna> {
             ],
         ))
         .row(switch(t, caffeine::TIMER, "Caffeine Countdown"))
+        .row(tuna::caffeine_times(t))
         .row(switch(t, caffeine::NOTIFY, "Caffeine Notifications"))
         .row(switch(t, caffeine::RESTORE, "Keep Caffeine On After Login"))
 }
@@ -376,11 +544,12 @@ fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 t.set(ev, |s| s.set_bool(mutter::DYNAMIC_WORKSPACES, on))
             })
     };
-    let monitors = |on: bool, title: &str| {
+    let monitors = |on: bool, title: &str, picture| {
         RadioRow::new(if on { "primary-only" } else { "all-displays" }, title)
             .active(s.bool(mutter::PRIMARY_ONLY) == on)
             .visible(s.has(mutter::PRIMARY_ONLY))
             .enabled(s.is_writable(mutter::PRIMARY_ONLY))
+            .below(Illustration(picture))
             .on_activated(move |t: &mut Tuna, ev| {
                 t.set(ev, |s| s.set_bool(mutter::PRIMARY_ONLY, on))
             })
@@ -440,13 +609,18 @@ fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     )
     .group(
         group("Screen Edges")
+            .separate_rows()
             .row(
                 switch(t, interface::HOT_CORNERS, "Hot Corner")
-                    .subtitle("Touch the top-left corner to open the Activities Overview"),
+                    .subtitle("Touch the top-left corner to open the Activities Overview")
+                    .below(Illustration("hot-corner")),
             )
             .row(
-                switch(t, mutter::EDGE_TILING, "Active Screen Edges")
-                    .subtitle("Drag windows against the top, left and right edges to resize them"),
+                switch(t, mutter::EDGE_TILING, "Window Resize")
+                    .subtitle(
+                        "Drag windows against the top, left, and right screen edges to resize them",
+                    )
+                    .below(Illustration("active-screen-edges")),
             )
             .row(
                 switch(t, tuna_wm::CORNERS, "Quarter Tiling")
@@ -472,7 +646,7 @@ fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                     "Number of Workspaces",
                     (1.0, 36.0),
                 )
-                .visible(!s.bool(mutter::DYNAMIC_WORKSPACES)),
+                .enabled(!s.bool(mutter::DYNAMIC_WORKSPACES)),
             )
             .row(switch(
                 t,
@@ -482,15 +656,23 @@ fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     )
     .group(
         group("Multi-Monitor")
-            .row(monitors(true, "Workspaces on Primary Display Only"))
-            .row(monitors(false, "Workspaces on All Displays")),
+            .row(monitors(
+                true,
+                "Workspaces on primary display only",
+                "workspaces-primary-display",
+            ))
+            .row(monitors(
+                false,
+                "Workspaces on all displays",
+                "workspaces-span-displays",
+            )),
     )
     .group(
         group("App Switching")
-            .row(switcher(false, "Include Apps From All Workspaces"))
+            .row(switcher(false, "Include apps from all workspaces"))
             .row(switcher(
                 true,
-                "Include Apps From the Current Workspace Only",
+                "Include apps from the current workspace only",
             )),
     )
 }
@@ -503,144 +685,165 @@ fn scrolling(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         ("four", "Four Fingers"),
         ("disabled", "Off"),
     ];
-    page.group(
-        group("Columns")
-            .row(slider(
-                t,
-                strip::DEFAULT_WIDTH,
-                "Width of New Columns",
-                (0.1, 1.0),
-                ("Narrow", "Full Width"),
-            ))
-            .row(spin(t, strip::GAPS, "Gaps", (0.0, 200.0)))
-            .row(combo(
-                t,
-                strip::OPEN_POSITION,
-                "New Windows Open",
-                &[
-                    ("right", "To the Right"),
-                    ("left", "To the Left"),
-                    ("start", "At the Start"),
-                    ("end", "At the End"),
-                    ("below", "Below"),
-                    ("above", "Above"),
-                ],
-            ))
-            .row(combo(
-                t,
-                strip::CENTER,
-                "Center the Focused Column",
-                &[
-                    ("never", "Never"),
-                    ("always", "Always"),
-                    ("on-overflow", "When It Doesn’t Fit"),
-                    ("edge", "At the Edges"),
-                ],
-            ))
-            .row(switch(
-                t,
-                strip::INSERT_HINT,
-                "Show Where a Window Will Land",
-            ))
-            .row(switch(t, strip::KEEP_NAMED, "Keep Named Workspaces")),
-    )
-    .group(
-        group("Focus")
-            .row(combo(
-                t,
-                strip::INDICATOR,
-                "Focus Indicator",
-                &[("paperwm", "Selection"), ("ring", "Ring"), ("none", "None")],
-            ))
-            .row(
-                spin(t, strip::SELECTION_SIZE, "Selection Size", (0.0, 64.0))
-                    .visible(s.string(strip::INDICATOR) == "paperwm"),
-            )
-            .row(spin(t, strip::RING_WIDTH, "Ring Width", (0.0, 64.0)).visible(ring))
-            .row(color(t, strip::RING_ACTIVE, "Ring Color").visible(ring))
-            .row(color(t, strip::RING_INACTIVE, "Ring Color When Inactive").visible(ring))
-            .row(color(t, strip::RING_URGENT, "Ring Color When Urgent").visible(ring))
-            .row(slider(
-                t,
-                strip::HOVER_SCROLL,
-                "Scroll When Focus Follows the Pointer",
-                (0.0, 1.0),
-                ("Never", "Any Distance"),
-            )),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("edge-previews", "Preview Columns at the Screen Edges")
-                .bind_enable(s, strip::PREVIEW)
+    page.group(tuna::scrolling_pages(t))
+        .group(
+            group("Columns")
                 .row(slider(
                     t,
-                    strip::PREVIEW_SCALE,
-                    "Size",
-                    (0.05, 0.5),
-                    ("Small", "Large"),
+                    strip::DEFAULT_WIDTH,
+                    "Width of New Columns",
+                    (0.1, 1.0),
+                    ("Narrow", "Full Width"),
                 ))
-                .row(switch(t, strip::PREVIEW_CLICK, "Click to Go There"))
+                .row(spin(t, strip::GAPS, "Gaps", (0.0, 200.0)))
+                .row(combo(
+                    t,
+                    strip::OPEN_POSITION,
+                    "New Windows Open",
+                    &[
+                        ("right", "To the Right"),
+                        ("left", "To the Left"),
+                        ("start", "At the Start"),
+                        ("end", "At the End"),
+                        ("below", "Below"),
+                        ("above", "Above"),
+                    ],
+                ))
+                .row(combo(
+                    t,
+                    strip::CENTER,
+                    "Center the Focused Column",
+                    &[
+                        ("never", "Never"),
+                        ("always", "Always"),
+                        ("on-overflow", "When It Doesn’t Fit"),
+                        ("edge", "At the Edges"),
+                    ],
+                ))
                 .row(switch(
                     t,
-                    strip::PREVIEW_WAIT,
-                    "Wait at the Edge to Go There",
+                    strip::INSERT_HINT,
+                    "Show Where a Window Will Land",
+                ))
+                .row(tuna::widths(t))
+                .row(switch(t, strip::KEEP_NAMED, "Keep Named Workspaces")),
+        )
+        .group(
+            group("Focus")
+                .row(combo(
+                    t,
+                    strip::INDICATOR,
+                    "Focus Indicator",
+                    &[("paperwm", "Selection"), ("ring", "Ring"), ("none", "None")],
                 ))
                 .row(
-                    spin(t, strip::PREVIEW_TIMEOUT, "Wait", (0.0, 10000.0))
-                        .step(100.0, 0)
-                        .subtitle("Milliseconds"),
-                ),
-        ),
-    )
-    .group(
-        group("Gestures")
-            .row(combo(
-                t,
-                strip::TOUCHPAD,
-                "Swipes Work Like",
-                &[("niri", "Niri"), ("gnome", "GNOME")],
-            ))
-            .row(combo(t, strip::STRIP_FINGERS, "Scroll the Strip", fingers))
-            .row(combo(
-                t,
-                strip::WORKSPACE_FINGERS,
-                "Switch Workspaces",
-                fingers,
-            ))
-            .row(slider(
-                t,
-                strip::SENSITIVITY,
-                "Sensitivity",
-                (0.1, 10.0),
-                ("Low", "High"),
-            ))
-            .row(slider(
-                t,
-                strip::FRICTION,
-                "Friction",
-                (0.1, 10.0),
-                ("Low", "High"),
-            )),
-    )
-    .group(
-        group("Reserved Space")
-            .description("Pixels kept free around the strip")
-            .row(spin(t, strip::STRUT_LEFT, "Left", (0.0, 1024.0)))
-            .row(spin(t, strip::STRUT_RIGHT, "Right", (0.0, 1024.0)))
-            .row(spin(t, strip::STRUT_TOP, "Top", (0.0, 1024.0)))
-            .row(spin(t, strip::STRUT_BOTTOM, "Bottom", (0.0, 1024.0))),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            spin(t, strip::ANIMATION, "Animation Length", (0.0, 10.0))
-                .step(0.05, 2)
-                .subtitle("Seconds"),
-        ),
-    )
+                    spin(t, strip::SELECTION_SIZE, "Selection Size", (0.0, 64.0))
+                        .visible(s.string(strip::INDICATOR) == "paperwm"),
+                )
+                .row(
+                    spin(
+                        t,
+                        strip::SELECTION_RADIUS,
+                        "Selection Roundness",
+                        (-1.0, 64.0),
+                    )
+                    .subtitle("−1 follows the window")
+                    .visible(s.string(strip::INDICATOR) == "paperwm"),
+                )
+                .row(spin(t, strip::RING_WIDTH, "Ring Width", (0.0, 64.0)).visible(ring))
+                .row(color(t, strip::RING_ACTIVE, "Ring Color").visible(ring))
+                .row(color(t, strip::RING_INACTIVE, "Ring Color When Inactive").visible(ring))
+                .row(color(t, strip::RING_URGENT, "Ring Color When Urgent").visible(ring))
+                .row(tuna::gradient(t, strip::GRADIENT_ACTIVE, "Ring Gradient").visible(ring))
+                .row(
+                    tuna::gradient(t, strip::GRADIENT_INACTIVE, "Ring Gradient When Inactive")
+                        .visible(ring),
+                )
+                .row(
+                    tuna::gradient(t, strip::GRADIENT_URGENT, "Ring Gradient When Urgent")
+                        .visible(ring),
+                )
+                .row(slider(
+                    t,
+                    strip::HOVER_SCROLL,
+                    "Scroll When Focus Follows the Pointer",
+                    (0.0, 1.0),
+                    ("Never", "Any Distance"),
+                )),
+        )
+        .group(
+            PreferencesGroup::new().row(
+                ExpanderRow::new("edge-previews", "Preview Columns at the Screen Edges")
+                    .bind_enable(s, strip::PREVIEW)
+                    .row(slider(
+                        t,
+                        strip::PREVIEW_SCALE,
+                        "Size",
+                        (0.05, 0.5),
+                        ("Small", "Large"),
+                    ))
+                    .row(switch(t, strip::PREVIEW_CLICK, "Click to Go There"))
+                    .row(switch(
+                        t,
+                        strip::PREVIEW_WAIT,
+                        "Wait at the Edge to Go There",
+                    ))
+                    .row(
+                        spin(t, strip::PREVIEW_TIMEOUT, "Wait", (0.0, 10000.0))
+                            .step(100.0, 0)
+                            .subtitle("Milliseconds"),
+                    ),
+            ),
+        )
+        .group(
+            group("Gestures")
+                .row(combo(
+                    t,
+                    strip::TOUCHPAD,
+                    "Swipes Work Like",
+                    &[("niri", "Niri"), ("gnome", "GNOME")],
+                ))
+                .row(combo(t, strip::STRIP_FINGERS, "Scroll the Strip", fingers))
+                .row(combo(
+                    t,
+                    strip::WORKSPACE_FINGERS,
+                    "Switch Workspaces",
+                    fingers,
+                ))
+                .row(slider(
+                    t,
+                    strip::SENSITIVITY,
+                    "Sensitivity",
+                    (0.1, 10.0),
+                    ("Low", "High"),
+                ))
+                .row(slider(
+                    t,
+                    strip::FRICTION,
+                    "Friction",
+                    (0.1, 10.0),
+                    ("Low", "High"),
+                )),
+        )
+        .group(
+            group("Reserved Space")
+                .description("Pixels kept free around the strip")
+                .row(spin(t, strip::STRUT_LEFT, "Left", (0.0, 1024.0)))
+                .row(spin(t, strip::STRUT_RIGHT, "Right", (0.0, 1024.0)))
+                .row(spin(t, strip::STRUT_TOP, "Top", (0.0, 1024.0)))
+                .row(spin(t, strip::STRUT_BOTTOM, "Bottom", (0.0, 1024.0))),
+        )
+        .group(
+            PreferencesGroup::new().row(
+                spin(t, strip::ANIMATION, "Animation Length", (0.0, 10.0))
+                    .step(0.05, 2)
+                    .subtitle("Seconds"),
+            ),
+        )
 }
 
 /// An entry for a CSS-style hex colour. Anything else is refused.
-fn color(t: &Tuna, key: Key, title: &str) -> EntryRow<Tuna> {
+pub fn color(t: &Tuna, key: Key, title: &str) -> EntryRow<Tuna> {
     EntryRow::new(id(key), title)
         .bind(&t.settings, key)
         .on_apply(move |t: &mut Tuna, text, ev| {
@@ -731,6 +934,10 @@ fn dock(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             .row(switch(t, dock::TRASH, "Trash"))
             .row(switch(t, dock::MOUNTS, "Volumes and Devices"))
             .row(
+                switch(t, dock::MOUNTS_MOUNTED, "Only Mounted Volumes")
+                    .visible(t.settings.bool(dock::MOUNTS)),
+            )
+            .row(
                 switch(t, dock::MOUNTS_NETWORK, "Network Volumes")
                     .visible(t.settings.bool(dock::MOUNTS)),
             ),
@@ -759,6 +966,7 @@ fn dock_behavior(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         ),
         ("quit", "Quit"),
     ];
+    let [timing, place] = tuna::dock_details(t);
     page.group(
         group("Hiding")
             .row(
@@ -799,6 +1007,13 @@ fn dock_behavior(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         group("Actions")
             .row(combo(t, dock::CLICK, "Click", clicks))
             .row(combo(t, dock::MIDDLE_CLICK, "Middle Click", clicks))
+            .row(combo(t, dock::SHIFT_CLICK, "Shift and Click", clicks))
+            .row(combo(
+                t,
+                dock::SHIFT_MIDDLE_CLICK,
+                "Shift and Middle Click",
+                clicks,
+            ))
             .row(combo(
                 t,
                 dock::SCROLL,
@@ -810,6 +1025,8 @@ fn dock_behavior(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 ],
             )),
     )
+    .group(timing)
+    .group(place)
     .group(
         PreferencesGroup::new().row(
             switch(t, dock::START_ON_DESKTOP, "Start on the Desktop")
@@ -852,746 +1069,30 @@ fn blur_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 .row(part(blur::DASH, "Dash and Dock"))
                 .row(part(blur::QUICK_SETTINGS, "Quick Settings"))
                 .row(part(blur::POPUPS, "Menus and Notifications"))
+                .row(open("blur-popups").subtitle("Choose which ones").visible(
+                    on && t.settings.bool(blur::POPUPS) && t.settings.has(blur_popup::MENUS),
+                ))
                 .row(part(blur::APP_FOLDERS, "App Folders"))
-                .row(part(blur::OVERVIEW, "Overview")),
-        )
-}
-
-/// Two pictures of a desktop, light and dark.
-struct StylePicker {
-    dark: bool,
-    enabled: bool,
-}
-
-impl Widget<Tuna> for StylePicker {
-    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
-        let s = b.style;
-        let choice = |dark: bool, title: &str| {
-            let on = self.dark == dark;
-            let (desk, window, bar) = if dark {
-                (0x1a3a5c, 0x36363a, 0x222226)
-            } else {
-                (0x99c1f1, 0xffffff, 0xebebed)
-            };
-            let window = |x: f32, y: f32| {
-                let title = el()
-                    .w_full()
-                    .h(12.0)
-                    .fill(rune::Color::srgb(bar))
-                    .corners([6.0, 6.0, 0.0, 0.0]);
-                col()
-                    .absolute(x, y)
-                    .size(96.0, 62.0)
-                    .radius(6.0)
-                    .fill(rune::Color::srgb(window))
-                    .child(title)
-            };
-            let picture = el()
-                .size(200.0, 120.0)
-                .radius(9.0)
-                .clip_rounded(9.0)
-                .fill(rune::Color::srgb(desk));
-            let picture = picture.child(window(24.0, 18.0)).child(window(76.0, 40.0));
-            let ring = if on { s.accent_bg } else { s.tint(0.0) };
-            let frame = el()
-                .px(4.0)
-                .py(4.0)
-                .radius(13.0)
-                .border(3.0, ring)
-                .child(picture);
-            let card = col()
-                .key(if dark { "style-dark" } else { "style-light" })
-                .items_center()
-                .gap(6.0);
-            let card = card
-                .role("radio")
-                .checked(on)
-                .label(title.to_owned())
-                .focusable(self.enabled);
-            let card = card
-                .child(frame)
-                .child(rune::text(title.to_owned()).font(s.body()).a11y_hidden());
-            if !self.enabled {
-                return card.opacity(0.5);
-            }
-            card.on_press(b.press(move |t: &mut Tuna, ev| {
-                let value = if dark { "prefer-dark" } else { "default" };
-                t.set(ev, |s| s.set_string(interface::COLOR_SCHEME, value));
-            }))
-        };
-        let cards = [choice(false, "Default"), choice(true, "Dark")];
-        row()
-            .role("radiogroup")
-            .label("Style")
-            .justify_center()
-            .flex_wrap()
-            .gap(24.0)
-            .py(18.0)
-            .children(cards)
-    }
-}
-
-/// A dot for each accent colour.
-struct AccentPicker {
-    accent: String,
-    enabled: bool,
-}
-
-impl Widget<Tuna> for AccentPicker {
-    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
-        let s = b.style;
-        let dots = Accent::ALL.map(|a| {
-            let on = a.nick() == self.accent;
-            let dot = el().size(24.0, 24.0).radius(12.0).fill(a.color());
-            let ring = if on { a.color() } else { s.tint(0.0) };
-            let dot = row()
-                .key(format!("accent-{}", a.nick()))
-                .px(3.0)
-                .py(3.0)
-                .radius(17.0)
-                .border(2.0, ring)
-                .child(dot);
-            let dot = dot
-                .role("radio")
-                .checked(on)
-                .label(a.name())
-                .help(a.name())
-                .focusable(self.enabled);
-            if !self.enabled {
-                return dot.opacity(0.5);
-            }
-            dot.on_press(b.press(move |t: &mut Tuna, ev| {
-                t.set(ev, |s| s.set_string(interface::ACCENT, a.nick()));
-            }))
-        });
-        row()
-            .role("radiogroup")
-            .label("Accent color")
-            .gap(4.0)
-            .children(dots)
-    }
-}
-
-fn appearance(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let s = &t.settings;
-    let mut style = group("Style");
-    if s.has(interface::COLOR_SCHEME) {
-        style = style.row(ActionRow::new("style", "").prefix(StylePicker {
-            dark: s.string(interface::COLOR_SCHEME) == "prefer-dark",
-            enabled: s.is_writable(interface::COLOR_SCHEME),
-        }));
-    }
-    if s.has(interface::ACCENT) {
-        style = style.row(
-            ActionRow::new("accent", "Accent Color").suffix(AccentPicker {
-                accent: s.string(interface::ACCENT),
-                enabled: s.is_writable(interface::ACCENT),
-            }),
-        );
-    }
-    page.group(style)
-        .group(
-            PreferencesGroup::new()
+                .row(part(blur::OVERVIEW, "Overview"))
                 .row(
-                    open("dock")
-                        .subtitle("Keep apps at the edge of the screen")
-                        .visible(s.has(dock::ENABLED)),
-                )
-                .row(
-                    open("top-bar")
-                        .subtitle("Tray icons, battery and quick settings")
-                        .visible(s.has(tray::ENABLED)),
-                )
-                .row(
-                    open("blur")
-                        .subtitle("Blur what is behind the shell")
-                        .visible(s.has(blur::ENABLED)),
-                )
-                .row(switch(t, interface::ANIMATIONS, "Animations")),
+                    open("blur-apps")
+                        .subtitle("Blur behind see-through windows")
+                        .visible(on && t.settings.has(blur_app::ENABLED)),
+                ),
         )
-        .group(
-            PreferencesGroup::new().row(
-                NavigationRow::new("wallpaper", "Wallpaper")
-                    .subtitle("Opens GNOME Settings")
-                    .external()
-                    .on_activated(|t: &mut Tuna, ev| t.open_gnome("background", ev)),
-            ),
-        )
-}
-
-fn power_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let sleep = [
-        900.0, 1200.0, 1800.0, 2700.0, 3600.0, 4800.0, 5400.0, 6000.0, 7200.0,
-    ];
-    let suspend = |key: Key, title: &str, shown: bool| {
-        let s = t.settings.clone();
-        let on = s.string(key) != "nothing";
-        SwitchRow::new(id(key), title)
-            .active(on)
-            .visible(shown && s.has(key))
-            .enabled(s.is_writable(key))
-            .on_toggle(move |t: &mut Tuna, on, ev| {
-                t.set(ev, |s| {
-                    s.set_string(key, if on { "suspend" } else { "nothing" })
-                });
-            })
-    };
-    let on = |key| t.settings.string(key) != "nothing";
-    let portable = battery::portable(&t.bus);
-    let page = battery::groups(t, page);
-    page.group(
-        group("Power Saving")
-            .row(time(
-                t,
-                session::IDLE_DELAY,
-                "Automatic Screen Blank",
-                &[
-                    60.0, 120.0, 180.0, 240.0, 300.0, 480.0, 600.0, 720.0, 900.0, 0.0,
-                ],
-                "Never",
-            ))
-            .row(
-                switch(t, power::DIM, "Dim Screen")
-                    .subtitle("Reduce brightness when the device is inactive"),
-            )
-            .row(
-                switch(t, power::AMBIENT, "Automatic Screen Brightness")
-                    .subtitle("Adjust brightness to the light around you"),
-            )
-            .row(
-                switch(t, power::SAVER_ON_LOW, "Automatic Power Saver")
-                    .subtitle("Turn on when the battery is low"),
-            )
-            .row(combo(
-                t,
-                brightness::FLOOR,
-                "Lowest Screen Brightness",
-                &[
-                    ("gnome", "Comfortable"),
-                    ("minimum", "As Dim as Possible"),
-                    ("off", "Off"),
-                ],
-            )),
-    )
-    .group(
-        group("Automatic Suspend")
-            .row(suspend(power::BATTERY_TYPE, "On Battery Power", portable))
-            .row(
-                time(
-                    t,
-                    power::BATTERY_TIMEOUT,
-                    "Delay on Battery",
-                    &sleep,
-                    "Never",
-                )
-                .visible(portable && on(power::BATTERY_TYPE)),
-            )
-            .row(suspend(power::AC_TYPE, "When Plugged In", true))
-            .row(
-                time(
-                    t,
-                    power::AC_TIMEOUT,
-                    "Delay When Plugged In",
-                    &sleep,
-                    "Never",
-                )
-                .visible(on(power::AC_TYPE)),
-            ),
-    )
-    .group(
-        group("General")
-            .row(combo(
-                t,
-                power::POWER_BUTTON,
-                "Power Button Behavior",
-                &[
-                    ("suspend", "Suspend"),
-                    ("interactive", "Power Off"),
-                    ("hibernate", "Hibernate"),
-                    ("nothing", "Do Nothing"),
-                ],
-            ))
-            .row(switch(
-                t,
-                interface::BATTERY_PERCENTAGE,
-                "Show Battery Percentage",
-            )),
-    )
-    .group(caffeine_group(t))
-}
-
-fn mouse_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let s = &t.settings;
-    let toggle = |key: Key, title: &str, on: &'static str, off: &'static str| {
-        let row = SwitchRow::new(id(key), title).active(s.string(key) == on);
-        row.visible(s.has(key))
-            .enabled(s.is_writable(key))
-            .on_toggle(move |t: &mut Tuna, set, ev| {
-                t.set(ev, |s| s.set_string(key, if set { on } else { off }));
-            })
-    };
-    let direction = |key: Key, choices: ToggleGroup<Tuna>| {
-        ActionRow::new(format!("{}-row", id(key)), "Scroll Direction")
-            .visible(s.has(key))
-            .toggle_group(choices)
-    };
-    let natural = |key: Key| {
-        let choices = [("traditional", "Traditional"), ("natural", "Natural")];
-        ToggleGroup::new(id(key), "Scroll Direction", choices)
-            .active(if s.bool(key) {
-                "natural"
-            } else {
-                "traditional"
-            })
-            .on_select(move |t: &mut Tuna, id, ev| t.set(ev, |s| s.set_bool(key, id == "natural")))
-    };
-    let hand = ToggleGroup::new(
-        id(mouse::LEFT_HANDED),
-        "Primary Button",
-        [("left", "Left"), ("right", "Right")],
-    )
-    .active(if s.bool(mouse::LEFT_HANDED) {
-        "right"
-    } else {
-        "left"
-    })
-    .on_select(|t: &mut Tuna, id, ev| t.set(ev, |s| s.set_bool(mouse::LEFT_HANDED, id == "right")));
-    page.group(
-        group("General")
-            .row(
-                ActionRow::new("primary-button", "Primary Button")
-                    .subtitle("Order of physical buttons on mice and touchpads")
-                    .visible(s.has(mouse::LEFT_HANDED))
-                    .toggle_group(hand),
-            )
-            .row(switch(t, pointer::SHAKE, "Shake to Find the Pointer"))
-            .row(switch(
-                t,
-                interface::MIDDLE_CLICK_PASTE,
-                "Middle Click Paste",
-            )),
-    )
-    .group(
-        group("Mouse")
-            .row(slider(
-                t,
-                mouse::SPEED,
-                "Pointer Speed",
-                (-1.0, 1.0),
-                ("Slow", "Fast"),
-            ))
-            .row(
-                toggle(mouse::ACCELERATION, "Mouse Acceleration", "default", "flat")
-                    .subtitle("Recommended for most users and applications"),
-            )
-            .row(direction(
-                mouse::NATURAL_SCROLL,
-                natural(mouse::NATURAL_SCROLL),
-            )),
-    )
-    .group(
-        group("Touchpad")
-            .row(toggle(
-                touchpad::SEND_EVENTS,
-                "Touchpad",
-                "enabled",
-                "disabled",
-            ))
-            .row(switch(
-                t,
-                touchpad::WHILE_TYPING,
-                "Disable Touchpad While Typing",
-            ))
-            .row(slider(
-                t,
-                touchpad::SPEED,
-                "Touchpad Speed",
-                (-1.0, 1.0),
-                ("Slow", "Fast"),
-            ))
-            .row(switch(t, touchpad::TAP_TO_CLICK, "Tap to Click"))
-            .row(combo(
-                t,
-                touchpad::CLICK_METHOD,
-                "Secondary Click",
-                &[
-                    ("fingers", "Two Finger Push"),
-                    ("areas", "Corner Push"),
-                    ("default", "Device Default"),
-                    ("none", "Off"),
-                ],
-            ))
-            .row(switch(
-                t,
-                touchpad::TWO_FINGER_SCROLL,
-                "Two Finger Scrolling",
-            ))
-            .row(direction(
-                touchpad::NATURAL_SCROLL,
-                natural(touchpad::NATURAL_SCROLL),
-            )),
-    )
 }
 
 fn keyboard_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    page.group(
-        PreferencesGroup::new()
-            .row(open("shortcuts").subtitle("What the keys do"))
-            .row(
-                NavigationRow::new("input-sources", "Input Sources")
-                    .subtitle("Opens GNOME Settings")
-                    .external()
-                    .on_activated(|t: &mut Tuna, ev| t.open_gnome("keyboard", ev)),
+    page.group(typing::sources(t))
+        .group(typing::switching(t))
+        .group(typing::special(t))
+        .group(tuna::dictation_group(t))
+        .group(
+            group("Keyboard Shortcuts").row(
+                NavigationRow::new("open-shortcuts", "View and Customize Shortcuts")
+                    .on_activated(|t: &mut Tuna, ev| t.open("shortcuts", ev)),
             ),
-    )
-    .group(
-        group("Typing")
-            .row(
-                switch(t, input_sources::PER_WINDOW, "Input Source for Each Window")
-                    .subtitle("Remember which one a window used"),
-            )
-            .row(switch(t, keyboard::NUM_LOCK, "Remember Num Lock")),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("key-repeat", "Repeat Keys")
-                .subtitle("Keys repeat while they are held down")
-                .bind_enable(&t.settings, keyboard::REPEAT)
-                .row(
-                    slider(
-                        t,
-                        keyboard::DELAY,
-                        "Delay",
-                        (100.0, 2000.0),
-                        ("Short", "Long"),
-                    )
-                    .step(10.0),
-                )
-                .row(
-                    slider(
-                        t,
-                        keyboard::INTERVAL,
-                        "Time Between Repeats",
-                        (10.0, 200.0),
-                        ("Short", "Long"),
-                    )
-                    .step(5.0),
-                ),
-        ),
-    )
-}
-
-fn shortcuts(t: &Tuna, mut page: Page<Tuna>) -> Page<Tuna> {
-    let schemas = [
-        ("Scrolling Layout", "org.tuna.shell.strip.keybindings"),
-        ("Tuna Shell", "org.tuna.shell.keybindings"),
-        ("Shell", "org.gnome.shell.keybindings"),
-        ("Windows", "org.gnome.desktop.wm.keybindings"),
-        ("Tiling", "org.gnome.mutter.keybindings"),
-    ];
-    for (title, schema) in schemas {
-        let rows = t.settings.keys(schema).into_iter().filter_map(|key| {
-            let keys = t
-                .settings
-                .strings(key)
-                .into_iter()
-                .find(|k| !k.is_empty())?;
-            let title = t
-                .settings
-                .summary(key)
-                .unwrap_or_else(|| key.name.replace('-', " "));
-            Some(ActionRow::new(id(key), title.trim_end_matches('.')).shortcut(keys))
-        });
-        page = page.group(group(title).rows(rows));
-    }
-    page.group(
-        PreferencesGroup::new().row(
-            NavigationRow::new("change-shortcuts", "Change Shortcuts")
-                .subtitle("Opens GNOME Settings")
-                .external()
-                .on_activated(|t: &mut Tuna, ev| t.open_gnome("keyboard", ev)),
-        ),
-    )
-}
-
-fn accessibility(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let s = &t.settings;
-    page.group(
-        PreferencesGroup::new().row(
-            switch(t, a11y::ALWAYS_SHOW, "Always Show Accessibility Menu")
-                .subtitle("Display the accessibility menu in the top bar"),
-        ),
-    )
-    .group(
-        group("Seeing")
-            .row(
-                switch(t, a11y_apps::SCREEN_READER, "Screen Reader")
-                    .subtitle("Reads what is on the screen aloud"),
-            )
-            .row(switch(t, a11y_interface::HIGH_CONTRAST, "High Contrast"))
-            .row(
-                switch(t, a11y_interface::STATUS_SHAPES, "On/Off Shapes")
-                    .subtitle("Switches show their state with shapes, not only color"),
-            )
-            .row(
-                SwitchRow::new("large-text", "Large Text")
-                    .active(s.number(interface::TEXT_SCALE) >= 1.25)
-                    .visible(s.has(interface::TEXT_SCALE))
-                    .enabled(s.is_writable(interface::TEXT_SCALE))
-                    .on_toggle(|t: &mut Tuna, on, ev| {
-                        t.set(ev, |s| {
-                            s.set_number(interface::TEXT_SCALE, if on { 1.25 } else { 1.0 })
-                        })
-                    }),
-            )
-            .row(
-                ComboRow::new(
-                    id(interface::CURSOR_SIZE),
-                    "Pointer Size",
-                    [
-                        ("24", "Default"),
-                        ("32", "Medium"),
-                        ("48", "Large"),
-                        ("64", "Larger"),
-                        ("96", "Largest"),
-                    ],
-                )
-                .bind_number(s, interface::CURSOR_SIZE),
-            )
-            .row(
-                switch(t, interface::LOCATE_POINTER, "Locate Pointer")
-                    .subtitle("Press the left Ctrl key to show where it is"),
-            )
-            .row(
-                SwitchRow::new(id(interface::OVERLAY_SCROLLING), "Always Show Scrollbars")
-                    .bind_inverted(s, interface::OVERLAY_SCROLLING),
-            )
-            .row(switch(t, a11y_apps::MAGNIFIER, "Zoom"))
-            .row(
-                switch(t, magnifier::SCROLL_ZOOM, "Zoom by Scrolling")
-                    .subtitle("Hold Super and scroll"),
-            ),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("color-filter", "Color Filter")
-                .subtitle("Make colors easier to tell apart")
-                .bind_enable(s, color_filter::ENABLED)
-                .row(combo(
-                    t,
-                    color_filter::FILTER,
-                    "Filter",
-                    &[
-                        ("protanopia-correction", "Red-Blind"),
-                        ("deuteranopia-correction", "Green-Blind"),
-                        ("tritanopia-correction", "Blue-Blind"),
-                        ("grayscale", "Grayscale"),
-                        ("protanopia-simulation", "Simulate Red-Blind"),
-                        ("deuteranopia-simulation", "Simulate Green-Blind"),
-                        ("tritanopia-simulation", "Simulate Blue-Blind"),
-                    ],
-                )),
-        ),
-    )
-    .group(
-        group("Hearing")
-            .row(switch(t, wm_preferences::AUDIBLE_BELL, "Alert Sound"))
-            .row(
-                switch(t, wm_preferences::VISUAL_BELL, "Visual Alerts")
-                    .subtitle("Flash when an alert sounds"),
-            ),
-    )
-    .group(
-        group("Typing")
-            .row(switch(t, a11y_apps::SCREEN_KEYBOARD, "Screen Keyboard"))
-            .row(
-                switch(t, a11y_keyboard::BY_KEYBOARD, "Turn On by Keyboard")
-                    .subtitle("Hold or tap Shift to use the features below"),
-            )
-            .row(switch(
-                t,
-                a11y_keyboard::TOGGLE,
-                "Sound When Caps Lock or Num Lock Is Used",
-            ))
-            .row(
-                switch(t, a11y_keyboard::STICKY, "Sticky Keys")
-                    .subtitle("Press the keys of a shortcut one at a time"),
-            )
-            .row(
-                switch(t, a11y_keyboard::SLOW, "Slow Keys")
-                    .subtitle("Wait between a press and what it does"),
-            )
-            .row(
-                slider(
-                    t,
-                    a11y_keyboard::SLOW_DELAY,
-                    "Slow Keys Delay",
-                    (0.0, 500.0),
-                    ("Short", "Long"),
-                )
-                .visible(s.bool(a11y_keyboard::SLOW)),
-            )
-            .row(
-                switch(t, a11y_keyboard::BOUNCE, "Bounce Keys")
-                    .subtitle("Ignore quick repeated presses"),
-            )
-            .row(
-                slider(
-                    t,
-                    a11y_keyboard::BOUNCE_DELAY,
-                    "Bounce Keys Delay",
-                    (0.0, 900.0),
-                    ("Short", "Long"),
-                )
-                .visible(s.bool(a11y_keyboard::BOUNCE)),
-            ),
-    )
-    .group(
-        group("Pointing and Clicking")
-            .row(
-                switch(t, a11y_keyboard::MOUSE, "Mouse Keys")
-                    .subtitle("Move the pointer with the number pad"),
-            )
-            .row(
-                switch(t, a11y_mouse::SECONDARY_CLICK, "Simulated Secondary Click")
-                    .subtitle("Hold the primary button"),
-            )
-            .row(
-                slider(
-                    t,
-                    a11y_mouse::SECONDARY_DELAY,
-                    "Secondary Click Delay",
-                    (0.5, 3.0),
-                    ("Short", "Long"),
-                )
-                .visible(s.bool(a11y_mouse::SECONDARY_CLICK)),
-            )
-            .row(
-                switch(t, a11y_mouse::HOVER_CLICK, "Hover Click")
-                    .subtitle("Click by resting the pointer"),
-            )
-            .row(
-                slider(
-                    t,
-                    a11y_mouse::HOVER_DELAY,
-                    "Hover Click Delay",
-                    (0.2, 3.0),
-                    ("Short", "Long"),
-                )
-                .visible(s.bool(a11y_mouse::HOVER_CLICK)),
-            ),
-    )
-}
-
-fn privacy_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let s = &t.settings;
-    let days = |key: Key, title: &str, forever: Option<&str>| {
-        let now = s.number(key);
-        let mut days = vec![1.0, 7.0, 30.0];
-        if s.has(key) && now > 0.0 && !days.contains(&now) {
-            days.push(now);
-        }
-        let all = days
-            .into_iter()
-            .map(|d| Choice::new(d.to_string(), duration(d * 86400.0)));
-        let all = all.chain(forever.map(|f| Choice::new("-1", f)));
-        ComboRow::new(id(key), title, all).bind_number(s, key)
-    };
-    page.group(
-        group("Screen Lock")
-            .row(
-                switch(t, screensaver::LOCK, "Automatic Screen Lock")
-                    .subtitle("Lock the screen after it blanks"),
-            )
-            .row(
-                time(
-                    t,
-                    screensaver::LOCK_DELAY,
-                    "Lock After Blank For",
-                    &[0.0, 30.0, 60.0, 120.0, 180.0, 300.0, 1800.0, 3600.0],
-                    "No Delay",
-                )
-                .visible(s.bool(screensaver::LOCK)),
-            )
-            .row(switch(
-                t,
-                screensaver::LOCK_ON_SUSPEND,
-                "Lock Screen on Suspend",
-            ))
-            .row(
-                switch(t, privacy::USB, "Forbid New USB Devices")
-                    .subtitle("While the screen is locked"),
-            ),
-    )
-    .group(
-        group("Devices")
-            .row(
-                switch(t, location::ENABLED, "Location Services")
-                    .subtitle("Let apps ask where you are"),
-            )
-            .row(
-                SwitchRow::new(id(privacy::NO_CAMERA), "Camera")
-                    .bind_inverted(s, privacy::NO_CAMERA),
-            )
-            .row(
-                SwitchRow::new(id(privacy::NO_MICROPHONE), "Microphone")
-                    .bind_inverted(s, privacy::NO_MICROPHONE),
-            )
-            .row(
-                SwitchRow::new(id(privacy::NO_SOUND), "Sound Output")
-                    .bind_inverted(s, privacy::NO_SOUND),
-            ),
-    )
-    .group(
-        group("File History and Trash")
-            .row(
-                switch(t, privacy::RECENT, "File History").subtitle("Remember recently used files"),
-            )
-            .row(
-                days(privacy::RECENT_AGE, "Keep History For", Some("Forever"))
-                    .visible(s.bool(privacy::RECENT)),
-            )
-            .row(switch(
-                t,
-                privacy::EMPTY_TRASH,
-                "Delete Trash Automatically",
-            ))
-            .row(switch(
-                t,
-                privacy::EMPTY_TEMP,
-                "Delete Temporary Files Automatically",
-            ))
-            .row(
-                days(privacy::OLD_AGE, "Delete After", None)
-                    .visible(s.bool(privacy::EMPTY_TRASH) || s.bool(privacy::EMPTY_TEMP)),
-            ),
-    )
-    .group(
-        PreferencesGroup::new().row(
-            ExpanderRow::new("clipboard", "Clipboard History")
-                .subtitle("Press Super+Shift+V to pick something you copied")
-                .bind_enable(&t.settings, clipboard::ENABLED)
-                .row(spin(t, clipboard::MAX_ITEMS, "Items to Keep", (1.0, 100.0)))
-                .row(
-                    spin(t, clipboard::MAX_AGE, "Forget After", (0.0, 1440.0))
-                        .subtitle("Minutes; 0 keeps items until logout"),
-                )
-                .row(
-                    spin(
-                        t,
-                        clipboard::SENSITIVE_AGE,
-                        "Forget Passwords After",
-                        (1.0, 60.0),
-                    )
-                    .subtitle("Minutes"),
-                ),
-        ),
-    )
-    .group(group("Diagnostics").row(switch(
-        t,
-        privacy::TECHNICAL_REPORTS,
-        "Send Error Reports",
-    )))
+        )
 }
 
 #[cfg(test)]
@@ -1601,9 +1102,9 @@ mod tests {
     #[test]
     fn durations() {
         assert_eq!(duration(60.0), "1 minute");
-        assert_eq!(duration(5400.0), "90 minutes");
+        assert_eq!(duration(5400.0), "1 hour 30 minutes");
         assert_eq!(duration(7200.0), "2 hours");
         assert_eq!(duration(86400.0), "1 day");
-        assert_eq!(duration(90.0), "90 seconds");
+        assert_eq!(duration(90.0), "1 minute 30 seconds");
     }
 }

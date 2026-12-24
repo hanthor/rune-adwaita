@@ -30,12 +30,29 @@ pub fn clamped(pane: f32) -> f32 {
     if pane <= TIGHTEN {
         pane
     } else {
-        TIGHTEN + (PAGE_CLAMP - TIGHTEN) * eased
+        // GTK's sizes are whole numbers.
+        (TIGHTEN + (PAGE_CLAMP - TIGHTEN) * eased).floor()
     }
 }
 
 /// Below this width a split view shows one pane at a time, as GNOME Settings does.
 pub const COLLAPSE_WIDTH: f32 = 550.0;
+
+/// Part of the way from one opaque colour to another, as `color-mix(in srgb, …)` does it.
+pub(crate) fn blend(from: Color, to: Color, part: f32) -> Color {
+    let encode = |c: f32| {
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let mix = |a: f32, b: f32| {
+        let c = encode(a) * (1.0 - part) + encode(b) * part;
+        (c * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    Color::srgb_u8(mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b))
+}
 
 /// The system accent colours (`AdwAccentColor`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -215,6 +232,7 @@ pub struct Style {
     pub accent: Color,
     pub destructive: Color,
     pub warning: Color,
+    pub success: Color,
     pub active_toggle_bg: Color,
     pub toast_bg: Color,
 }
@@ -242,6 +260,7 @@ impl Style {
             accent: standalone(prefs.accent, d),
             destructive: standalone(pick(0xe01b24, 0xc01c28), d),
             warning: standalone(pick(0xe5a50a, 0xcd9309), d),
+            success: standalone(pick(0x2ec27e, 0x26a269), d),
             active_toggle_bg: if d { white.alpha(0.2) } else { white },
             toast_bg: Color::srgb(0x505053),
         }
@@ -250,6 +269,11 @@ impl Style {
     /// `color-mix(in srgb, currentColor N%, transparent)`.
     pub fn tint(&self, amount: f32) -> Color {
         self.fg.alpha(self.fg.a * amount)
+    }
+
+    /// Behind a banner.
+    pub fn banner_bg(&self) -> Color {
+        blend(self.window_bg, Color::srgb(0x7d7d83), 0.3)
     }
 
     /// `--view-bg-color`.
@@ -267,6 +291,11 @@ impl Style {
         self.tint(if self.prefs.high_contrast { 0.5 } else { 0.15 })
     }
 
+    /// What dims a window under a dialog.
+    pub(crate) fn scrim(&self) -> Color {
+        Color::srgb(0x000006).alpha(if self.prefs.dark { 0.5 } else { 0.14 })
+    }
+
     /// Lines between rows.
     pub fn separator(&self) -> Color {
         if self.prefs.high_contrast {
@@ -274,6 +303,12 @@ impl Style {
         } else {
             self.card_shade
         }
+    }
+
+    /// Shows the focus of the field `key` around `e`, the frame it is in.
+    pub(crate) fn field_ring(&self, e: El, key: &str) -> El {
+        e.focus_ring_for(key, 2.0, -2.0, self.focus())
+            .focus_ring_always()
     }
 
     /// Focus outline.
@@ -306,6 +341,14 @@ impl Style {
     /// Ordinary text.
     pub fn body(&self) -> TextStyle {
         self.type_(1.0, self.weight, 1.22)
+    }
+    /// Longer texts, such as descriptions, with more room between the lines (`.body`).
+    pub fn paragraph(&self) -> TextStyle {
+        let body = self.body();
+        TextStyle {
+            line_height: body.size * 1.4,
+            ..body
+        }
     }
     /// Group titles, button labels and window titles.
     pub fn heading(&self) -> TextStyle {
@@ -341,7 +384,7 @@ impl Style {
             LabelStyle::Title3 => self.type_(1.36, 700.0, 1.22),
             LabelStyle::Title4 => self.type_(1.18, 700.0, 1.22),
             LabelStyle::Heading => self.heading(),
-            LabelStyle::Caption => self.type_(0.82, 400.0, 1.25),
+            LabelStyle::Caption => self.type_(0.82, 400.0, 1.4),
             LabelStyle::CaptionHeading => self.type_(0.82, 700.0, 1.25),
             LabelStyle::Numeric => self.numeric(),
             LabelStyle::Monospace => TextStyle {
@@ -420,7 +463,14 @@ mod tests {
         assert_eq!(clamped(360.0), 360.0);
         assert_eq!(clamped(2000.0), 600.0);
         // As measured in a libadwaita window: 558 + 2 × 12 of margin.
-        assert!((clamped(734.0) - 582.6).abs() < 0.5);
+        assert_eq!(clamped(734.0), 582.0);
+    }
+
+    #[test]
+    fn colours_mix_as_in_css() {
+        // `color-mix(in srgb, #7d7d83 30%, #fafafb)`, as GTK draws it.
+        let mixed = blend(Color::srgb(0xfafafb), Color::srgb(0x7d7d83), 0.3);
+        assert_eq!(mixed, Color::srgb(0xd5d5d7));
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub struct StatusPage<A> {
     title: String,
     description: Option<String>,
     button: Option<Button<A>>,
+    compact: bool,
 }
 
 impl<A: App> StatusPage<A> {
@@ -19,6 +20,7 @@ impl<A: App> StatusPage<A> {
             title: title.into(),
             description: None,
             button: None,
+            compact: false,
         }
     }
 
@@ -34,11 +36,22 @@ impl<A: App> StatusPage<A> {
         self
     }
 
+    /// Takes less room, for sidebars and cards (`.compact`).
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
     pub(crate) fn build(self, b: &Build<'_, A>) -> El {
         let s = b.style;
         let line = |t: String| text(t).wrap().align(Align::Center).w_full();
+        let (title, icon, gap) = if self.compact {
+            (s.title_2(), 96.0, 24.0)
+        } else {
+            (s.title_1(), 128.0, 36.0)
+        };
         let mut labels = col().w_full().gap(12.0);
-        labels = labels.child(line(self.title).role("heading").font(s.title_1()));
+        labels = labels.child(line(self.title).role("heading").font(title));
         if let Some(description) = self.description {
             labels = labels.child(line(description).font(s.label(crate::LabelStyle::Paragraph)));
         }
@@ -48,10 +61,10 @@ impl<A: App> StatusPage<A> {
             .self_center()
             .grow(1.0)
             .center()
-            .gap(36.0);
-        let page = page.px(12.0).py(36.0);
+            .gap(gap);
+        let page = page.px(12.0).py(gap);
         let page = page
-            .child(crate::icon::thin(&self.icon, 128.0, s.dimmed()))
+            .child(crate::icon::thin(&self.icon, icon, s.dimmed()))
             .child(labels);
         match self.button {
             Some(button) => page.child(button.build(b)),

@@ -3,10 +3,11 @@ use std::rc::Rc;
 use rune::{Color, El, Shadow, TextEdit, col, el, row, text, text_input};
 
 use crate::app::{App, Build, Callback, Event, Shell, UiState};
-use crate::button::Button;
+use crate::button::{Button, ButtonStyle};
 use crate::dialog::{AlertDialog, Dialog};
 use crate::icon::symbolic;
 use crate::page::Page;
+use crate::status::StatusPage;
 use crate::style::{BUTTON_RADIUS, COLLAPSE_WIDTH, HEADER_HEIGHT, MENU_RADIUS, Style, shadow};
 use crate::widgets::Widget;
 
@@ -56,6 +57,7 @@ pub struct Sidebar<A> {
     searchable: bool,
     header_end: Vec<Box<dyn Widget<A>>>,
     empty: String,
+    row_height: f32,
     on_select: Callback<A, String>,
 }
 
@@ -69,6 +71,7 @@ impl<A: App> Sidebar<A> {
             searchable: false,
             header_end: Vec::new(),
             empty: "No Results Found".into(),
+            row_height: 42.0,
             on_select: Rc::new(|_, _, _| {}),
         }
     }
@@ -98,6 +101,12 @@ impl<A: App> Sidebar<A> {
         self
     }
 
+    /// How tall the items are, 42 by default.
+    pub fn row_height(mut self, height: f32) -> Self {
+        self.row_height = height;
+        self
+    }
+
     /// Runs `f` with the id of the item pressed. A narrow window then shows the content.
     pub fn on_select(mut self, f: impl Fn(&mut A, String, &mut Event<'_>) + 'static) -> Self {
         self.on_select = Rc::new(f);
@@ -115,6 +124,12 @@ impl<A: App> Sidebar<A> {
                     ev.set_searching(on);
                 },
             );
+            let find = if searching {
+                find.style(ButtonStyle::Regular)
+            } else {
+                find
+            };
+            b.ui.searchable.set(true);
             bar = bar.start(find);
         }
         for w in self.header_end {
@@ -132,25 +147,25 @@ impl<A: App> Sidebar<A> {
         let mut first = true;
         for section in self.sections.into_iter().filter(|s| !s.is_empty()) {
             if !first {
-                items = items.child(el().h(1.0).mx(12.0).my(6.0).fill(s.border()));
+                items = items.child(el().h(1.0).mx(6.0).my(6.0).fill(s.border()));
             }
             first = false;
             for item in section {
                 // One pane at a time has no lasting selection.
                 let selected = !last && self.selected.as_deref() == Some(&item.id);
-                items = items.child(nav_row(b, item, selected, self.on_select.clone()));
+                items = items.child(nav_row(
+                    b,
+                    item,
+                    selected,
+                    self.row_height,
+                    self.on_select.clone(),
+                ));
             }
         }
         if empty {
-            let icon = symbolic("edit-find-symbolic", 64.0, s.dimmed());
-            let label = text(self.empty).font(s.heading()).color(s.dimmed());
-            items = col()
-                .w_full()
-                .center()
-                .gap(18.0)
-                .py(48.0)
-                .child(icon)
-                .child(label);
+            let status = StatusPage::new("edit-find-symbolic", self.empty);
+            let status = status.description("Try a different search").compact();
+            items = col().w_full().grow(1.0).child(status.build(b));
         }
         let scroll = rune::ScrollSpec::default();
         pane.child(
@@ -169,6 +184,7 @@ fn nav_row<A: App>(
     b: &Build<'_, A>,
     item: SidebarItem,
     selected: bool,
+    height: f32,
     f: Callback<A, String>,
 ) -> El {
     let s = b.style;
@@ -176,20 +192,27 @@ fn nav_row<A: App>(
         .font(s.body())
         .truncate()
         .a11y_hidden();
-    let mut labels = col().grow(1.0).shrink().min_w(0.0).py(6.0).child(title);
+    // Lines of text need more room than a name does.
+    let room = if item.subtitle.is_some() { 12.0 } else { 6.0 };
+    let mut labels = col().grow(1.0).shrink().min_w(0.0).py(room).child(title);
     if let Some(subtitle) = &item.subtitle {
         let subtitle = text(subtitle.clone())
-            .font(s.smaller())
+            .font(s.body())
             .color(s.dimmed())
-            .truncate();
+            .wrap();
         labels = labels.child(subtitle.a11y_hidden());
     }
     let mut e = row()
         .key(format!("nav-{}", item.id))
         .items_center()
         .gap(12.0);
+    if item.subtitle.is_some() {
+        e = e.items_start();
+    }
     if let Some(icon) = &item.icon {
-        e = e.child(symbolic(icon, 16.0, s.fg));
+        let icon = symbolic(icon, 16.0, s.fg);
+        let top = if item.subtitle.is_some() { 13.0 } else { 0.0 };
+        e = e.child(icon.mt(top));
     }
     let id = item.id;
     let (fill, hover, press) = if selected {
@@ -199,10 +222,10 @@ fn nav_row<A: App>(
     };
     let mut e = e
         .child(labels)
-        .min_h(40.0)
+        .min_h(height)
         .mx(6.0)
         .mb(2.0)
-        .px(12.0)
+        .px(14.0)
         .radius(MENU_RADIUS);
     e = e
         .fill(s.tint(fill))
@@ -232,7 +255,6 @@ fn search_bar<A: App>(b: &Build<'_, A>) -> El {
         .placeholder("Search settings", s.dimmed())
         .single_line()
         .color(s.fg)
-        .autofocus()
         .grow(1.0)
         .shrink()
         .on_edit(|shell: &mut Shell<A>| shell.ui.edits.entry(UiState::SEARCH.into()).or_default())
@@ -244,10 +266,17 @@ fn search_bar<A: App>(b: &Build<'_, A>) -> El {
         .min_h(34.0)
         .px(9.0)
         .radius(BUTTON_RADIUS);
-    el().w_full()
-        .px(6.0)
-        .pb(6.0)
-        .child(e.w_full().fill(s.tint(0.1)).child(icon).child(field))
+    let mut e = e.w_full().fill(s.tint(0.1)).child(icon).child(field);
+    if !edit.text.is_empty() {
+        let clear = row().key("search-clear").role("button").label("Clear");
+        let clear = clear.child(symbolic("edit-clear-symbolic", 16.0, s.dimmed()));
+        e = e.child(clear.on_press(|shell: &mut Shell<A>, tx: &mut rune::Tx| {
+            shell.ui.edits.remove(UiState::SEARCH);
+            tx.focus(UiState::SEARCH, true);
+        }));
+    }
+    let e = s.field_ring(e, UiState::SEARCH);
+    el().w_full().px(6.0).pb(6.0).child(e)
 }
 
 /// The bar at the top of a window or pane, with the window buttons (`AdwHeaderBar`).
@@ -383,7 +412,8 @@ fn window_buttons<A: App>(b: &Build<'_, A>) -> Vec<El> {
             .size(34.0, 34.0)
             .radius(17.0)
             .center();
-        let e = e.hover(s.tint(0.05)).press(s.tint(0.15)).focusable(true);
+        // As in GTK, the keyboard has its own ways to do these.
+        let e = e.hover(s.tint(0.05)).press(s.tint(0.15));
         e.role("button").label(label.to_owned()).child(circle)
     };
     let (icon, label) = if b.maximized {
@@ -491,6 +521,8 @@ impl<A: App> Window<A> {
             b.edges = (!show_sidebar, true);
             let bar = HeaderBar {
                 title_widget: self.page.title_widget.take(),
+                buttons: self.page.window_buttons,
+                subtitle: self.page.subtitle.take(),
                 start: std::mem::take(&mut self.page.header_start),
                 end: std::mem::take(&mut self.page.header_end),
                 ..HeaderBar::new(self.page.title.clone())
@@ -557,7 +589,56 @@ fn toast<A: App>(b: &Build<'_, A>, message: &str) -> El {
         pill.max_w(b.width - 48.0)
             .box_shadow(shadow(2.0, 8.0, 2.0, Color::BLACK.alpha(0.13)));
     let lane = row()
-        .pin(None, Some(0.0), Some(24.0), Some(0.0))
+        .pin(Some(0.0), None, Some(0.0), Some(24.0))
         .justify_center();
     lane.child(pill.child(label.shrink()).child(close))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+    use crate::testing::Tester;
+
+    struct Demo;
+
+    impl App for Demo {
+        fn view(&self, _: &ViewCx) -> Window<Self> {
+            let row = ComboRow::new("paper", "Paper", [("a4", "A4"), ("a5", "A5")]);
+            let group = PreferencesGroup::new().row(row.selected("a4"));
+            Window::new(Page::new("Demo").group(group))
+        }
+    }
+
+    /// A toast is a pill near the bottom, not a bar along a side.
+    #[test]
+    fn toasts_are_at_the_bottom() {
+        let mut t = Tester::new(Demo, (600.0, 400.0));
+        t.act(|_, ev| ev.toast("Saved"));
+        let (x, y) = t.runtime().find("toast").expect("a toast");
+        assert_eq!((x.round(), y), (300.0, 400.0 - 24.0 - 23.0));
+        t.click("toast-close");
+        assert!(!t.has("toast"));
+    }
+
+    struct Bell(u32);
+
+    impl App for Bell {
+        fn view(&self, _: &ViewCx) -> Window<Self> {
+            let ring = Button::new("ring", "Ring").on_press(|b: &mut Bell, _| b.0 += 1);
+            Window::new(Page::content("Bell", ring))
+        }
+    }
+
+    #[test]
+    fn enter_and_space_press_buttons() {
+        let mut t = Tester::new(Bell(0), (600.0, 400.0));
+        for (n, key) in [rune::Key::Enter, rune::Key::Text(" ".into())]
+            .into_iter()
+            .enumerate()
+        {
+            t.act(|_, ev| ev.tx.focus("ring", true));
+            t.press(key);
+            assert_eq!(t.app().0, n as u32 + 1);
+        }
+    }
 }

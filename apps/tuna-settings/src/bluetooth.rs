@@ -52,15 +52,6 @@ fn known(device: &Object<'_>) -> bool {
     device.bool("Paired") || device.bool("Trusted")
 }
 
-fn icon(device: &Object<'_>) -> String {
-    match device.string("Icon").as_str() {
-        "" => "bluetooth-active-symbolic".into(),
-        // BlueZ has names the icon theme lacks.
-        "audio-headset" | "audio-headphones" => "audio-headphones-symbolic".into(),
-        icon => format!("{icon}-symbolic"),
-    }
-}
-
 /// What kind of device it is, for people.
 fn kind(device: &Object<'_>) -> &'static str {
     match device.string("Icon").as_str() {
@@ -167,12 +158,19 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let status = |icon: &str, title: &str, about: &str| {
         Page::status("Bluetooth", StatusPage::new(icon, title).description(about))
     };
+    let hardware = rfkill.is_some_and(|r| r.bool("BluetoothHardwareAirplaneMode"));
+    if !hardware && crate::network::grounded(&t.bus) {
+        let status = StatusPage::new("airplane-mode-symbolic", "Airplane Mode is On")
+            .description("Bluetooth is disabled when airplane mode is on")
+            .button(crate::network::airplane_off("bluetooth-airplane"));
+        return Page::status("Bluetooth", status).header_end(power(false).enabled(false));
+    }
     let Some(adapter) = adapter(&t.bus) else {
         // Some computers unplug the adapter while it is switched off.
         if rfkill
             .is_some_and(|r| r.bool("BluetoothAirplaneMode") && r.bool("BluetoothHasAirplaneMode"))
         {
-            return off(page);
+            return off();
         }
         return status(
             "bluetooth-hardware-disabled-symbolic",
@@ -180,7 +178,7 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             "Plug in a dongle to use Bluetooth",
         );
     };
-    if rfkill.is_some_and(|r| r.bool("BluetoothHardwareAirplaneMode")) {
+    if hardware {
         return status(
             "airplane-mode-symbolic",
             "Hardware Airplane Mode is On",
@@ -188,7 +186,7 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         );
     }
     if !adapter.bool("Powered") {
-        return off(page);
+        return off();
     }
     let row = |device: &Object<'_>| {
         let (path, set) = (device.path.to_owned(), known(device));
@@ -197,7 +195,7 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             (false, true) => "Disconnected",
             (false, false) => "Not Set Up",
         };
-        let row = ActionRow::new(path.clone(), device.string("Alias")).icon(icon(device));
+        let row = ActionRow::new(path.clone(), device.string("Alias"));
         let row = if t.bluetooth.busy.iter().any(|d| d == device.path) {
             row.suffix(Spinner::new(16.0))
         } else {
@@ -221,32 +219,35 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         list
     };
     let list = if devices.is_empty() {
-        list.description("Searching for devices…")
+        list.placeholder("Searching for devices…")
     } else {
         list
     };
     let name = adapter.string("Alias");
-    page.group(
-        PreferencesGroup::new().row(
-            SwitchRow::new("bluetooth-on", "Bluetooth")
-                .subtitle(format!(
-                    "Visible as “{name}” and available for Bluetooth file transfers"
-                ))
-                .active(true)
-                .on_toggle(|t: &mut Tuna, on, _| turn(t, on)),
-        ),
-    )
-    .group(list)
+    page.header_end(power(true))
+        .description(format!(
+            "Visible as “{name}” and available for Bluetooth file transfers. Transferred files \
+             are placed in the Downloads folder."
+        ))
+        .description_link("Downloads", |t: &mut Tuna, _| {
+            let folder = gio::glib::user_special_dir(gio::glib::UserDirectory::Downloads);
+            if let Some(folder) = folder {
+                let folder = folder.to_string_lossy().into_owned();
+                t.bus.run(vec!["gio".into(), "open".into(), folder]);
+            }
+        })
+        .group(list)
 }
 
-fn off(page: Page<Tuna>) -> Page<Tuna> {
-    page.group(
-        PreferencesGroup::new().row(
-            SwitchRow::new("bluetooth-on", "Bluetooth")
-                .subtitle("Turn on to connect devices and receive file transfers")
-                .on_toggle(|t: &mut Tuna, on, _| turn(t, on)),
-        ),
-    )
+/// The switch in the header bar.
+fn power(on: bool) -> Switch<Tuna> {
+    Switch::new("bluetooth-on", "Bluetooth", on).on_toggle(|t: &mut Tuna, on, _| turn(t, on))
+}
+
+fn off() -> Page<Tuna> {
+    let status = StatusPage::new("bluetooth-active-symbolic", "Bluetooth Turned Off");
+    let about = "Turn on to connect devices and receive file transfers";
+    Page::status("Bluetooth", status.description(about)).header_end(power(false))
 }
 
 /// The open device's dialog.

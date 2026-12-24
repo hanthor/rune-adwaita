@@ -18,7 +18,7 @@ use gio::glib::{self, Variant, prelude::*};
 type Props = HashMap<String, Variant>;
 type Interfaces = HashMap<String, Props>;
 
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+pub const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 const TIMEOUT: i32 = 60_000;
 
@@ -119,6 +119,12 @@ pub const HOSTNAME: Service = Service {
     side: Side::System,
     objects: Objects::Idle("/org/freedesktop/hostname1", "org.freedesktop.hostname1"),
 };
+/// The shell.
+pub const SHELL: Service = Service {
+    name: "org.gnome.Shell",
+    side: Side::Session,
+    objects: Objects::Idle("/org/gnome/Shell", "org.gnome.Shell"),
+};
 pub const LOCALE: Service = Service {
     name: "org.freedesktop.locale1",
     side: Side::System,
@@ -128,6 +134,52 @@ pub const TIMEDATE: Service = Service {
     name: "org.freedesktop.timedate1",
     side: Side::System,
     objects: Objects::Idle("/org/freedesktop/timedate1", "org.freedesktop.timedate1"),
+};
+/// Whether this computer can sleep and turn off.
+pub const LOGIN: Service = Service {
+    name: "org.freedesktop.login1",
+    side: Side::System,
+    objects: Objects::One("/org/freedesktop/login1", "org.freedesktop.login1.Manager"),
+};
+/// Whether a screen can be dimmed.
+pub const BRIGHTNESS: Service = Service {
+    name: "org.gnome.Shell.Brightness",
+    side: Side::Session,
+    objects: Objects::One("/org/gnome/Shell/Brightness", "org.gnome.Shell.Brightness"),
+};
+/// The light sensor.
+pub const SENSORS: Service = Service {
+    name: "net.hadess.SensorProxy",
+    side: Side::System,
+    objects: Objects::One("/net/hadess/SensorProxy", "net.hadess.SensorProxy"),
+};
+pub const HOUSEKEEPING: Service = Service {
+    name: "org.gnome.SettingsDaemon.Housekeeping",
+    side: Side::Session,
+    objects: Objects::One(
+        "/org/gnome/SettingsDaemon/Housekeeping",
+        "org.gnome.SettingsDaemon.Housekeeping",
+    ),
+};
+pub const USB_PROTECTION: Service = Service {
+    name: "org.gnome.SettingsDaemon.UsbProtection",
+    side: Side::Session,
+    objects: Objects::One(
+        "/org/gnome/SettingsDaemon/UsbProtection",
+        "org.gnome.SettingsDaemon.UsbProtection",
+    ),
+};
+/// Collects reports of crashes.
+pub const PROBLEMS: Service = Service {
+    name: "org.freedesktop.problems.daemon",
+    side: Side::System,
+    objects: Objects::One("/org/freedesktop/problems", "org.freedesktop.problems"),
+};
+/// The screen reader.
+pub const ORCA: Service = Service {
+    name: "org.gnome.Orca1.Service",
+    side: Side::Session,
+    objects: Objects::One("/org/gnome/Orca1/Service", "org.gnome.Orca1.Service"),
 };
 /// What sandboxed apps may do.
 pub const PERMISSIONS: Service = Service {
@@ -146,6 +198,61 @@ pub const ACCOUNTS: Service = Service {
         "org.freedesktop.Accounts",
         &[("ListCachedUsers", "org.freedesktop.Accounts.User")],
     ),
+};
+
+/// Devices and profiles, from colord.
+pub const COLORD: Service = Service {
+    name: "org.freedesktop.ColorManager",
+    side: Side::System,
+    objects: Objects::Listed(
+        "/org/freedesktop/ColorManager",
+        "org.freedesktop.ColorManager",
+        &[
+            ("GetDevices", "org.freedesktop.ColorManager.Device"),
+            ("GetProfiles", "org.freedesktop.ColorManager.Profile"),
+        ],
+    ),
+};
+pub const GOA: Service = Service {
+    name: "org.gnome.OnlineAccounts",
+    side: Side::Session,
+    objects: Objects::Managed("/org/gnome/OnlineAccounts"),
+};
+/// Which services are shared on which networks, from gnome-settings-daemon.
+pub const SHARING: Service = Service {
+    name: "org.gnome.SettingsDaemon.Sharing",
+    side: Side::Session,
+    objects: Objects::One(
+        "/org/gnome/SettingsDaemon/Sharing",
+        "org.gnome.SettingsDaemon.Sharing",
+    ),
+};
+/// Changes CUPS's printers, with the user's permission. It is only called.
+pub const CUPS: Service = Service {
+    name: "org.opensuse.CupsPkHelper.Mechanism",
+    side: Side::System,
+    objects: Objects::Idle("/", "org.opensuse.CupsPkHelper.Mechanism"),
+};
+
+pub const MODEMS: Service = Service {
+    name: "org.freedesktop.ModemManager1",
+    side: Side::System,
+    objects: Objects::Managed("/org/freedesktop/ModemManager1"),
+};
+/// Thunderbolt.
+pub const BOLT: Service = Service {
+    name: "org.freedesktop.bolt",
+    side: Side::System,
+    objects: Objects::Listed(
+        crate::hardware::BOLT_ROOT,
+        crate::hardware::BOLT_MANAGER,
+        &[("ListDevices", crate::hardware::BOLT_DEVICE)],
+    ),
+};
+pub const FWUPD: Service = Service {
+    name: "org.freedesktop.fwupd",
+    side: Side::System,
+    objects: Objects::Idle("/", crate::hardware::FIRMWARE),
 };
 
 const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
@@ -398,7 +505,6 @@ impl Bus {
     }
 
     /// Whether the service runs.
-    #[cfg(test)]
     pub fn runs(&self, service: Service) -> bool {
         self.services
             .get(service.name)
@@ -597,7 +703,12 @@ fn send(call: Call, handle: Handle<Tuna>, then: Then) {
         call.args.as_ref(),
         None,
         gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-        TIMEOUT,
+        // A modem looks for networks for minutes.
+        if call.method == "Scan" {
+            5 * TIMEOUT
+        } else {
+            TIMEOUT
+        },
         gio::Cancellable::NONE,
         move |result| answer(result.map_err(|e| e.message().to_owned())),
     );

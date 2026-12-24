@@ -11,20 +11,30 @@ use std::sync::RwLock;
 use rune::image::{ImageLimits, raster_rgba_contain, svg_rgba, themed_icon_rgba};
 use rune::{Color, El, Icon, IconSource, OwnedIcon, Pixels, el, icon};
 
-const CONTEXTS: [&str; 9] = [
+const CONTEXTS: [&str; 10] = [
     "actions",
     "apps",
     "categories",
     "devices",
     "emotes",
     "legacy",
+    "mimetypes",
     "places",
     "status",
     "ui",
 ];
 
 /// Drawn for this library, for systems without an icon theme.
-static FALLBACKS: [Icon; 12] = [
+static FALLBACKS: [Icon; 14] = [
+    glyph(
+        "adw-expander-arrow-symbolic",
+        r#"<path d="M3 5.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
+    // GTK apps get this one from inside libadwaita, so no theme has it.
+    glyph(
+        "adw-external-link-symbolic",
+        r#"<path d="M7 3H3v10h10V9M9.5 2.5h4v4M13 3L7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
     glyph(
         "window-close-symbolic",
         r#"<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
@@ -90,25 +100,26 @@ thread_local! {
 /// Folders added by [`add_search_path`]. Shared, as Rune may draw on another thread.
 static EXTRA: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
+/// Icons added by [`add`].
+static OWN: RwLock<Vec<(&'static str, &'static str)>> = RwLock::new(Vec::new());
+
+/// Adds icons that are part of the app itself, as names with their SVG. They come before the
+/// themes, so that an app looks the same everywhere.
+///
+/// ```
+/// adw::icon::add([("my-app-symbolic", r#"<svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg>"#)]);
+/// ```
+pub fn add(icons: impl IntoIterator<Item = (&'static str, &'static str)>) {
+    OWN.write().unwrap_or_else(|e| e.into_inner()).extend(icons);
+    CACHE.with_borrow_mut(HashMap::clear);
+}
+
 /// Also looks for `name.svg` files in `dir`, before the themes. For an app's own icons.
 pub fn add_search_path(dir: impl Into<PathBuf>) {
     EXTRA
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .push(dir.into());
-    CACHE.with_borrow_mut(HashMap::clear);
-}
-
-/// Icons added by [`bundle`].
-static BUNDLED: RwLock<Vec<(&str, &str)>> = RwLock::new(Vec::new());
-
-/// Adds icons that come with the program: names and the text of their SVG files, as from
-/// `include_str!`. They go before the themes'. Call it before anything is drawn.
-pub fn bundle(icons: impl IntoIterator<Item = (&'static str, &'static str)>) {
-    BUNDLED
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .extend(icons);
     CACHE.with_borrow_mut(HashMap::clear);
 }
 
@@ -134,24 +145,26 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
             .flat_map(|d| names.map(|name| d.join(format!("{name}.svg"))));
         files.find(|p| !name.contains('/') && p.is_file())
     };
-    let read = |path: PathBuf| std::fs::read_to_string(path).ok();
-    let bundled = || {
-        let icons = BUNDLED.read().unwrap_or_else(|e| e.into_inner());
-        let found = icons.iter().find(|(own, _)| *own == name);
-        found.map(|(_, svg)| (*svg).to_owned())
-    };
-    let found = own
-        .and_then(read)
-        .or_else(bundled)
-        .or_else(|| find(name, &data_dirs()).and_then(read))
-        .and_then(|svg| parse(name, &svg, weight))
-        .map(IconSource::from)
-        .or_else(|| {
-            FALLBACKS
-                .iter()
-                .find(|i| i.name == name)
-                .map(IconSource::from)
-        });
+    let built_in = OWN.read().unwrap_or_else(|e| e.into_inner());
+    let built_in = built_in
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, svg)| *svg);
+    let found = built_in
+        .and_then(|svg| parse(name, svg, weight))
+        .map(IconSource::from);
+    let found = found.or_else(|| {
+        own.or_else(|| find(name, &data_dirs()))
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|svg| parse(name, &svg, weight))
+            .map(IconSource::from)
+    });
+    let found = found.or_else(|| {
+        FALLBACKS
+            .iter()
+            .find(|i| i.name == name)
+            .map(IconSource::from)
+    });
     CACHE.with_borrow_mut(|c| c.insert(key, found.clone()));
     found
 }
@@ -187,7 +200,7 @@ pub fn picture(name: &str, points: u32, scale: u32, color: Color) -> Option<Pixe
     if symbolic {
         let hex = color.hex();
         let rgb = u32::from_str_radix(hex.get(1..7).unwrap_or_default(), 16).unwrap_or(0);
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel[..3].copy_from_slice(&rgb.to_be_bytes()[1..]);
         }
     }
@@ -397,7 +410,7 @@ mod tests {
     fn bundled_icons_are_found() {
         const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg>"#;
         assert!(lookup("adw-test-bundled-symbolic").is_none());
-        bundle([("adw-test-bundled-symbolic", SVG)]);
+        add([("adw-test-bundled-symbolic", SVG)]);
         assert!(lookup("adw-test-bundled-symbolic").is_some());
     }
 

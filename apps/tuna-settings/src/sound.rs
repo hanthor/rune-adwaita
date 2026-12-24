@@ -8,11 +8,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
+use adw::{Build, Row};
+use rune::{El, text};
 use serde_json::{Value, json};
 
 use crate::Tuna;
 use crate::keys::{audio_devices, sound as keys};
-use crate::panels::{id, switch};
 
 /// What the panel remembers between frames.
 #[derive(Default)]
@@ -22,6 +23,8 @@ pub struct State {
     monitor: Option<Monitor>,
     /// Shows the speakers to test.
     testing: bool,
+    /// Listen to how loud what is on the page is right now.
+    meters: Vec<Meter>,
 }
 
 /// Which way sound goes.
@@ -127,6 +130,9 @@ impl Volume {
         }
     }
 }
+
+/// A way a sound card can be used: its index, name, and whether it is in use.
+type Profile = (u64, String, bool);
 
 impl Graph {
     /// Takes what `pw-dump` says has changed.
@@ -320,7 +326,7 @@ impl Graph {
         let of_class = self
             .objects
             .iter()
-            .filter(|(_, o)| prop(o, "media.class") == class);
+            .filter(|(_, o)| prop(o, "media.class") == class && prop(o, "node.name") != METER);
         let mut all: Vec<_> = of_class
             .map(|(id, o)| {
                 let app = ["application.name", "node.description", "node.name"].map(|n| prop(o, n));
@@ -335,7 +341,7 @@ impl Graph {
     }
 
     /// The ways the device of a node can be used: number, name, and whether it is in use.
-    fn profiles(&self, node: u64) -> Option<(u64, Vec<(u64, String, bool)>)> {
+    fn profiles(&self, node: u64) -> Option<(u64, Vec<Profile>)> {
         let (device, _) = self.device(node)?;
         let now = self
             .params(device, "Profile")
@@ -364,6 +370,127 @@ impl Graph {
             .into_iter()
             .flatten();
         map.filter_map(|c| c.as_str().map(str::to_owned)).collect()
+    }
+}
+
+/// How loud a node is right now, measured by recording it.
+struct Meter {
+    node: u64,
+    level: f32,
+    child: Child,
+}
+
+impl Drop for Meter {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// What the recordings of meters are called, to leave them out.
+const METER: &str = "tuna-settings-meter";
+
+impl Meter {
+    /// `sink` is whether the node takes sound rather than gives it.
+    fn start(node: u64, sink: bool, handle: Handle<Tuna>) -> Option<Self> {
+        let props = json!({
+            "node.name": METER,
+            "stream.monitor": true,
+            "stream.capture.sink": sink,
+            "stream.dont-remix": false,
+        });
+        let mut command = Command::new("pw-record");
+        command.args(["-P", &props.to_string(), "--target", &node.to_string()]);
+        command.args(["--rate", "8000", "--channels", "1", "--format", "f32"]);
+        command.args(["--latency", "50ms", "-"]);
+        command.stdin(Stdio::null()).stdout(Stdio::piped());
+        let mut child = command.stderr(Stdio::null()).spawn().ok()?;
+        let mut output = child.stdout.take()?;
+        std::thread::spawn(move || {
+            // 100 ms at a time.
+            let (mut part, mut shown) = ([0; 3200], 0.0);
+            while std::io::Read::read_exact(&mut output, &mut part).is_ok() {
+                let samples = part.as_chunks().0.iter().map(|c| f32::from_le_bytes(*c));
+                let level = samples.map(f32::abs).filter(|l| l.is_finite());
+                let level = level.fold(0.0, f32::max).min(1.0);
+                // Silence needs no new pictures.
+                if (level - shown).abs() < 0.01 {
+                    continue;
+                }
+                shown = level;
+                handle.update(move |t, _| {
+                    for meter in t.sound.meters.iter_mut().filter(|m| m.node == node) {
+                        meter.level = level;
+                    }
+                });
+            }
+        });
+        Some(Self {
+            node,
+            level: 0.0,
+            child,
+        })
+    }
+}
+
+/// Measures what is on the open page, and nothing else.
+fn listen(t: &mut Tuna) {
+    if t.sound.monitor.is_none() {
+        return;
+    }
+    let graph = &t.sound.graph;
+    let wanted: Vec<(u64, bool)> = if t.panel.id == "volume-levels" {
+        let all = [(OUTPUTS, false), (INPUTS, true)];
+        let ids =
+            all.map(|(class, sink)| graph.streams(class).into_iter().map(move |s| (s.0, sink)));
+        ids.into_iter().flatten().collect()
+    } else {
+        let both = [(Way::Output, true), (Way::Input, false)];
+        both.into_iter()
+            .filter_map(|(way, sink)| Some((graph.in_use(way)?, sink)))
+            .collect()
+    };
+    t.sound
+        .meters
+        .retain(|m| wanted.iter().any(|(node, _)| *node == m.node));
+    for (node, sink) in wanted {
+        if t.sound.meters.iter().any(|m| m.node == node) {
+            continue;
+        }
+        if let Some(handle) = t.bus.handle() {
+            t.sound.meters.extend(Meter::start(node, sink, handle));
+        }
+    }
+}
+
+const OUTPUTS: &str = "Stream/Output/Audio";
+const INPUTS: &str = "Stream/Input/Audio";
+
+/// Shows how loud something is.
+struct Level {
+    now: f32,
+    width: f32,
+}
+
+impl Level {
+    fn of(t: &Tuna, node: u64, width: f32) -> Self {
+        let meter = t.sound.meters.iter().find(|m| m.node == node);
+        let now = meter.map_or(0.0, |m| m.level);
+        Self { now, width }
+    }
+}
+
+impl Widget<Tuna> for Level {
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let s = b.style;
+        let bar = rune::el().size(self.width, 8.0).radius(4.0);
+        let full = rune::el()
+            .size(self.width * self.now.clamp(0.0, 1.0), 8.0)
+            .radius(4.0)
+            .fill(s.accent_bg);
+        bar.fill(s.fg.alpha(0.15 * s.fg.a))
+            .child(full)
+            .a11y_hidden()
     }
 }
 
@@ -415,7 +542,10 @@ impl Monitor {
                 let batches = reader
                     .map(|r| serde_json::Deserializer::from_reader(r).into_iter::<Vec<Value>>());
                 for batch in batches.into_iter().flatten().map_while(Result::ok) {
-                    handle.update(move |t, _| t.sound.graph.apply(batch));
+                    handle.update(move |t, _| {
+                        t.sound.graph.apply(batch);
+                        listen(t);
+                    });
                 }
                 let mut watch = watch.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(mut child) = watch.child.take() {
@@ -440,6 +570,7 @@ pub fn enter(t: &mut Tuna) {
 
 pub fn leave(t: &mut Tuna) {
     t.sound.monitor = None;
+    t.sound.meters.clear();
     t.sound.testing = false;
 }
 
@@ -480,51 +611,131 @@ fn select(t: &mut Tuna, port: &Port) {
     ]);
 }
 
-/// A slider for how loud a node is, with a button that silences it.
-fn volume_rows(
-    t: &Tuna,
-    group: PreferencesGroup<Tuna>,
-    key: &str,
-    title: &str,
-    subtitle: &str,
-    node: u64,
-) -> PreferencesGroup<Tuna> {
-    let Some(volume) = t.sound.graph.volume(node) else {
-        return group;
-    };
-    let louder = t.settings.bool(keys::LOUDER);
+/// A label with a slider beside it, and what is around that.
+struct VolumeRow {
+    key: String,
+    title: String,
+    /// An app's icon.
+    icon: Option<String>,
+    /// Text as wide as the widest title, so that sliders line up.
+    widest: &'static str,
+    before: Option<Button<Tuna>>,
+    slider: Slider<Tuna>,
+    after: Option<Level>,
+}
+
+impl Row<Tuna> for VolumeRow {
+    fn info(&self) -> adw::RowInfo {
+        adw::RowInfo {
+            key: self.key.clone(),
+            title: self.title.clone(),
+            subtitle: None,
+            visible: true,
+        }
+    }
+
+    fn build(self: Box<Self>, b: &mut Build<'_, Tuna>) -> El {
+        let s = b.style;
+        let words = |t: String| text(t).font(s.body()).color(s.fg).a11y_hidden();
+        let label = rune::col()
+            .child(words(self.title.clone()).truncate())
+            .child(words(self.widest.into()).h(0.0).opacity(0.0));
+        let mut control = rune::row().grow(1.0).shrink().min_w(0.0).items_center();
+        if let Some(button) = self.before {
+            control = control.gap(6.0).child(Box::new(button).build(b));
+        }
+        let slider = Box::new(self.slider).build(b);
+        control = control.child(rune::el().grow(1.0).shrink().min_w(0.0).child(slider));
+        let mut e = rune::row()
+            .key(self.key)
+            .role("group")
+            .label(self.title)
+            .w_full()
+            .items_center()
+            .gap(12.0)
+            .px(14.0)
+            .py(14.0);
+        if let Some(icon) = self.icon {
+            e = e.child(Box::new(Image::new(icon).size(32.0)).build(b).mr(-6.0));
+        }
+        e = e.child(label).child(control);
+        match self.after {
+            Some(level) => e.child(Box::new(level).build(b)),
+            None => e,
+        }
+    }
+}
+
+/// How loud a node is, with a button that silences it.
+fn volume_row(t: &Tuna, key: &str, title: &str, node: u64, input: bool) -> Option<VolumeRow> {
+    let volume = t.sound.graph.volume(node)?;
+    let louder = t.settings.bool(keys::LOUDER) && !input;
     let most = if louder { 150.0 } else { 100.0 };
     let level = (volume.level() * 100.0).round();
     let muted = volume.muted;
-    let icon = match level {
-        _ if muted => "audio-volume-muted-symbolic",
-        l if l <= 0.0 => "audio-volume-muted-symbolic",
-        l if l < 34.0 => "audio-volume-low-symbolic",
-        l if l < 67.0 => "audio-volume-medium-symbolic",
-        _ => "audio-volume-high-symbolic",
+    let kind = if input {
+        "microphone-sensitivity"
+    } else {
+        "audio-volume"
     };
+    let amount = match level {
+        l if muted || l <= 0.0 => "muted",
+        l if l <= 33.0 => "low",
+        l if l <= 66.0 => "medium",
+        _ => "high",
+    };
+    let label = if muted { "Unmute" } else { "Mute" };
     let mute = Button::icon(
         format!("{key}-mute"),
-        icon,
-        if muted { "Unmute" } else { "Mute" },
+        format!("{kind}-{amount}-symbolic"),
+        label,
     )
-    .style(ButtonStyle::Flat)
     .on_press(move |t: &mut Tuna, _| change(t, node, |v, _| v.muted = !v.muted));
-    group.row(
-        SliderRow::new(format!("{key}-volume"), title, 0.0, most)
-            .subtitle(subtitle)
-            .value(level.min(most))
-            .step(1.0)
-            .suffix(mute)
-            .on_change(move |t: &mut Tuna, value, _| {
-                change(t, node, |v, balance| {
-                    v.set(value / 100.0, balance);
-                    // Moving it means wanting to hear it.
-                    v.muted = v.muted && value <= 0.0;
-                });
-            }),
-    )
+    let shown = if muted { 0.0 } else { level.min(most) };
+    let slider = Slider::new(format!("{key}-volume"), title, shown, (0.0, most))
+        .step(1.0)
+        .on_change(move |t: &mut Tuna, value, _| {
+            change(t, node, |v, balance| {
+                v.set(value / 100.0, balance);
+                // Moving it means wanting to hear it.
+                v.muted = v.muted && value <= 0.0;
+            });
+        });
+    Some(VolumeRow {
+        key: format!("{key}-volume-row"),
+        title: title.into(),
+        icon: None,
+        widest: "",
+        before: Some(mute),
+        slider: if louder {
+            slider.mark(100.0, "")
+        } else {
+            slider
+        },
+        after: None,
+    })
 }
+
+/// The icon theme's picture of a device.
+fn device_icon(graph: &Graph, node: u64, way: Way) -> String {
+    let named = graph
+        .objects
+        .get(&node)
+        .map(|o| prop(o, "device.icon-name"));
+    let card = graph.device(node).and_then(|(d, _)| graph.objects.get(&d));
+    let named = named
+        .filter(|n| !n.is_empty())
+        .or(card.map(|c| prop(c, "device.icon-name")));
+    match named.filter(|n| !n.is_empty()) {
+        // Names of cards, such as audio-card-pci, that only fall back to a picture.
+        Some(name) if name.starts_with("audio-card") => "audio-card-symbolic".into(),
+        Some(name) => format!("{}-symbolic", name.trim_end_matches("-symbolic")),
+        None if way == Way::Input => "audio-input-microphone-symbolic".into(),
+        None => "audio-card-symbolic".into(),
+    }
+}
+
+const WIDEST: &str = "Output Volume";
 
 fn way_group(t: &Tuna, way: Way) -> PreferencesGroup<Tuna> {
     let graph = &t.sound.graph;
@@ -534,20 +745,15 @@ fn way_group(t: &Tuna, way: Way) -> PreferencesGroup<Tuna> {
         "input"
     };
     let group = PreferencesGroup::new().title(way.name());
+    let title = format!("{} Device", way.name());
     let ports = graph.ports(way);
     if ports.is_empty() {
-        return group.row(
-            ActionRow::new(format!("{key}-none"), format!("No {} Devices", way.name())).subtitle(
-                if graph.objects.is_empty() {
-                    "The sound service isn’t running"
-                } else {
-                    ""
-                },
-            ),
-        );
+        let none = format!("No {} Devices", way.name());
+        return group.row(ActionRow::new(format!("{key}-none"), title).value(none));
     }
-    let title = format!("{} Device", way.name());
-    let choices = ports.iter().map(|p| Choice::new(p.id(), p.name.clone()));
+    let choices = ports
+        .iter()
+        .map(|p| Choice::new(p.id(), p.name.clone()).icon(device_icon(graph, p.node, way)));
     let now = ports.iter().find(|p| p.selected);
     let row = ComboRow::new(format!("{key}-device"), title, choices)
         .selected(now.map(Port::id).unwrap_or_default())
@@ -560,6 +766,14 @@ fn way_group(t: &Tuna, way: Way) -> PreferencesGroup<Tuna> {
     let Some(node) = graph.in_use(way) else {
         return group;
     };
+    let mut suffix = hbox(24.0).child(Level::of(t, node, 40.0));
+    if way == Way::Output {
+        suffix = suffix.child(
+            Button::new("test-speakers", "Test…")
+                .on_press(|t: &mut Tuna, _| t.sound.testing = true),
+        );
+    }
+    let group = group.suffix(suffix);
     let group = match graph.profiles(node) {
         Some((device, all)) if all.len() > 1 => {
             let now = all.iter().find(|p| p.2).map(|p| p.0.to_string());
@@ -582,64 +796,60 @@ fn way_group(t: &Tuna, way: Way) -> PreferencesGroup<Tuna> {
         _ => group,
     };
     let title = format!("{} Volume", way.name());
-    let group = volume_rows(t, group, key, &title, "", node);
+    let volume = volume_row(t, key, &title, node, way == Way::Input);
+    let group = group.rows(volume.map(|row| VolumeRow {
+        widest: WIDEST,
+        ..row
+    }));
     if way == Way::Input {
         return group;
     }
     let volume = graph.volume(node).filter(|v| v.channels.len() > 1);
-    let balance = volume.map(|v| {
+    group.rows(volume.map(|v| {
         let kept = graph.balances.get(&node).copied();
         let now = if v.level() > 0.0 {
             v.balance()
         } else {
             kept.unwrap_or(0.0)
         };
-        SliderRow::new("balance", "Balance", -100.0, 100.0)
-            .value((now * 100.0).round())
-            .step(5.0)
-            .ends("Left", "Right")
+        let slider = Slider::new("balance", "Balance", (now * 100.0).round(), (-100.0, 100.0))
+            .step(2.0)
+            .mark(0.0, "")
+            .unfilled()
             .on_change(move |t: &mut Tuna, value, _| {
                 change(t, node, |v, _| v.set(v.level(), value / 100.0));
-            })
-    });
-    let group = match balance {
-        Some(row) => group.row(row),
-        None => group,
-    };
-    group
-        .row(
-            NavigationRow::new("test-speakers", "Test Speakers")
-                .on_activated(|t: &mut Tuna, _| t.sound.testing = true),
-        )
-        .row(
-            switch(t, keys::LOUDER, "Overamplification")
-                .subtitle("Allow volumes above 100 %, with less quality"),
-        )
+            });
+        VolumeRow {
+            key: "balance-row".into(),
+            title: "Balance".into(),
+            icon: None,
+            widest: WIDEST,
+            before: None,
+            slider,
+            after: None,
+        }
+    }))
 }
 
 pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
-    let go = |id: &'static str, title: &str, about: &str| {
+    let go = |id: &'static str, title: &str| {
         NavigationRow::new(format!("open-{id}"), title)
-            .subtitle(about)
             .on_activated(move |t: &mut Tuna, ev| t.open(id, ev))
     };
     page.group(way_group(t, Way::Output))
         .group(way_group(t, Way::Input))
         .group(
             group_named("Sounds")
-                .row(go("volume-levels", "Volume Levels", "How loud each app is"))
+                .row(go("volume-levels", "Volume Levels"))
                 .row(
-                    go("alert-sound", "Alert Sound", "")
+                    go("alert-sound", "Alert Sound")
                         .value(alert_name(t))
                         .visible(t.settings.has(keys::EVENTS)),
                 )
                 .row(
-                    go(
-                        "sound-menu",
-                        "Devices in Quick Settings",
-                        "Hide and rename them",
-                    )
-                    .visible(t.settings.has(audio_devices::HIDDEN)),
+                    go("sound-menu", "Devices in Quick Settings")
+                        .subtitle("Hide and rename them")
+                        .visible(t.settings.has(audio_devices::HIDDEN)),
                 ),
         )
 }
@@ -650,18 +860,44 @@ fn group_named(title: &str) -> PreferencesGroup<Tuna> {
 
 pub fn levels(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let graph = &t.sound.graph;
-    let all = graph.streams("Stream/Output/Audio");
-    if all.is_empty() {
-        let status = StatusPage::new("audio-volume-high-symbolic", "Nothing Is Playing")
-            .description("Apps are listed here while they play sound.");
+    let group = |title: &str, class: &str, input: bool| {
+        let rows = graph
+            .streams(class)
+            .into_iter()
+            .filter_map(|(node, app, media)| {
+                let title = if media.is_empty() {
+                    app
+                } else {
+                    format!("{app}: {media}")
+                };
+                let object = graph.objects.get(&node)?;
+                let icon = [
+                    "application.icon-name",
+                    "window.icon-name",
+                    "application.id",
+                ];
+                let icon = icon
+                    .map(|n| prop(object, n))
+                    .into_iter()
+                    .find(|n| !n.is_empty());
+                let row = volume_row(t, &format!("stream{node}"), &title, node, input)?;
+                Some(VolumeRow {
+                    icon: Some(icon.unwrap_or("application-x-executable").to_owned()),
+                    after: Some(Level::of(t, node, 32.0)),
+                    ..row
+                })
+            });
+        group_named(title).rows(rows)
+    };
+    if [OUTPUTS, INPUTS]
+        .iter()
+        .all(|c| graph.streams(c).is_empty())
+    {
+        let status = StatusPage::new("org.gnome.Settings-sound-symbolic", "No Sound Playing");
         return Page::status("Volume Levels", status);
     }
-    page.group(
-        all.iter()
-            .fold(PreferencesGroup::new(), |group, (node, app, media)| {
-                volume_rows(t, group, &format!("stream{node}"), app, media, *node)
-            }),
-    )
+    page.group(group("Outputs", OUTPUTS, false))
+        .group(group("Inputs", INPUTS, true))
 }
 
 /// Hides and renames outputs in Tuna's quick settings.
@@ -796,7 +1032,7 @@ fn alert_name(t: &Tuna) -> String {
     let custom = t.settings.string(keys::THEME) == CUSTOM;
     let chosen = custom.then(alert).flatten();
     let known = ALERTS.iter().find(|(id, _)| Some(*id) == chosen.as_deref());
-    known.map_or_else(|| "Default".into(), |(_, name)| (*name).into())
+    known.map_or_else(|| "Unknown".into(), |(_, name)| (*name).into())
 }
 
 /// Writes the theme with only this sound, on top of `under`.
@@ -838,15 +1074,7 @@ pub fn alerts(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 ]);
             })
     });
-    let bell = crate::keys::wm_preferences::AUDIBLE_BELL;
     page.group(PreferencesGroup::new().row(none).rows(rows))
-        .group(
-            PreferencesGroup::new().row(
-                SwitchRow::new(id(bell), "System Bell")
-                    .subtitle("Lets apps beep")
-                    .bind(&t.settings, bell),
-            ),
-        )
 }
 
 #[cfg(test)]

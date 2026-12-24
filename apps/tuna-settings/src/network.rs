@@ -8,8 +8,8 @@ use gio::glib::{Variant, prelude::*};
 use crate::Tuna;
 use crate::bus::{Answer, Bus, Call, NETWORK, Object, PROFILE, RFKILL, path};
 
-const MANAGER: &str = "org.freedesktop.NetworkManager";
-const ROOT: &str = "/org/freedesktop/NetworkManager";
+pub const MANAGER: &str = "org.freedesktop.NetworkManager";
+pub const ROOT: &str = "/org/freedesktop/NetworkManager";
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const WIRED: &str = "org.freedesktop.NetworkManager.Device.Wired";
@@ -26,7 +26,7 @@ const WIFI: u32 = 2;
 const UNAVAILABLE: u32 = 20;
 const ACTIVATED: u32 = 100;
 
-type Sections = HashMap<String, HashMap<String, Variant>>;
+pub type Sections = HashMap<String, HashMap<String, Variant>>;
 
 /// What the panels remember between frames.
 #[derive(Default)]
@@ -37,6 +37,8 @@ pub struct State {
     hotspot: Option<Hotspot>,
     /// The saved connection whose details are open.
     open: Option<Editor>,
+    /// The network whose code is shown, for another device to join with.
+    share: Option<Share>,
     question: Option<Question>,
 }
 
@@ -48,6 +50,14 @@ impl State {
         ip4.method = "manual".into();
         ip4.address = address.into();
     }
+}
+
+/// What another device has to know to join.
+struct Share {
+    name: String,
+    /// What is in the code.
+    code: String,
+    password: String,
 }
 
 enum Question {
@@ -178,20 +188,45 @@ struct Network<'a> {
     saved: Option<Object<'a>>,
 }
 
-fn manager(bus: &Bus) -> Option<Object<'_>> {
+pub fn manager(bus: &Bus) -> Option<Object<'_>> {
     bus.object(NETWORK, ROOT, MANAGER)
 }
 
-fn devices(bus: &Bus, kind: u32) -> impl Iterator<Item = Object<'_>> {
+pub fn devices(bus: &Bus, kind: u32) -> impl Iterator<Item = Object<'_>> {
     bus.objects(NETWORK, DEVICE)
         .filter(move |d| d.uint("DeviceType") == kind)
 }
 
-fn saved(bus: &Bus) -> impl Iterator<Item = Object<'_>> {
+pub fn saved(bus: &Bus) -> impl Iterator<Item = Object<'_>> {
     bus.objects(NETWORK, PROFILE)
 }
 
 /// The active connection made from a saved one.
+/// Whether airplane mode is on.
+pub fn grounded(bus: &Bus) -> bool {
+    let airplane = bus.objects(RFKILL, AIRPLANE).next();
+    airplane.is_some_and(|r| r.bool("AirplaneMode") || r.bool("HardwareAirplaneMode"))
+}
+
+/// The button of pages that can't do anything in airplane mode.
+pub fn airplane_off(key: &str) -> Button<Tuna> {
+    Button::new(key, "Turn Off Airplane Mode")
+        .pill()
+        .style(ButtonStyle::Suggested)
+        .on_press(|t: &mut Tuna, _| {
+            let Some(at) = t.bus.objects(RFKILL, AIRPLANE).next() else {
+                return;
+            };
+            let call = Call::set(RFKILL, at.path, AIRPLANE, "AirplaneMode", false);
+            t.bus.tell(call, "Couldn’t switch airplane mode");
+        })
+}
+
+/// Whether a saved connection is in use.
+pub fn is_active(bus: &Bus, saved: &str) -> bool {
+    active(bus, saved).is_some()
+}
+
 fn active<'a>(bus: &'a Bus, saved: &str) -> Option<Object<'a>> {
     bus.objects(NETWORK, ACTIVE)
         .find(|a| a.link("Connection").as_deref() == Some(saved))
@@ -289,21 +324,32 @@ fn manage(method: &'static str) -> Call {
     Call::new(NETWORK, ROOT, MANAGER, method)
 }
 
-fn activate(bus: &Bus, connection: &str, device: &str) {
+pub fn activate(bus: &Bus, connection: &str, device: &str) {
     let args = (path(connection), path(device), path("/"));
     bus.tell(manage("ActivateConnection").args(args), "Couldn’t connect");
 }
 
-fn deactivate(bus: &Bus, connection: &str) {
+pub fn deactivate(bus: &Bus, connection: &str) {
     if let Some(active) = active(bus, connection) {
         let call = manage("DeactivateConnection").args((path(active.path),));
         bus.tell(call, "Couldn’t disconnect");
     }
 }
 
-fn add(bus: &Bus, sections: Sections, device: &str, point: Option<&str>, problem: &'static str) {
+pub fn add(
+    bus: &Bus,
+    sections: Sections,
+    device: &str,
+    point: Option<&str>,
+    problem: &'static str,
+) {
     let args = (sections, path(device), path(point.unwrap_or("/")));
     bus.tell(manage("AddAndActivateConnection").args(args), problem);
+}
+
+/// Whether the computer can use Wi-Fi.
+pub fn has_wifi(t: &Tuna) -> bool {
+    devices(&t.bus, WIFI).next().is_some()
 }
 
 pub fn wifi(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -314,14 +360,15 @@ pub fn wifi(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         return status(
             "network-wireless-disabled-symbolic",
             "Wi-Fi Unavailable",
-            "NetworkManager isn’t running",
+            "An error has occurred and Wi-Fi cannot be used.\n\
+             Error details: NetworkManager not running.",
         );
     };
     let Some(device) = devices(&t.bus, WIFI).next() else {
         return status(
             "network-wireless-no-route-symbolic",
             "No Wi-Fi Adapter Found",
-            "Make sure you have a Wi-Fi adapter plugged in and turned on",
+            "Make sure you have a Wi-Fi adapter plugged and turned on",
         );
     };
     let airplane = t.bus.objects(RFKILL, AIRPLANE).next();
@@ -330,45 +377,115 @@ pub fn wifi(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         .get::<bool>("WirelessHardwareEnabled")
         .unwrap_or(true);
     let on = manager.bool("WirelessEnabled") && !locked;
-    let mut switches = PreferencesGroup::new();
-    if let Some(airplane) = airplane {
-        let at = airplane.path.to_owned();
-        switches = switches.row(
-            SwitchRow::new("airplane", "Airplane Mode")
-                .subtitle("Disables Wi-Fi, Bluetooth and mobile broadband")
-                .active(grounded)
-                .enabled(!airplane.bool("HardwareAirplaneMode"))
-                .on_toggle(move |t: &mut Tuna, on, _| {
-                    let call = Call::set(RFKILL, at.as_str(), AIRPLANE, "AirplaneMode", on);
-                    t.bus.tell(call, "Couldn’t switch airplane mode");
+    let state = device.uint("State");
+    let page = page.subtitle(match state {
+        _ if !on => "",
+        10 => "Unmanaged",
+        20 => "Unavailable",
+        40 | 50 | 70..=90 => "Connecting",
+        60 => "Authentication required",
+        ACTIVATED => "Connected",
+        110 => "Disconnecting",
+        120 => "Connection failed",
+        _ => "",
+    });
+    let (hidden, shared) = (device.path.to_owned(), device.path.to_owned());
+    // Whether the adapter can be an access point.
+    let radio = t.bus.object(NETWORK, device.path, WIRELESS);
+    let shares = radio.is_some_and(|w| w.uint("WirelessCapabilities") & 0x40 != 0);
+    let hotspot = on.then(|| running_hotspot(&t.bus, &device)).flatten();
+    let main = PreferencesGroup::new()
+        .row(
+            SwitchRow::new("wifi-on", "Wi-Fi")
+                .subtitle(if locked {
+                    "Turned off by a switch or key on this computer"
+                } else {
+                    ""
+                })
+                .active(on)
+                .enabled(!locked && !grounded)
+                .on_toggle(|t: &mut Tuna, on, _| {
+                    let call = Call::set(NETWORK, ROOT, MANAGER, "WirelessEnabled", on);
+                    t.bus.tell(call, "Couldn’t switch Wi-Fi");
+                }),
+        )
+        .row(
+            NavigationRow::new("open-wifi-saved", "Saved Networks")
+                .on_activated(|t: &mut Tuna, ev| t.open("wifi-saved", ev)),
+        )
+        .row(
+            NavigationRow::new("wifi-hidden", "Connect to Hidden Network…")
+                .visible(on)
+                .on_activated(move |t: &mut Tuna, _| {
+                    t.network.join = Some(Join {
+                        device: hidden.clone(),
+                        point: None,
+                        name: String::new(),
+                        security: Security::Wpa,
+                        user: String::new(),
+                        password: String::new(),
+                        domain: String::new(),
+                    });
+                }),
+        )
+        .row(
+            NavigationRow::new("wifi-hotspot", "Turn On Wi-Fi Hotspot…")
+                .visible(on && shares && hotspot.is_none())
+                .on_activated(move |t: &mut Tuna, _| {
+                    t.network.hotspot = Some(Hotspot {
+                        device: shared.clone(),
+                        name: gio::glib::host_name().to_string(),
+                        password: random_password(),
+                    });
                 }),
         );
+    let page = page.group(main);
+    let page = match airplane {
+        Some(airplane) if grounded => {
+            let at = airplane.path.to_owned();
+            page.group(
+                PreferencesGroup::new().row(
+                    SwitchRow::new("airplane", "Airplane Mode")
+                        .subtitle("Disables Wi-Fi, Bluetooth and mobile broadband")
+                        .active(true)
+                        .enabled(!airplane.bool("HardwareAirplaneMode"))
+                        .on_toggle(move |t: &mut Tuna, on, _| {
+                            let call = Call::set(RFKILL, at.as_str(), AIRPLANE, "AirplaneMode", on);
+                            t.bus.tell(call, "Couldn’t switch airplane mode");
+                        }),
+                ),
+            )
+        }
+        _ => page,
+    };
+    let in_place = |icon: &str, title: &str, about: &str| {
+        PreferencesGroup::new().widget(StatusPage::new(icon, title).description(about))
+    };
+    if grounded {
+        return page.group(in_place(
+            "airplane-mode-symbolic",
+            "Airplane Mode On",
+            "Turn off to use Wi-Fi",
+        ));
     }
-    let switches = switches.row(
-        SwitchRow::new("wifi-on", "Wi-Fi")
-            .subtitle(match (locked, on) {
-                (true, _) => "Turned off by a switch or key on this computer",
-                (_, true) => "",
-                _ => "Turn on to use Wi-Fi",
-            })
-            .active(on)
-            .enabled(!locked && !grounded)
-            .on_toggle(|t: &mut Tuna, on, _| {
-                let call = Call::set(NETWORK, ROOT, MANAGER, "WirelessEnabled", on);
-                t.bus.tell(call, "Couldn’t switch Wi-Fi");
-            }),
-    );
-    let page = page.group(switches);
     if !on {
-        return page;
+        return page.group(in_place(
+            "network-wireless-disabled-symbolic",
+            "Wi-Fi Off",
+            "Turn on to use Wi-Fi",
+        ));
     }
-    if let Some((profile, name)) = running_hotspot(&t.bus, &device) {
-        let of = profile.path.to_owned();
+    if let Some((profile, name)) = hotspot {
+        let (of, code) = (profile.path.to_owned(), profile.path.to_owned());
         return page.group(
             PreferencesGroup::new()
                 .title("Wi-Fi Hotspot Active")
                 .description("Turn off the hotspot to use Wi-Fi with this device.")
                 .row(ActionRow::new("hotspot-name", "Network Name").value(name))
+                .row(
+                    NavigationRow::new("hotspot-share", "Show QR Code")
+                        .on_activated(move |t: &mut Tuna, _| share(t, &code)),
+                )
                 .row(
                     ButtonRow::new("hotspot-off", "Turn Off Hotspot…")
                         .destructive()
@@ -379,90 +496,181 @@ pub fn wifi(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         );
     }
     let networks = networks(&t.bus, &device);
-    let list = PreferencesGroup::new().title("Visible Networks");
-    let list = if networks.is_empty() {
-        list.suffix(Spinner::new(16.0))
-    } else {
-        list
-    };
-    let list = list.rows(networks.iter().map(|n| network_row(t, &device, n)));
-    let page = page.group(list);
-    let (hidden, shared) = (device.path.to_owned(), device.path.to_owned());
-    // Whether the adapter can be an access point.
-    let radio = t.bus.object(NETWORK, device.path, WIRELESS);
-    let shares = radio.is_some_and(|w| w.uint("WirelessCapabilities") & 0x40 != 0);
-    let saved_count = saved(&t.bus).filter(is_wifi).count();
     page.group(
         PreferencesGroup::new()
-            .row(
-                NavigationRow::new("open-wifi-saved", "Saved Networks")
-                    .value(saved_count.to_string())
-                    .on_activated(|t: &mut Tuna, ev| t.open("wifi-saved", ev)),
-            )
-            .row(
-                NavigationRow::new("wifi-hidden", "Connect to Hidden Network…").on_activated(
-                    move |t: &mut Tuna, _| {
-                        t.network.join = Some(Join {
-                            device: hidden.clone(),
-                            point: None,
-                            name: String::new(),
-                            security: Security::Wpa,
-                            user: String::new(),
-                            password: String::new(),
-                            domain: String::new(),
-                        });
-                    },
-                ),
-            )
-            .row(
-                NavigationRow::new("wifi-hotspot", "Turn On Wi-Fi Hotspot…")
-                    .visible(shares)
-                    .on_activated(move |t: &mut Tuna, _| {
-                        t.network.hotspot = Some(Hotspot {
-                            device: shared.clone(),
-                            name: gio::glib::host_name().to_string(),
-                            password: random_password(),
-                        });
-                    }),
-            ),
+            .title("Visible Networks")
+            .title_suffix(Spinner::new(16.0))
+            .rows(networks.iter().map(|n| network_row(&device, n))),
     )
 }
 
-fn network_row(t: &Tuna, device: &Object<'_>, n: &Network<'_>) -> ActionRow<Tuna> {
-    let security = Security::of(&n.best);
-    let state = device.uint("State");
-    let connecting = n.active && state < ACTIVATED;
-    let mut row = ActionRow::new(format!("ap-{}-{}", n.name, security.name()), n.name.clone());
-    if n.active {
-        row = row.subtitle(if connecting {
-            "Connecting…"
+/// How strong a network is, and whether it needs a password.
+struct Strength {
+    icon: &'static str,
+    locked: bool,
+}
+
+impl Widget<Tuna> for Strength {
+    fn build(self: Box<Self>, b: &mut adw::Build<'_, Tuna>) -> rune::El {
+        let s = b.style;
+        let icon = |name: &str, size: f32| adw::icon::symbolic(name, size, s.fg);
+        let e = rune::row().items_end().w(24.0).h(16.0);
+        let e = e.child(icon(self.icon, 16.0));
+        if self.locked {
+            e.child(icon("lock-small-symbolic", 8.0))
         } else {
-            "Connected"
+            e
+        }
+    }
+}
+
+/// The words phones look for in a network's code.
+fn code(name: &str, security: Security, password: &str, hidden: bool) -> String {
+    let safe = |s: &str| -> String {
+        let mut to = String::new();
+        for c in s.chars() {
+            if matches!(c, '\\' | ';' | ',' | ':' | '"') {
+                to.push('\\');
+            }
+            to.push(c);
+        }
+        to
+    };
+    let kind = match security {
+        Security::Open | Security::Enhanced => "nopass",
+        Security::Wep => "WEP",
+        Security::Wpa3 => "SAE",
+        Security::Wpa | Security::Enterprise => "WPA",
+    };
+    let mut code = format!("WIFI:S:{};T:{kind};", safe(name));
+    if !password.is_empty() {
+        code += &format!("P:{};", safe(password));
+    }
+    if hidden {
+        code += "H:true;";
+    }
+    code + ";"
+}
+
+/// Shows the code of a saved network, whose password has to be asked for.
+fn share(t: &mut Tuna, of: &str) {
+    let Some(c) = t.bus.object(NETWORK, of, PROFILE) else {
+        return;
+    };
+    let ssid: Vec<u8> = c.get("802-11-wireless.ssid").unwrap_or_default();
+    let name = String::from_utf8_lossy(&ssid).into_owned();
+    let hidden = c.bool("802-11-wireless.hidden");
+    let security = match c.string("802-11-wireless-security.key-mgmt").as_str() {
+        "" => Security::Open,
+        "none" => Security::Wep,
+        "owe" => Security::Enhanced,
+        "sae" => Security::Wpa3,
+        _ => Security::Wpa,
+    };
+    let show = move |t: &mut Tuna, password: String| {
+        t.network.share = Some(Share {
+            code: code(&name, security, &password, hidden),
+            name: name.clone(),
+            password,
         });
-    } else if n.saved.is_some() {
-        row = row.subtitle("Saved");
+    };
+    if !security.needs_password() {
+        return show(t, String::new());
+    }
+    let ask = Call::new(NETWORK, of, SAVED, "GetSecrets").args(("802-11-wireless-security",));
+    t.bus.call(ask, move |t, answer, ev| {
+        let all = answer.ok().and_then(|a| a.child_value(0).get::<Sections>());
+        let keys = all.and_then(|mut a| a.remove("802-11-wireless-security"));
+        let password = keys.and_then(|k| {
+            let key = ["psk", "wep-key0"].iter().find_map(|n| k.get(*n))?;
+            key.str().map(str::to_owned)
+        });
+        match password {
+            Some(password) => show(t, password),
+            None => ev.toast("Couldn’t read the password"),
+        }
+    });
+}
+
+fn share_dialog(share: &Share) -> Dialog<Tuna> {
+    let facts = PreferencesGroup::new()
+        .row(
+            ActionRow::new("share-name", "Network Name")
+                .subtitle(share.name.clone())
+                .property(),
+        )
+        .row(
+            ActionRow::new("share-password", "Password")
+                .subtitle(share.password.clone())
+                .property()
+                .visible(!share.password.is_empty()),
+        );
+    let picture = PreferencesGroup::new().widget(Code(share.code.clone()));
+    Dialog::preferences("Share Network", [picture, facts])
+        .size(350.0, 0.0)
+        .on_close(|t: &mut Tuna, _| t.network.share = None)
+}
+
+/// A QR code with an invitation to scan it.
+struct Code(String);
+
+impl Widget<Tuna> for Code {
+    fn build(self: Box<Self>, b: &mut adw::Build<'_, Tuna>) -> rune::El {
+        const SIZE: f32 = 190.0;
+        let s = b.style;
+        let title = rune::text("Scan to Connect").font(s.title_1()).wrap();
+        let e = rune::col().w_full().items_center().gap(24.0);
+        let Ok(code) = qrcode::QrCode::new(self.0.as_bytes()) else {
+            return e;
+        };
+        // Whole pixels for each square, at twice the size for sharp screens.
+        let (across, dots) = (code.width(), code.to_colors());
+        let each = (SIZE as usize * 2).div_ceil(across).max(1);
+        let side = across * each;
+        let mut rgba = Vec::with_capacity(side * side * 4);
+        for y in 0..side {
+            for x in 0..side {
+                let dark = dots[y / each * across + x / each] == qrcode::Color::Dark;
+                let c = if dark { 0 } else { 255 };
+                rgba.extend([c, c, c, 255]);
+            }
+        }
+        let pixels = rune::Pixels::from_rgba(side as u32, side as u32, rgba);
+        let picture = rune::el()
+            .size(SIZE, SIZE)
+            .pixels_fit(&pixels, rune::SurfaceFit::Fit);
+        let card = rune::el().px(12.0).py(12.0).child(picture);
+        let card = s.card(card).fill(rune::Color::WHITE);
+        e.child(card.role("image").label("QR Code")).child(title)
+    }
+}
+
+fn network_row(device: &Object<'_>, n: &Network<'_>) -> ActionRow<Tuna> {
+    let security = Security::of(&n.best);
+    let connecting = n.active && device.uint("State") < ACTIVATED;
+    let strength = n.best.get("Strength").unwrap_or(0);
+    let mut row = ActionRow::new(format!("ap-{}-{}", n.name, security.name()), n.name.clone())
+        .prefix(Strength {
+            icon: signal(strength),
+            locked: security.needs_password(),
+        });
+    if n.active && !connecting {
+        row = row.subtitle("Connected");
     }
     if connecting {
         row = row.suffix(Spinner::new(16.0));
     }
-    if let Some(saved) = &n.saved {
-        let of = saved.path.to_owned();
-        let label = format!("Options for {}", n.name);
-        row = row.suffix(
-            Button::icon(
-                format!("options-{}", n.name),
-                "emblem-system-symbolic",
-                label,
-            )
-            .style(ButtonStyle::Flat)
-            .on_press(move |t: &mut Tuna, _| edit(t, &of)),
-        );
+    if let Some(saved) = n.saved.as_ref().filter(|_| n.active) {
+        let (of, code) = (saved.path.to_owned(), saved.path.to_owned());
+        if security != Security::Enterprise {
+            let id = format!("share-{}", n.name);
+            let button = Button::icon(id, "qr-code-symbolic", "Share Network");
+            row = row.suffix(button.on_press(move |t: &mut Tuna, _| share(t, &code)));
+        }
+        let id = format!("options-{}", n.name);
+        let button = Button::icon(id, "cog-wheel-symbolic", "Network Options");
+        row = row.suffix(button.on_press(move |t: &mut Tuna, _| edit(t, &of)));
     }
-    if security.needs_password() {
-        row = row.suffix(Image::new("network-wireless-encrypted-symbolic"));
-    }
-    let strength = n.best.get("Strength").unwrap_or(0);
-    row = row.suffix(Image::new(signal(strength)));
     let (at, point, name) = (
         device.path.to_owned(),
         n.best.path.to_owned(),
@@ -470,8 +678,6 @@ fn network_row(t: &Tuna, device: &Object<'_>, n: &Network<'_>) -> ActionRow<Tuna
     );
     let saved = n.saved.as_ref().map(|c| c.path.to_owned());
     let on = n.active;
-    // Kept for a panel with more than one adapter's networks.
-    let _ = t;
     row.on_activated(move |t: &mut Tuna, _| match &saved {
         Some(saved) if on => edit(t, saved),
         Some(saved) => activate(&t.bus, saved, &at),
@@ -533,13 +739,19 @@ pub fn wifi_saved(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
 pub fn network(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     let proxy = PreferencesGroup::new().title("Proxy").row(
         NavigationRow::new("open-proxy", "Proxy")
+            .icon("org.gnome.Settings-network-proxy-symbolic")
             .value(crate::proxy::state(t))
             .on_activated(|t: &mut Tuna, ev| t.open("proxy", ev)),
     );
     if manager(&t.bus).is_none() {
-        return page
-            .banner("NetworkManager isn’t running", None)
-            .group(proxy);
+        let status = StatusPage::new("network-error-symbolic", "Network Unavailable");
+        return Page::status(
+            "Network",
+            status.description(
+                "An error has occurred and network cannot be used.\n\
+                 Error details: NetworkManager not running.",
+            ),
+        );
     }
     let cards: Vec<_> = devices(&t.bus, ETHERNET)
         .filter(|d| d.bool("Managed"))
@@ -554,6 +766,8 @@ pub fn network(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         page.group(
             PreferencesGroup::new()
                 .title(title)
+                .suffix(add_profile(card))
+                .placeholder("Not set up")
                 .rows(wired_rows(t, card)),
         )
     });
@@ -561,25 +775,76 @@ pub fn network(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         .filter(|c| matches!(c.string("connection.type").as_str(), "vpn" | "wireguard"))
         .collect();
     vpns.sort_by_key(|c| c.string("connection.id").to_lowercase());
-    let vpn = PreferencesGroup::new().title("VPN");
-    let vpn = if vpns.is_empty() {
-        vpn.description("Not set up")
-    } else {
-        vpn
-    };
-    page.group(vpn.rows(vpns.iter().map(|c| connection_row(t, c, "/", ""))))
-        .group(proxy)
+    let import =
+        Button::icon("vpn-import", "list-add-symbolic", "Add VPN").on_press(|_: &mut Tuna, ev| {
+            let kinds: &[(&str, &[&str])] = &[("VPN Configurations", &["conf", "ovpn", "pcf"])];
+            ev.open_file("Import VPN", kinds, |t: &mut Tuna, file, _| {
+                t.bus.background(
+                    move || import_vpn(&file),
+                    |_, done, ev| match done {
+                        Ok(()) => ev.toast("VPN added"),
+                        Err(why) => ev.toast(why),
+                    },
+                );
+            });
+        });
+    page.group(
+        PreferencesGroup::new()
+            .title("VPN")
+            .suffix(import)
+            .placeholder("Not set up")
+            .rows(vpns.iter().map(|c| connection_row(t, c, "/", None))),
+    )
+    .group(proxy)
+}
+
+/// Which of NetworkManager's plugins a VPN's file is for.
+fn vpn_kind(extension: &str, text: &str) -> Option<&'static str> {
+    let line = |start: &str| text.lines().any(|l| l.trim_start().starts_with(start));
+    match extension.to_lowercase().as_str() {
+        "pcf" => Some("vpnc"),
+        "ovpn" => Some("openvpn"),
+        _ if line("[Interface]") => Some("wireguard"),
+        _ if line("remote ") => Some("openvpn"),
+        _ => None,
+    }
+}
+
+/// Has NetworkManager's own tool read a VPN's file, as its plugins know the formats.
+fn import_vpn(file: &std::path::Path) -> Result<(), String> {
+    let text = std::fs::read(file).map_err(|_| "Couldn’t read the file")?;
+    let extension = file.extension().unwrap_or_default().to_string_lossy();
+    let kind = vpn_kind(&extension, &String::from_utf8_lossy(&text));
+    let kind = kind.ok_or("This isn’t a VPN configuration Settings knows")?;
+    let done = std::process::Command::new("nmcli")
+        .args(["connection", "import", "type", kind, "file"])
+        .arg(file)
+        .output()
+        .map_err(|_| "Importing needs nmcli, which isn’t installed")?;
+    if done.status.success() {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&done.stderr);
+    let why = why.trim().trim_start_matches("Error: ");
+    Err(format!("Couldn’t add the VPN: {why}"))
 }
 
 /// A saved connection with its switch and options.
-fn connection_row(t: &Tuna, c: &Object<'_>, device: &str, subtitle: &str) -> ActionRow<Tuna> {
+/// A row to switch a saved connection and open its options, called `title` or as it is.
+pub fn connection_row(
+    t: &Tuna,
+    c: &Object<'_>,
+    device: &str,
+    title: Option<&str>,
+) -> ActionRow<Tuna> {
     let name = c.string("connection.id");
     let live = active(&t.bus, c.path);
     let (of, on, options) = (c.path.to_owned(), device.to_owned(), c.path.to_owned());
-    ActionRow::new(format!("connection-{}", c.path), name.clone())
+    let title = title.map_or_else(|| name.clone(), str::to_owned);
+    ActionRow::new(format!("connection-{}", c.path), title)
         .subtitle(match live.map(|a| a.uint("State")) {
             Some(1) => "Connecting…",
-            _ => subtitle,
+            _ => "",
         })
         .suffix(
             Switch::new(format!("switch-{}", c.path), name.clone(), live.is_some()).on_toggle(
@@ -595,12 +860,66 @@ fn connection_row(t: &Tuna, c: &Object<'_>, device: &str, subtitle: &str) -> Act
         .suffix(
             Button::icon(
                 format!("options-{}", c.path),
-                "emblem-system-symbolic",
+                "cog-wheel-symbolic",
                 format!("Options for {name}"),
             )
-            .style(ButtonStyle::Flat)
             .on_press(move |t: &mut Tuna, _| edit(t, &options)),
         )
+}
+
+/// Adds another profile for a network card, to be filled in.
+fn add_profile(card: &Object<'_>) -> Button<Tuna> {
+    let device = card.string("Interface");
+    let id = format!("wired-add-{}", card.path);
+    Button::icon(id, "list-add-symbolic", "Add Ethernet Connection").on_press(
+        move |t: &mut Tuna, _| {
+            let mut names = saved(&t.bus).map(|c| c.string("connection.id"));
+            let name = (1..)
+                .map(|n| format!("Profile {n}"))
+                .find(|n| !names.any(|has| has == *n));
+            let entry = |k: &str, v: Variant| (k.to_owned(), v);
+            let sections: Sections = [
+                (
+                    "connection".to_owned(),
+                    HashMap::from([
+                        entry("id", name.unwrap_or_default().to_variant()),
+                        entry("type", "802-3-ethernet".to_variant()),
+                        entry("interface-name", device.to_variant()),
+                        entry(
+                            "uuid",
+                            gio::glib::uuid_string_random().as_str().to_variant(),
+                        ),
+                    ]),
+                ),
+                ("802-3-ethernet".to_owned(), HashMap::new()),
+            ]
+            .into();
+            let settings = "/org/freedesktop/NetworkManager/Settings";
+            let interface = "org.freedesktop.NetworkManager.Settings";
+            let call = Call::new(NETWORK, settings, interface, "AddConnection").args((sections,));
+            t.bus.call(call, |t, answer, ev| match answer {
+                Ok(made) => {
+                    if let Some(path) = made.child_value(0).str() {
+                        edit(t, path);
+                    }
+                }
+                Err(_) => ev.toast("Couldn’t add a connection"),
+            });
+        },
+    )
+}
+
+/// 1234567 as "1,234,567".
+fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut to = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            to.push(',');
+        }
+        to.push(d);
+    }
+    to
 }
 
 fn wired_rows(t: &Tuna, card: &Object<'_>) -> Vec<ActionRow<Tuna>> {
@@ -610,25 +929,22 @@ fn wired_rows(t: &Tuna, card: &Object<'_>) -> Vec<ActionRow<Tuna>> {
         .map_or(0, |w| w.uint("Speed"));
     let state = match card.uint("State") {
         0..=UNAVAILABLE => "Cable unplugged".to_owned(),
-        ACTIVATED if speed > 0 => format!("Connected - {speed} Mb/s"),
+        ACTIVATED if speed > 0 => format!("Connected - {} Mb/s", thousands(speed)),
         ACTIVATED => "Connected".to_owned(),
         _ => String::new(),
     };
     let links = card.links("AvailableConnections");
-    let rows: Vec<_> = saved(&t.bus)
+    let own: Vec<_> = saved(&t.bus)
         .filter(|c| links.iter().any(|l| l == c.path))
-        .map(|c| {
-            let live = active(&t.bus, c.path).is_some();
-            connection_row(t, &c, card.path, if live { &state } else { "" })
-        })
         .collect();
-    if rows.is_empty() {
-        let title = if state.is_empty() {
-            "Not set up"
-        } else {
-            &state
-        };
-        return vec![ActionRow::new(format!("wired-{}", card.path), title)];
+    // One is just the card; several have to be told apart.
+    let title = (own.len() == 1 && !state.is_empty()).then_some(state.as_str());
+    let rows: Vec<_> = own
+        .iter()
+        .map(|c| connection_row(t, c, card.path, title))
+        .collect();
+    if rows.is_empty() && !state.is_empty() {
+        return vec![ActionRow::new(format!("wired-{}", card.path), state)];
     }
     rows
 }
@@ -758,7 +1074,7 @@ impl Addresses {
 }
 
 /// Saves a changed copy of a connection. Passwords aren't in it; NetworkManager keeps them.
-fn update(t: &mut Tuna, of: &str, change: impl FnOnce(&mut Sections)) {
+pub fn update(t: &mut Tuna, of: &str, change: impl FnOnce(&mut Sections)) {
     let Some(mut sections) = t.bus.object(NETWORK, of, PROFILE).map(|c| c.sections()) else {
         return;
     };
@@ -767,7 +1083,7 @@ fn update(t: &mut Tuna, of: &str, change: impl FnOnce(&mut Sections)) {
     t.bus.tell(call, "Couldn’t save this connection");
 }
 
-fn set(sections: &mut Sections, section: &str, key: &str, value: impl ToVariant) {
+pub fn set(sections: &mut Sections, section: &str, key: &str, value: impl ToVariant) {
     sections
         .entry(section.into())
         .or_default()
@@ -782,6 +1098,9 @@ pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
     }
     if let Some(hotspot) = &n.hotspot {
         return Some(hotspot_dialog(hotspot));
+    }
+    if let Some(share) = &n.share {
+        return Some(share_dialog(share));
     }
     details(t, n.open.as_ref()?)
 }
@@ -881,7 +1200,7 @@ fn join_dialog(join: &Join) -> Dialog<Tuna> {
 }
 
 /// Twelve letters and digits without look-alikes.
-fn random_password() -> String {
+pub fn random_password() -> String {
     const LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
     let random = gio::glib::uuid_string_random().replace('-', "");
     // Two hex digits give 256 values: near enough to even over 31 letters for a password this long.
@@ -1253,7 +1572,15 @@ pub fn sample(bus: &mut Bus) {
     let text = |s: &str| s.to_variant();
     let yes = true.to_variant();
     let paths = |all: &[&str]| all.iter().map(|p| path(p)).collect::<Vec<_>>().to_variant();
-    bus.put(NETWORK, ROOT, MANAGER, [("WirelessEnabled", yes.clone())]);
+    bus.put(
+        NETWORK,
+        ROOT,
+        MANAGER,
+        [
+            ("WirelessEnabled", yes.clone()),
+            ("WwanEnabled", yes.clone()),
+        ],
+    );
     let device = [
         ("DeviceType", WIFI.to_variant()),
         ("State", ACTIVATED.to_variant()),
@@ -1313,6 +1640,31 @@ pub fn sample(bus: &mut Bus) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vpn_files() {
+        assert_eq!(vpn_kind("conf", "# x\n[Interface]\n"), Some("wireguard"));
+        assert_eq!(vpn_kind("conf", "client\nremote a 1\n"), Some("openvpn"));
+        assert_eq!(vpn_kind("OVPN", ""), Some("openvpn"));
+        assert_eq!(vpn_kind("conf", "a = b"), None);
+    }
+
+    /// Needs a NetworkManager that may be changed: `VPN_FILE=FILE`.
+    #[test]
+    fn imports_with_a_real_networkmanager() {
+        match std::env::var_os("VPN_FILE") {
+            Some(file) => import_vpn(file.as_ref()).expect("imported"),
+            None => println!("not checked: VPN_FILE isn't set"),
+        }
+    }
+
+    #[test]
+    fn codes_are_escaped() {
+        let code = code("a;b", Security::Wpa, "p:\\q", false);
+        assert_eq!(code, "WIFI:S:a\\;b;T:WPA;P:p\\:\\\\q;;");
+        assert_eq!(thousands(1_000), "1,000");
+        assert_eq!(thousands(100), "100");
+    }
 
     #[test]
     fn same_names_are_one_network() {

@@ -5,9 +5,10 @@
       "org.bluez.Adapter1": {
         "StartDiscovery": {"then": [["self", "org.bluez.Adapter1", {"Discovering": ["b", true]}]]},
         "StopDiscovery": {"then": [["self", "org.bluez.Adapter1", {"Discovering": ["b", false]}]]},
+        "SetDiscoveryFilter": {"in": ["a{sv}"]},
         "RemoveDevice": {"in": ["o"]}
       },
-      "org.bluez.AgentManager1": {"RegisterAgent": {"in": ["o", "s"]}},
+      "org.bluez.AgentManager1": {"RegisterAgent": {"in": ["o", "s"]}, "UnregisterAgent": {"in": ["o"]}, "RequestDefaultAgent": {"in": ["o"]}},
       "org.bluez.Device1": {
         "Pair": {"delay": 1500, "then": [["self", "org.bluez.Device1", {"Paired": ["b", true]}]]},
         "Connect": {"delay": 1000, "then": [["self", "org.bluez.Device1", {"Connected": ["b", true]}]]},
@@ -17,17 +18,17 @@
     "objects": {
       "/org/bluez": {"org.bluez.AgentManager1": {}},
       "/org/bluez/hci0": {
-        "org.bluez.Adapter1": {"Alias": ["s", "tuna"], "Powered": ["b", true], "Discovering": ["b", false], "Discoverable": ["b", false]}
+        "org.bluez.Adapter1": {"Name": ["s", "tuna"], "Address": ["s", "02:00:00:00:00:10"], "PowerState": ["s", "on"], "Alias": ["s", "tuna"], "Powered": ["b", true], "Discovering": ["b", false], "Discoverable": ["b", false]}
       },
       "/org/bluez/hci0/dev_1": {
-        "org.bluez.Device1": {"Alias": ["s", "MX Master 3"], "Icon": ["s", "input-mouse"], "Paired": ["b", true], "Trusted": ["b", true], "Connected": ["b", true], "Address": ["s", "02:00:00:00:00:01"]},
+        "org.bluez.Device1": {"Adapter": ["o", "/org/bluez/hci0"], "Name": ["s", "MX Master 3"], "Alias": ["s", "MX Master 3"], "Icon": ["s", "input-mouse"], "Paired": ["b", true], "Trusted": ["b", true], "Connected": ["b", true], "Address": ["s", "02:00:00:00:00:01"]},
         "org.bluez.Battery1": {"Percentage": ["y", 80]}
       },
       "/org/bluez/hci0/dev_2": {
-        "org.bluez.Device1": {"Alias": ["s", "Headphones"], "Name": ["s", "Headphones"], "Icon": ["s", "audio-headphones"], "Paired": ["b", false], "Connected": ["b", false], "Address": ["s", "02:00:00:00:00:02"]}
+        "org.bluez.Device1": {"Adapter": ["o", "/org/bluez/hci0"], "Alias": ["s", "Headphones"], "Name": ["s", "Headphones"], "Icon": ["s", "audio-headphones"], "Paired": ["b", false], "Connected": ["b", false], "Address": ["s", "02:00:00:00:00:02"]}
       },
       "/org/bluez/hci0/dev_3": {
-        "org.bluez.Device1": {"Alias": ["s", "Phone"], "Icon": ["s", "phone"], "Paired": ["b", true], "Connected": ["b", false], "Address": ["s", "02:00:00:00:00:03"]}
+        "org.bluez.Device1": {"Adapter": ["o", "/org/bluez/hci0"], "Name": ["s", "Phone"], "Alias": ["s", "Phone"], "Icon": ["s", "phone"], "Paired": ["b", true], "Connected": ["b", false], "Address": ["s", "02:00:00:00:00:03"]}
       }
     }
   },
@@ -44,35 +45,57 @@
       "org.freedesktop.NetworkManager": {
         "ActivateConnection": {"in": ["o", "o", "o"], "out": ["o"], "answer": ["/a/1"]},
         "AddAndActivateConnection": {"in": ["a{sa{sv}}", "o", "o"], "out": ["o", "o"], "answer": ["/s/1", "/a/1"]},
-        "DeactivateConnection": {"in": ["o"]}
+        "DeactivateConnection": {"in": ["o"]},
+        "GetPermissions": {"out": ["a{ss}"], "answer": [{"org.freedesktop.NetworkManager.enable-disable-wifi": "yes", "org.freedesktop.NetworkManager.enable-disable-network": "yes", "org.freedesktop.NetworkManager.network-control": "yes", "org.freedesktop.NetworkManager.settings.modify.system": "yes", "org.freedesktop.NetworkManager.settings.modify.own": "yes", "org.freedesktop.NetworkManager.wifi.share.protected": "yes", "org.freedesktop.NetworkManager.wifi.share.open": "yes"}]}
       },
       "org.freedesktop.NetworkManager.Device.Wireless": {"RequestScan": {"in": ["a{sv}"]}},
       "org.freedesktop.NetworkManager.Settings.Connection": {
-        "GetSettings": {"out": ["a{sa{sv}}"], "answer": [{
-          "connection": {"id": ["s", "Home"], "type": ["s", "802-11-wireless"], "timestamp": ["t", 1700000000]},
-          "802-11-wireless": {"ssid": ["ay", "Home"], "mode": ["s", "infrastructure"]},
-          "ipv4": {"method": ["s", "auto"]},
-          "ipv6": {"method": ["s", "auto"]}
-        }]},
+        "GetSettings": {"out": ["a{sa{sv}}"], "answers": {
+          "/s/1": [{
+            "connection": {"id": ["s", "Home"], "uuid": ["s", "11111111-1111-4111-8111-111111111111"], "type": ["s", "802-11-wireless"], "timestamp": ["t", 1700000000]},
+            "802-11-wireless": {"ssid": ["ay", "Home"], "mode": ["s", "infrastructure"]},
+            "ipv4": {"method": ["s", "auto"]},
+            "ipv6": {"method": ["s", "auto"]}
+          }],
+          "/s/2": [{
+            "connection": {"id": ["s", "Wired connection 1"], "uuid": ["s", "22222222-2222-4222-8222-222222222222"], "type": ["s", "802-3-ethernet"], "timestamp": ["t", 1700000000]},
+            "802-3-ethernet": {},
+            "ipv4": {"method": ["s", "auto"]},
+            "ipv6": {"method": ["s", "auto"]}
+          }],
+          "/s/3": [{
+            "connection": {"id": ["s", "Office"], "uuid": ["s", "33333333-3333-4333-8333-333333333333"], "type": ["s", "wireguard"], "interface-name": ["s", "wg0"]},
+            "wireguard": {},
+            "ipv4": {"method": ["s", "disabled"]},
+            "ipv6": {"method": ["s", "disabled"]}
+          }]
+        }},
         "Update": {"in": ["a{sa{sv}}"]},
         "Delete": {}
       }
     },
     "objects": {
       "/org/freedesktop/NetworkManager": {
-        "org.freedesktop.NetworkManager": {"WirelessEnabled": ["b", true], "WirelessHardwareEnabled": ["b", true]}
+        "org.freedesktop.NetworkManager": {"Version": ["s", "1.52.0"], "State": ["u", 70], "Startup": ["b", false], "NetworkingEnabled": ["b", true], "Connectivity": ["u", 4], "Devices": ["ao", ["/d/1", "/d/2"]], "AllDevices": ["ao", ["/d/1", "/d/2"]], "ActiveConnections": ["ao", ["/a/2", "/a/1"]], "PrimaryConnection": ["o", "/a/2"], "WwanEnabled": ["b", true], "WirelessEnabled": ["b", true], "WirelessHardwareEnabled": ["b", true]}
+      },
+      "/org/freedesktop/NetworkManager/Settings": {
+        "org.freedesktop.NetworkManager.Settings": {"Connections": ["ao", ["/s/1", "/s/2", "/s/3"]], "CanModify": ["b", true]}
       },
       "/d/1": {
-        "org.freedesktop.NetworkManager.Device": {"DeviceType": ["u", 2], "State": ["u", 100], "Interface": ["s", "wlan0"], "HwAddress": ["s", "02:00:00:00:01:00"], "ActiveConnection": ["o", "/a/1"], "Ip4Config": ["o", "/i/1"], "Managed": ["b", true]},
+        "org.freedesktop.NetworkManager.Device": {"DeviceType": ["u", 2], "State": ["u", 100], "StateReason": ["(uu)", [100, 0]], "Interface": ["s", "wlan0"], "AvailableConnections": ["ao", ["/s/1"]], "HwAddress": ["s", "02:00:00:00:01:00"], "ActiveConnection": ["o", "/a/1"], "Ip4Config": ["o", "/i/1"], "Managed": ["b", true]},
         "org.freedesktop.NetworkManager.Device.Wireless": {"AccessPoints": ["ao", ["/ap/1", "/ap/2", "/ap/3", "/ap/4"]], "ActiveAccessPoint": ["o", "/ap/1"], "WirelessCapabilities": ["u", 64], "Bitrate": ["u", 866700]}
       },
       "/d/2": {
-        "org.freedesktop.NetworkManager.Device": {"DeviceType": ["u", 1], "State": ["u", 20], "Interface": ["s", "eth0"], "Managed": ["b", true], "AvailableConnections": ["ao", []]},
-        "org.freedesktop.NetworkManager.Device.Wired": {"Speed": ["u", 0]}
+        "org.freedesktop.NetworkManager.Device": {"DeviceType": ["u", 1], "State": ["u", 100], "StateReason": ["(uu)", [100, 0]], "Interface": ["s", "eth0"], "HwAddress": ["s", "02:00:00:00:02:00"], "ActiveConnection": ["o", "/a/2"], "Ip4Config": ["o", "/i/2"], "Managed": ["b", true], "AvailableConnections": ["ao", ["/s/2"]]},
+        "org.freedesktop.NetworkManager.Device.Wired": {"Speed": ["u", 1000], "Carrier": ["b", true], "HwAddress": ["s", "02:00:00:00:02:00"], "PermHwAddress": ["s", "02:00:00:00:02:00"]}
       },
       "/i/1": {"org.freedesktop.NetworkManager.IP4Config": {"AddressData": ["aa{sv}", [{"address": ["s", "192.168.1.20"], "prefix": ["u", 24]}]], "Gateway": ["s", "192.168.1.1"], "NameserverData": ["aa{sv}", [{"address": ["s", "192.168.1.1"]}]]}},
-      "/a/1": {"org.freedesktop.NetworkManager.Connection.Active": {"Connection": ["o", "/s/1"], "State": ["u", 2], "Devices": ["ao", ["/d/1"]]}},
+      "/i/2": {"org.freedesktop.NetworkManager.IP4Config": {"AddressData": ["aa{sv}", [{"address": ["s", "192.168.1.30"], "prefix": ["u", 24]}]], "Gateway": ["s", "192.168.1.1"], "NameserverData": ["aa{sv}", [{"address": ["s", "192.168.1.1"]}]]}},
+      "/a/1": {"org.freedesktop.NetworkManager.Connection.Active": {"Connection": ["o", "/s/1"], "State": ["u", 2], "Id": ["s", "Home"], "Uuid": ["s", "11111111-1111-4111-8111-111111111111"], "Type": ["s", "802-11-wireless"], "Devices": ["ao", ["/d/1"]]}},
+      "/a/2": {"org.freedesktop.NetworkManager.Connection.Active": {"Connection": ["o", "/s/2"], "State": ["u", 2], "Id": ["s", "Wired connection 1"], "Uuid": ["s", "22222222-2222-4222-8222-222222222222"], "Type": ["s", "802-3-ethernet"], "Default": ["b", true], "Devices": ["ao", ["/d/2"]]}},
       "/s/1": {"org.freedesktop.NetworkManager.Settings.Connection": {"Unsaved": ["b", false]}},
+      "/s/2": {"org.freedesktop.NetworkManager.Settings.Connection": {"Unsaved": ["b", false]}},
+      "/s/3": {"org.freedesktop.NetworkManager.Settings.Connection": {"Unsaved": ["b", false]}},
       "/ap/1": {"org.freedesktop.NetworkManager.AccessPoint": {"Ssid": ["ay", "Home"], "Strength": ["y", 86], "RsnFlags": ["u", 256], "Frequency": ["u", 5180]}},
       "/ap/2": {"org.freedesktop.NetworkManager.AccessPoint": {"Ssid": ["ay", "Library"], "Strength": ["y", 64], "RsnFlags": ["u", 512], "Frequency": ["u", 2412]}},
       "/ap/3": {"org.freedesktop.NetworkManager.AccessPoint": {"Ssid": ["ay", "Café"], "Strength": ["y", 45], "Frequency": ["u", 2437]}},
@@ -130,14 +153,36 @@
     },
     "objects": {
       "/org/freedesktop/UPower": {"org.freedesktop.UPower": {"OnBattery": ["b", true]}},
-      "/org/freedesktop/UPower/devices/battery": {"org.freedesktop.UPower.Device": {"Type": ["u", 2], "PowerSupply": ["b", true], "IsPresent": ["b", true], "Percentage": ["d", 61.0], "State": ["u", 2], "TimeToEmpty": ["x", 7500], "ChargeThresholdSupported": ["b", true], "ChargeThresholdEnabled": ["b", false], "ChargeEndThreshold": ["u", 80]}},
-      "/org/freedesktop/UPower/devices/mouse": {"org.freedesktop.UPower.Device": {"Type": ["u", 5], "Model": ["s", "MX Master 3"], "Percentage": ["d", 80.0]}}
+      "/org/freedesktop/UPower/devices/battery": {"org.freedesktop.UPower.Device": {"Type": ["u", 2], "PowerSupply": ["b", true], "IsPresent": ["b", true], "Percentage": ["d", 61.0], "BatteryLevel": ["u", 1], "State": ["u", 2], "TimeToEmpty": ["x", 7500], "ChargeThresholdSupported": ["b", true], "ChargeThresholdEnabled": ["b", false], "ChargeEndThreshold": ["u", 80]}},
+      "/org/freedesktop/UPower/devices/mouse": {"org.freedesktop.UPower.Device": {"Type": ["u", 5], "Model": ["s", "MX Master 3"], "Percentage": ["d", 80.0], "BatteryLevel": ["u", 1]}}
     }
   },
   "org.freedesktop.UPower.PowerProfiles": {
     "methods": {},
     "objects": {
       "/org/freedesktop/UPower/PowerProfiles": {"org.freedesktop.UPower.PowerProfiles": {"ActiveProfile": ["s", "balanced"], "PerformanceDegraded": ["s", ""], "Profiles": ["aa{sv}", [{"Profile": ["s", "power-saver"]}, {"Profile": ["s", "balanced"]}, {"Profile": ["s", "performance"]}]]}}
+    }
+  },
+  "org.freedesktop.login1": {
+    "methods": {
+      "org.freedesktop.login1.Manager": {
+        "CanPowerOff": {"out": ["s"], "answer": ["yes"]},
+        "CanSuspend": {"out": ["s"], "answer": ["yes"]},
+        "CanHibernate": {"out": ["s"], "answer": ["na"]}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/login1": {"org.freedesktop.login1.Manager": {}}
+    }
+  },
+  "org.gnome.Shell.Brightness": {
+    "objects": {
+      "/org/gnome/Shell/Brightness": {"org.gnome.Shell.Brightness": {"HasBrightnessControl": ["b", true]}}
+    }
+  },
+  "net.hadess.SensorProxy": {
+    "objects": {
+      "/net/hadess/SensorProxy": {"net.hadess.SensorProxy": {"HasAmbientLight": ["b", true]}}
     }
   },
   "org.freedesktop.hostname1": {
@@ -148,7 +193,7 @@
       }
     },
     "objects": {
-      "/org/freedesktop/hostname1": {"org.freedesktop.hostname1": {"Hostname": ["s", "tuna"], "PrettyHostname": ["s", "Tuna Laptop"]}}
+      "/org/freedesktop/hostname1": {"org.freedesktop.hostname1": {"Hostname": ["s", "tuna"], "StaticHostname": ["s", "tuna"], "PrettyHostname": ["s", "Tuna Laptop"], "Chassis": ["s", "laptop"], "IconName": ["s", "computer-laptop"], "HardwareVendor": ["s", "Example"], "HardwareModel": ["s", "Tuna 14"], "FirmwareVersion": ["s", "1.0"]}}
     }
   },
   "org.freedesktop.locale1": {
@@ -178,7 +223,9 @@
       "org.freedesktop.Accounts": {
         "ListCachedUsers": {"out": ["ao"], "answer": [["/org/freedesktop/Accounts/User0", "/org/freedesktop/Accounts/User1001"]]},
         "CreateUser": {"in": ["s", "s", "i"], "out": ["o"], "answer": ["/org/freedesktop/Accounts/User1001"]},
-        "DeleteUser": {"in": ["x", "b"]}
+        "DeleteUser": {"in": ["x", "b"]},
+        "FindUserById": {"in": ["x"], "out": ["o"], "answer": ["/org/freedesktop/Accounts/User0"]},
+        "FindUserByName": {"in": ["s"], "out": ["o"], "answer": ["/org/freedesktop/Accounts/User0"]}
       },
       "org.freedesktop.Accounts.User": {
         "SetRealName": {"in": ["s"]},
@@ -199,10 +246,114 @@
   "org.freedesktop.impl.portal.PermissionStore": {
     "methods": {
       "org.freedesktop.impl.portal.PermissionStore": {
-        "Lookup": {"in": ["s", "s"], "out": ["a{sas}", "v"], "answer": [{"org.example.Cheese": ["yes"]}, ["s", ""]]},
+        "Lookup": {"in": ["s", "s"], "out": ["a{sas}", "v"], "answer": [{"org.example.Cheese": ["yes", "1700000000"]}, ["s", ""]]},
         "SetPermission": {"in": ["s", "b", "s", "s", "as"]}
       }
     },
     "objects": {"/org/freedesktop/impl/portal/PermissionStore": {"org.freedesktop.impl.portal.PermissionStore": {}}}
+  },
+  "org.freedesktop.ColorManager": {
+    "methods": {
+      "org.freedesktop.ColorManager": {
+        "GetSensors": {"out": ["ao"], "answer": [[]]},
+        "GetDevices": {"out": ["ao"], "answer": [["/org/freedesktop/ColorManager/devices/screen", "/org/freedesktop/ColorManager/devices/camera"]]},
+        "GetProfiles": {"out": ["ao"], "answer": [["/org/freedesktop/ColorManager/profiles/edid", "/org/freedesktop/ColorManager/profiles/measured", "/org/freedesktop/ColorManager/profiles/srgb"]]}
+      },
+      "org.freedesktop.ColorManager.Device": {
+        "SetEnabled": {"in": ["b"]},
+        "AddProfile": {"in": ["s", "o"]},
+        "RemoveProfile": {"in": ["o"]},
+        "MakeProfileDefault": {"in": ["o"]}
+      }
+    },
+    "objects": {
+      "/org/freedesktop/ColorManager": {"org.freedesktop.ColorManager": {"DaemonVersion": ["s", "1.4.7"]}},
+      "/org/freedesktop/ColorManager/devices/screen": {"org.freedesktop.ColorManager.Device": {"DeviceId": ["s", "screen"], "Created": ["t", 1700000000], "Modified": ["t", 1700000000], "Serial": ["s", ""], "Format": ["s", ""], "Mode": ["s", "physical"], "Scope": ["s", "temp"], "Owner": ["u", 0], "Seat": ["s", ""], "Embedded": ["b", false], "Metadata": ["a{ss}", {}], "ProfilingInhibitors": ["as", []], "Vendor": ["s", "Dell"], "Model": ["s", "U2720Q"], "Kind": ["s", "display"], "Colorspace": ["s", "rgb"], "Enabled": ["b", true], "Profiles": ["ao", ["/org/freedesktop/ColorManager/profiles/measured", "/org/freedesktop/ColorManager/profiles/edid"]]}},
+      "/org/freedesktop/ColorManager/devices/camera": {"org.freedesktop.ColorManager.Device": {"DeviceId": ["s", "camera"], "Created": ["t", 1700000000], "Modified": ["t", 1700000000], "Serial": ["s", ""], "Format": ["s", ""], "Mode": ["s", "physical"], "Scope": ["s", "temp"], "Owner": ["u", 0], "Seat": ["s", ""], "Embedded": ["b", false], "Metadata": ["a{ss}", {}], "ProfilingInhibitors": ["as", []], "Vendor": ["s", "Logitech"], "Model": ["s", "C920"], "Kind": ["s", "webcam"], "Colorspace": ["s", "rgb"], "Enabled": ["b", false], "Profiles": ["ao", []]}},
+      "/org/freedesktop/ColorManager/profiles/edid": {"org.freedesktop.ColorManager.Profile": {"ProfileId": ["s", "edid"], "Filename": ["s", "/usr/share/color/icc/edid.icc"], "Qualifier": ["s", ""], "Format": ["s", ""], "Created": ["x", 1700000000], "HasVcgt": ["b", false], "IsSystemWide": ["b", true], "Metadata": ["a{ss}", {}], "Scope": ["s", "temp"], "Owner": ["u", 0], "Warnings": ["as", []], "Title": ["s", "Automatic - U2720Q"], "Kind": ["s", "display-device"], "Colorspace": ["s", "rgb"]}},
+      "/org/freedesktop/ColorManager/profiles/measured": {"org.freedesktop.ColorManager.Profile": {"ProfileId": ["s", "measured"], "Filename": ["s", "/usr/share/color/icc/measured.icc"], "Qualifier": ["s", ""], "Format": ["s", ""], "Created": ["x", 1700000000], "HasVcgt": ["b", false], "IsSystemWide": ["b", true], "Metadata": ["a{ss}", {}], "Scope": ["s", "temp"], "Owner": ["u", 0], "Warnings": ["as", []], "Title": ["s", "U2720Q, measured in May"], "Kind": ["s", "display-device"], "Colorspace": ["s", "rgb"]}},
+      "/org/freedesktop/ColorManager/profiles/srgb": {"org.freedesktop.ColorManager.Profile": {"ProfileId": ["s", "srgb"], "Filename": ["s", "/usr/share/color/icc/srgb.icc"], "Qualifier": ["s", ""], "Format": ["s", ""], "Created": ["x", 1700000000], "HasVcgt": ["b", false], "IsSystemWide": ["b", true], "Metadata": ["a{ss}", {}], "Scope": ["s", "temp"], "Owner": ["u", 0], "Warnings": ["as", []], "Title": ["s", "sRGB"], "Kind": ["s", "colorspace-conversion"], "Colorspace": ["s", "rgb"]}}
+    }
+  },
+  "org.gnome.OnlineAccounts": {
+    "root": "/org/gnome/OnlineAccounts",
+    "methods": {"org.gnome.OnlineAccounts.Account": {"Remove": {}}},
+    "objects": {
+      "/org/gnome/OnlineAccounts/Accounts/account_1": {
+        "org.gnome.OnlineAccounts.Account": {"ProviderName": ["s", "Nextcloud"], "ProviderType": ["s", "owncloud"], "ProviderIcon": ["s", ". GThemedIcon goa-account-owncloud goa-account goa"], "PresentationIdentity": ["s", "me@cloud.example.com"], "AttentionNeeded": ["b", false], "IsLocked": ["b", false], "CalendarDisabled": ["b", false], "ContactsDisabled": ["b", false], "FilesDisabled": ["b", true]},
+        "org.gnome.OnlineAccounts.Calendar": {}, "org.gnome.OnlineAccounts.Contacts": {}, "org.gnome.OnlineAccounts.Files": {}
+      },
+      "/org/gnome/OnlineAccounts/Accounts/account_2": {
+        "org.gnome.OnlineAccounts.Account": {"ProviderName": ["s", "Google"], "ProviderType": ["s", "google"], "ProviderIcon": ["s", ". GThemedIcon goa-account-google goa-account goa"], "PresentationIdentity": ["s", "me@example.com"], "AttentionNeeded": ["b", true], "IsLocked": ["b", false], "MailDisabled": ["b", false]},
+        "org.gnome.OnlineAccounts.Mail": {}
+      }
+    }
+  },
+  "org.gnome.SettingsDaemon.Sharing": {
+    "methods": {
+      "org.gnome.SettingsDaemon.Sharing": {
+        "EnableService": {"in": ["s"]},
+        "DisableService": {"in": ["s", "s"]},
+        "ListNetworks": {"in": ["s"], "out": ["a(sss)"], "answer": [[["work", "Work", "802-11-wireless"]]]}
+      }
+    },
+    "objects": {"/org/gnome/SettingsDaemon/Sharing": {"org.gnome.SettingsDaemon.Sharing": {"SharingStatus": ["u", 3], "CarrierType": ["s", "802-11-wireless"], "CurrentNetwork": ["s", "home"], "CurrentNetworkName": ["s", "Home"]}}}
+  },
+  "org.freedesktop.ModemManager1": {
+    "root": "/org/freedesktop/ModemManager1",
+    "unmanaged": ["/org/freedesktop/ModemManager1/SIM/0"],
+    "methods": {
+      "org.freedesktop.ModemManager1.Modem": {"SetCurrentModes": {"in": ["(uu)"]}},
+      "org.freedesktop.ModemManager1.Modem.Modem3gpp": {
+        "Scan": {"out": ["aa{sv}"], "answer": [[]]},
+        "Register": {"in": ["s"]}
+      },
+      "org.freedesktop.ModemManager1.Sim": {"SendPin": {"in": ["s"]}, "SendPuk": {"in": ["s", "s"]}, "EnablePin": {"in": ["s", "b"]}, "ChangePin": {"in": ["s", "s"]}}
+    },
+    "objects": {
+      "/org/freedesktop/ModemManager1/Modem/0": {
+        "org.freedesktop.ModemManager1.Modem": {"Manufacturer": ["s", "Quectel"], "Model": ["s", "EM05-G"], "Revision": ["s", "EM05GFAR07A07M1G"], "EquipmentIdentifier": ["s", "350000000000006"], "OwnNumbers": ["as", ["+15555550100"]], "State": ["i", 11], "SignalQuality": ["(ub)", [72, true]], "AccessTechnologies": ["u", 16384], "SupportedModes": ["a(uu)", [[4, 0], [8, 0], [12, 8]]], "CurrentModes": ["(uu)", [12, 8]], "Sim": ["o", "/org/freedesktop/ModemManager1/SIM/0"]},
+        "org.freedesktop.ModemManager1.Modem.Modem3gpp": {"OperatorName": ["s", "Example Mobile"], "EnabledFacilityLocks": ["u", 0]}
+      },
+      "/org/freedesktop/ModemManager1/SIM/0": {"org.freedesktop.ModemManager1.Sim": {"SimIdentifier": ["s", "8949000000000000000"]}}
+    }
+  },
+  "org.freedesktop.bolt": {
+    "methods": {
+      "org.freedesktop.bolt1.Manager": {
+        "ListDevices": {"out": ["ao"], "answer": [["/org/freedesktop/bolt/devices/dock", "/org/freedesktop/bolt/devices/disk"]]},
+        "EnrollDevice": {"in": ["s", "s", "s"], "out": ["o"], "answer": ["/org/freedesktop/bolt/devices/dock"]},
+        "ForgetDevice": {"in": ["s"]}
+      },
+      "org.freedesktop.bolt1.Device": {"Authorize": {"in": ["s"]}}
+    },
+    "objects": {
+      "/org/freedesktop/bolt": {"org.freedesktop.bolt1.Manager": {"AuthMode": ["s", "enabled"], "SecurityLevel": ["s", "user"]}},
+      "/org/freedesktop/bolt/devices/dock": {"org.freedesktop.bolt1.Device": {"Uid": ["s", "c4010000-0000-0000-0000-000000000001"], "Name": ["s", "Thunderbolt Dock"], "Vendor": ["s", "Example"], "Type": ["s", "peripheral"], "Status": ["s", "connected"], "Stored": ["b", false]}},
+      "/org/freedesktop/bolt/devices/disk": {"org.freedesktop.bolt1.Device": {"Uid": ["s", "c4010000-0000-0000-0000-000000000002"], "Name": ["s", "Fast Disk"], "Vendor": ["s", "Example"], "Type": ["s", "peripheral"], "Status": ["s", "authorized"], "Stored": ["b", true]}}
+    }
+  },
+  "org.freedesktop.PolicyKit1": {
+    "methods": {
+      "org.freedesktop.PolicyKit1.Authority": {
+        "CheckAuthorization": {"in": ["(sa{sv})", "s", "a{ss}", "u", "s"], "out": ["(bba{ss})"], "answer": [[true, false, {}]]}
+      }
+    },
+    "objects": {"/org/freedesktop/PolicyKit1/Authority": {"org.freedesktop.PolicyKit1.Authority": {"BackendName": ["s", "mock"], "BackendVersion": ["s", "1"], "BackendFeatures": ["u", 0]}}}
+  },
+  "org.freedesktop.fwupd": {
+    "methods": {
+      "org.freedesktop.fwupd": {
+        "GetHostSecurityAttrs": {"out": ["aa{sv}"], "answer": [[
+          {"AppstreamId": ["s", "org.fwupd.hsi.Uefi.SecureBoot"], "Summary": ["s", "UEFI secure boot"], "Description": ["s", "UEFI Secure Boot prevents malicious software from being loaded when the device starts."], "HsiLevel": ["u", 1], "HsiResult": ["u", 1], "Flags": ["t", 1]},
+          {"AppstreamId": ["s", "org.fwupd.hsi.Tpm.Version20"], "Summary": ["s", "TPM v2.0"], "HsiLevel": ["u", 1], "HsiResult": ["u", 11], "Flags": ["t", 1]},
+          {"AppstreamId": ["s", "org.fwupd.hsi.Iommu"], "Summary": ["s", "IOMMU"], "HsiLevel": ["u", 2], "HsiResult": ["u", 12], "Flags": ["t", 0]}
+        ]]},
+        "GetHostSecurityEvents": {"in": ["u"], "out": ["aa{sv}"], "answer": [[
+          {"AppstreamId": ["s", "org.fwupd.hsi.Uefi.SecureBoot"], "Summary": ["s", "UEFI secure boot"], "HsiResult": ["u", 1], "HsiResultFallback": ["u", 2], "Flags": ["t", 1], "Created": ["t", 1766000000]}
+        ]]}
+      }
+    },
+    "objects": {"/": {"org.freedesktop.fwupd": {"HostSecurityId": ["s", "HSI:1 (v2.0.1)"]}}}
   }
 }

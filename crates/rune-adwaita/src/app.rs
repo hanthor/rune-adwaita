@@ -1,5 +1,6 @@
 //! The app trait, its runtime state, and the context handlers get.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -65,6 +66,11 @@ pub struct Event<'a> {
 }
 
 impl Event<'_> {
+    /// Closes the open menu or popover, from a button inside it.
+    pub fn close_popover(&mut self) {
+        self.ui.popup = None;
+    }
+
     /// Shows a toast for five seconds, after any already waiting.
     pub fn toast(&mut self, message: impl Into<String>) {
         self.ui.toasts.push_back(message.into());
@@ -81,11 +87,70 @@ impl Event<'_> {
     /// Opens or closes the sidebar's search bar, emptying it.
     pub fn set_searching(&mut self, on: bool) {
         self.ui.set_searching(on);
+        if on {
+            self.tx.focus(UiState::SEARCH, true);
+        }
+    }
+
+    /// Asks the user for a file. `filters` name kinds of files by their extensions. `then` runs
+    /// with the one picked, if any was.
+    pub fn open_file<A: App>(
+        &mut self,
+        title: impl Into<String>,
+        filters: &[(&str, &[&str])],
+        then: impl FnOnce(&mut A, std::path::PathBuf, &mut Event<'_>) + 'static,
+    ) {
+        let mut options = rune::FileDialogOptions::new();
+        options.title = title.into();
+        for (name, extensions) in filters {
+            options = options.filter(*name, extensions);
+        }
+        self.tx.open_file(options, picked(then));
+    }
+
+    /// Asks the user for a folder. `then` runs with the one picked, if any was.
+    pub fn open_folder<A: App>(
+        &mut self,
+        title: impl Into<String>,
+        then: impl FnOnce(&mut A, std::path::PathBuf, &mut Event<'_>) + 'static,
+    ) {
+        let mut options = rune::FileDialogOptions::new();
+        options.title = title.into();
+        self.tx.open_folder(options, picked(then));
     }
 
     /// Closes the window.
     pub fn close(&mut self) {
         self.tx.close_window();
+    }
+}
+
+/// Opens the sidebar's search with the letter typed, when nothing else wanted it.
+fn start_search(key: &KeyEvent, ev: &mut Event<'_>) -> bool {
+    let rune::Key::Text(text) = &key.key else {
+        return false;
+    };
+    let held = key.mods.ctrl || key.mods.alt || key.mods.cmd;
+    let free = ev.ui.searchable.get() && !ev.ui.searching && ev.ui.popup.is_none();
+    if held || !free || text.trim().is_empty() || text.chars().any(char::is_control) {
+        return false;
+    }
+    ev.set_searching(true);
+    let typed = rune::TextEdit::new(text.clone());
+    ev.ui.edits.insert(UiState::SEARCH.into(), typed);
+    true
+}
+
+/// Hands what a file dialog answered to `then`.
+fn picked<A: App>(
+    then: impl FnOnce(&mut A, std::path::PathBuf, &mut Event<'_>) + 'static,
+) -> impl FnOnce(&mut Shell<A>, rune::FileDialogResult, &mut Tx) + 'static {
+    move |s, answer, tx| {
+        s.event(tx, |app, ev| match answer {
+            Ok(Some(path)) => then(app, path, ev),
+            Ok(None) => {}
+            Err(_) => ev.toast("Couldn’t open the file dialog"),
+        });
     }
 }
 
@@ -101,6 +166,8 @@ pub(crate) struct UiState {
     toast_due: f64,
     pub show_content: bool,
     pub searching: bool,
+    /// Whether there is a sidebar to search, so that typing anywhere starts it.
+    pub searchable: Cell<bool>,
 }
 
 impl UiState {
@@ -168,6 +235,8 @@ impl<A: App> Shell<A> {
         cx.reduced_motion(style.prefs.reduced_motion);
         cx.foreground(style.fg);
         cx.focus_ring(2.0, -2.0, style.focus());
+        // As in GTK, Enter does what Space does.
+        cx.press_on_return();
         cx.titlebar_height(HEADER_HEIGHT);
         let (width, height) = cx.window_size();
         let search = self.ui.search_text().to_owned();
@@ -187,6 +256,7 @@ impl<A: App> Shell<A> {
             pane: width,
             maximized: cx.is_maximized() || cx.is_full_screen(),
             focused: cx.window_focused(),
+            enabled: true,
             edges: (true, true),
             back: None,
             corners: [0.0; 4],
@@ -221,17 +291,29 @@ pub struct Build<'a, A> {
     pub(crate) edges: (bool, bool),
     /// What a header bar's back button does.
     pub(crate) back: Option<Action<A>>,
+    /// False while a group that can't be used is built: nothing in it reacts.
+    pub(crate) enabled: bool,
     /// Corner radii (from the top left, clockwise) of the row being built, for its highlight.
     pub corners: [f32; 4],
 }
 
 impl<A: App> Build<'_, A> {
+    /// How wide the window is.
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
     /// Turns an app handler into one Rune can call.
     pub fn press(
         &self,
         f: impl Fn(&mut A, &mut Event<'_>) + 'static,
     ) -> impl Fn(&mut Shell<A>, &mut Tx) + 'static {
-        move |s: &mut Shell<A>, tx: &mut Tx| s.event(tx, &f)
+        let enabled = self.enabled;
+        move |s: &mut Shell<A>, tx: &mut Tx| {
+            if enabled {
+                s.event(tx, &f)
+            }
+        }
     }
 }
 
@@ -296,7 +378,9 @@ impl<A: App> Application<A> {
             poll: Some(|s, _, tx| s.poll(tx)),
             on_key: Some(|s, key, tx| {
                 let mut used = false;
-                s.event(tx, |app, ev| used = app.key(key, ev));
+                s.event(tx, |app, ev| {
+                    used = app.key(key, ev) || start_search(key, ev)
+                });
                 used
             }),
             ..AppSpec::without_init(self.title, self.size, |s: &Shell<A>, cx| s.view(cx))

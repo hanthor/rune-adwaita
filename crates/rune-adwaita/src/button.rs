@@ -4,7 +4,7 @@ use rune::{Color, El, row, text};
 
 use crate::app::{Action, App, Build, Event};
 use crate::icon::symbolic;
-use crate::style::{BUTTON_RADIUS, Style};
+use crate::style::{BUTTON_RADIUS, Style, blend};
 
 /// How much a button stands out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,8 +28,8 @@ impl ButtonStyle {
             Self::Flat => (Color::TRANSPARENT, s.tint(0.07), s.tint(0.16), s.fg),
             Self::Suggested => (
                 s.accent_bg,
-                s.accent_bg.mix(Color::WHITE, 0.1),
-                s.accent_bg.mix(Color::BLACK, 0.2),
+                blend(s.accent_bg, Color::WHITE, 0.1),
+                blend(s.accent_bg, Color::BLACK, 0.2),
                 s.accent_fg,
             ),
             Self::Destructive => {
@@ -61,6 +61,8 @@ pub struct Button<A> {
     show_label: bool,
     style: ButtonStyle,
     pill: bool,
+    circular: bool,
+    min_width: f32,
     enabled: bool,
     on_press: Action<A>,
 }
@@ -75,6 +77,8 @@ impl<A: App> Button<A> {
             show_label: true,
             style: ButtonStyle::Regular,
             pill: false,
+            circular: false,
+            min_width: 34.0,
             enabled: true,
             on_press: Rc::new(|_, _| {}),
         }
@@ -96,9 +100,27 @@ impl<A: App> Button<A> {
         self
     }
 
+    /// Puts an icon before the label.
+    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
     /// Large and round, for the one action of an empty page.
     pub fn pill(mut self) -> Self {
         self.pill = true;
+        self
+    }
+
+    /// The least width, to match another button.
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.min_width = width.max(34.0);
+        self
+    }
+
+    /// Round, for an icon (`.circular`).
+    pub fn circular(mut self) -> Self {
+        self.circular = true;
         self
     }
 
@@ -124,6 +146,7 @@ impl<A: App> Button<A> {
         let (px, py) = match (self.show_label, self.pill) {
             (false, _) => (0.0, 0.0),
             (_, true) => (32.0, 10.0),
+            (true, false) if self.icon.is_some() => (12.0, 5.0),
             (true, false) => (17.0, 5.0),
         };
         let e = row()
@@ -133,8 +156,12 @@ impl<A: App> Button<A> {
             .px(px)
             .py(py)
             .min_h(if self.pill { 44.0 } else { 34.0 })
-            .min_w(34.0);
-        let e = e.radius(if self.pill { 999.0 } else { BUTTON_RADIUS });
+            .min_w(self.min_width);
+        let e = e.radius(if self.pill || self.circular {
+            999.0
+        } else {
+            BUTTON_RADIUS
+        });
         let (mut e, fg) = self.style.paint(e, s);
         if let Some(name) = &self.icon {
             e = e.child(symbolic(name, 16.0, fg));

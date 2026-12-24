@@ -83,6 +83,7 @@ pub(crate) fn radio(on: bool, s: &Style) -> El {
         .size(20.0, 20.0)
         .radius(10.0)
         .center()
+        .mx(3.0)
         .a11y_hidden();
     if on {
         e.fill(s.accent_bg)
@@ -98,63 +99,151 @@ pub(crate) struct Scale<A> {
     pub value: f64,
     pub range: (f64, f64),
     pub step: f64,
+    /// Ticks under the bar, with words or not.
+    pub marks: Vec<(f64, Option<String>)>,
+    /// Colors along the bar in place of how full it is.
+    pub gradient: Option<(Color, Color)>,
+    /// Whether the bar is filled up to the value.
+    pub filled: bool,
     pub enabled: bool,
     pub on_change: Callback<A, f64>,
 }
 
 impl<A: App> Scale<A> {
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            value: 0.0,
+            range: (0.0, 1.0),
+            step: 0.0,
+            marks: Vec::new(),
+            gradient: None,
+            filled: true,
+            enabled: true,
+            on_change: Rc::new(|_, _, _| {}),
+        }
+    }
+
     pub fn build(self, s: &Style) -> El {
-        const HEIGHT: f32 = 30.0;
-        const KNOB: (f32, f32) = (24.0, 18.0);
-        const BAR: f32 = 6.0;
+        const PAD: f32 = 12.0;
+        const KNOB: f32 = 20.0;
+        const BAR: f32 = 4.0;
+        // The middle of the knob stays this far inside the bar's ends.
+        const INSET: f32 = 2.0;
+        let marked = !self.marks.is_empty();
+        // One with colors has to show them.
+        let thick = if self.gradient.is_some() { 2.0 } else { 0.0 };
+        let line = s.sp(17.0);
+        let words = self.marks.iter().any(|(_, word)| word.is_some());
+        let height = 2.0 * thick
+            + match (marked, words) {
+                (false, _) => PAD + BAR + PAD,
+                (true, false) => PAD + BAR + 12.0,
+                (true, true) => PAD + BAR + 12.0 + line,
+            };
         let on_change = self.on_change;
-        let mut slider = Slider::new(self.key, self.value as f32)
+        let slider = Slider::new(self.key, self.value as f32)
             .range(self.range.0 as f32..=self.range.1 as f32)
             .step(self.step as f32)
             .label(self.label)
-            .knob_size(KNOB.0)
+            .knob_size(BAR)
             .disabled(!self.enabled)
             .on_change_tx(move |shell: &mut Shell<A>, v, _done, tx| {
                 shell.event(tx, |app, ev| on_change(app, v as f64, ev));
             });
-        let at = ((self.value - self.range.0) / (self.range.1 - self.range.0)).clamp(0.0, 1.0);
-        let at = if at.is_finite() { at as f32 } else { 0.0 };
-        let bar = |key| {
-            let e = el()
-                .key(key)
-                .h(BAR)
-                .mt((HEIGHT - BAR) / 2.0)
-                .radius(BAR / 2.0);
-            e.a11y_hidden()
+        let range = self.range;
+        let share = |value: f64| {
+            let at = ((value - range.0) / (range.1 - range.0)).clamp(0.0, 1.0);
+            if at.is_finite() { at as f32 } else { 0.0 }
         };
-        let visual = el()
-            .w_full()
-            .h(HEIGHT)
-            .grid_columns(&[
-                GridTrack::new(0.0, at * 2.0),
-                GridTrack::fixed(KNOB.0),
-                GridTrack::new(0.0, (1.0 - at) * 2.0),
-            ])
-            .child(bar("trough").grid_place(0, 3, 0, 1).fill(s.trough()))
-            .child(
-                bar("fill")
-                    .grid_place(0, 2, 0, 1)
-                    .mr(KNOB.0 / 2.0)
-                    .fill(s.accent_bg),
-            )
-            .child(
-                el().key("knob")
-                    .grid_place(1, 1, 0, 1)
-                    .size(KNOB.0, KNOB.1)
-                    .mt((HEIGHT - KNOB.1) / 2.0)
-                    .radius(KNOB.1 / 2.0)
-                    .fill(Color::WHITE)
-                    .border(1.0, Color::BLACK.alpha(0.1))
-                    .box_shadow(shadow(2.0, 4.0, 0.0, Color::BLACK.alpha(0.2)))
-                    .a11y_hidden(),
-            );
-        slider = slider.content(visual);
-        slider.build()
+        // Something with its middle at `at` of the way along the bar.
+        let place = |at: f32, thing: El| {
+            row()
+                .absolute(PAD + INSET, 0.0)
+                .pin(Some(PAD + INSET), Some(0.0), Some(PAD + INSET), Some(0.0))
+                .grid_columns(&[
+                    GridTrack::new(0.0, at),
+                    GridTrack::fixed(0.0),
+                    GridTrack::new(0.0, 1.0 - at),
+                ])
+                .child(el().grid_place(1, 1, 0, 1).w(0.0).h_full().child(thing))
+                .a11y_hidden()
+        };
+        let at = share(self.value);
+        let trough = |e: El| {
+            e.pin(Some(PAD), Some(PAD), Some(PAD), None)
+                .h(BAR + 2.0 * thick)
+                .radius(BAR / 2.0 + thick)
+                .a11y_hidden()
+        };
+        let mut visual = el().w_full().h(height);
+        visual = match self.gradient {
+            Some((from, to)) => visual.child(
+                trough(el()).linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, from), (1.0, to)]),
+            ),
+            None if !self.filled => visual.child(trough(el()).fill(s.trough())),
+            None => {
+                let fill = row()
+                    .pin(Some(PAD), Some(PAD), Some(PAD), None)
+                    .h(BAR)
+                    .grid_columns(&[GridTrack::new(0.0, at), GridTrack::new(0.0, 1.0 - at)])
+                    .child(
+                        el().grid_place(0, 1, 0, 1)
+                            .h(BAR)
+                            .radius(BAR / 2.0)
+                            .fill(s.accent_bg),
+                    );
+                visual
+                    .child(trough(el()).fill(s.trough()))
+                    .child(fill.a11y_hidden())
+            }
+        };
+        for (value, word) in self.marks {
+            let at = share(value);
+            let tick = el()
+                .absolute(-0.5, PAD + BAR + 6.0)
+                .size(1.0, 6.0)
+                .fill(s.dimmed());
+            visual = visual.child(place(at, tick));
+            if let Some(word) = word {
+                // Under its mark, but no further out than the ends of the row. How wide it is
+                // isn't known yet, so this goes by its letters.
+                let wide = s.sp(7.2) * word.chars().count() as f32;
+                let over = (wide / 2.0 - 14.0).max(0.0);
+                let shift = match at {
+                    a if a <= 0.0 => over,
+                    a if a >= 1.0 => -over,
+                    _ => 0.0,
+                };
+                let word = text(word).font(s.body()).color(s.dimmed());
+                let word = row()
+                    .absolute(shift - 60.0, PAD + BAR + 12.0)
+                    .size(120.0, line)
+                    .center()
+                    .child(word);
+                visual = visual.child(place(at, word));
+            }
+        }
+        let (half, middle) = (KNOB / 2.0, PAD + BAR / 2.0);
+        let mut knob = el()
+            .key("knob")
+            .absolute(-half, middle - half)
+            .size(KNOB, KNOB)
+            .fill(Color::WHITE);
+        knob = knob.box_shadow(shadow(0.0, 0.0, 1.0, Color::BLACK.alpha(0.1)));
+        // Points at the marks.
+        knob = if marked {
+            let mut below = shadow(1.0, 4.0, 0.0, Color::BLACK.alpha(0.2));
+            below.x = 1.0;
+            knob.corners([half, half, 0.0, half])
+                .box_shadow(below)
+                .rotate(std::f32::consts::FRAC_PI_4)
+        } else {
+            knob.radius(half)
+                .box_shadow(shadow(2.0, 4.0, 0.0, Color::BLACK.alpha(0.2)))
+        };
+        slider.content(visual.child(place(at, knob))).build()
     }
 }
 
@@ -312,6 +401,12 @@ impl<A: App> ToggleGroup<A> {
         let (flat, inset) = (self.flat, if self.flat { 0.0 } else { 3.0 });
         let radius = if self.round { 17.0 } else { BUTTON_RADIUS };
         let even = self.even;
+        // Every option is as wide as the widest, by holding the labels of all of them.
+        let labels: Vec<_> = if even {
+            self.choices.iter().map(|c| c.label.clone()).collect()
+        } else {
+            Vec::new()
+        };
         let side = if self.round { 15.0 } else { 11.0 };
         // Separators are a pixel wide with one on each side.
         let track = row().px(inset).py(inset).gap(3.0).radius(radius);
@@ -336,7 +431,7 @@ impl<A: App> ToggleGroup<A> {
                     .center()
                     .min_h(34.0 - inset * 2.0)
                     .radius(radius - inset);
-                let e = if even { e.w(0.0).grow(1.0) } else { e };
+                let e = if even { e.grow(1.0) } else { e };
                 let icon = icons.get(o.index).cloned().flatten();
                 let e = if icon.is_some() {
                     e.min_w(34.0)
@@ -368,7 +463,15 @@ impl<A: App> ToggleGroup<A> {
                     return e.help(o.label.to_owned());
                 }
                 let label = text(o.label.to_owned()).font(s.heading()).color(s.fg);
-                e.child(label.align(Align::Center).a11y_hidden())
+                let label = label.align(Align::Center).a11y_hidden();
+                if !even {
+                    return e.child(label);
+                }
+                let room = labels
+                    .iter()
+                    .map(|l| text(l.clone()).font(s.heading()).h(0.0).opacity(0.0))
+                    .map(El::a11y_hidden);
+                e.child(col().items_center().child(label).children(room))
             })
             .on_select_tx(move |shell: &mut Shell<A>, _, id: &str, tx| {
                 let id = id.to_owned();

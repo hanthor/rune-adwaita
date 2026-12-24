@@ -140,6 +140,21 @@ impl Settings {
         self.open(key).is_some_and(|s| s.is_writable(key.name))
     }
 
+    /// The value as it is, for types that have no function here.
+    pub fn variant(&self, key: Key) -> Option<Variant> {
+        self.value(key)
+    }
+
+    /// The value it has until somebody changes it.
+    pub fn default_value(&self, key: Key) -> Option<Variant> {
+        self.open(key)?.default_value(key.name)
+    }
+
+    /// Stores any value; false if the key is missing, locked, or can't hold it.
+    pub fn set_variant(&self, key: Key, value: &Variant) -> bool {
+        self.set(key, value)
+    }
+
     fn value(&self, key: Key) -> Option<Variant> {
         Some(self.open(key)?.value(key.name))
     }
@@ -197,6 +212,23 @@ impl Settings {
     /// Stores pairs of strings.
     pub fn set_map(&self, key: Key, value: &BTreeMap<String, String>) -> bool {
         self.set(key, &value.to_variant())
+    }
+
+    /// A list of pairs of strings, in order; empty when it is missing.
+    pub fn pairs(&self, key: Key) -> Vec<(String, String)> {
+        self.value(key).and_then(|v| v.get()).unwrap_or_default()
+    }
+
+    /// Stores a list of pairs of strings.
+    pub fn set_pairs(&self, key: Key, value: &[(String, String)]) -> bool {
+        self.set(key, &value.to_variant())
+    }
+
+    /// The GVariant type of the key, e.g. `as`; empty when it is missing.
+    pub fn kind(&self, key: Key) -> String {
+        self.value(key)
+            .map(|v| v.type_().as_str().to_owned())
+            .unwrap_or_default()
     }
 
     /// A key of any number type; 0 when it is missing.

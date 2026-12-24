@@ -1,6 +1,21 @@
 //! The settings this app reads and writes.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
+
 use adw::prelude::Key;
+
+/// Keeps a path, as keys hold static strings; there are only as many as apps and shortcuts.
+pub fn kept(path: &str) -> &'static str {
+    thread_local!(static PATHS: RefCell<HashSet<&'static str>> = RefCell::default());
+    PATHS.with_borrow_mut(|paths| {
+        paths.get(path).copied().unwrap_or_else(|| {
+            let path: &'static str = path.to_owned().leak();
+            paths.insert(path);
+            path
+        })
+    })
+}
 
 macro_rules! path {
     () => {
@@ -36,6 +51,8 @@ keys! {
         TEXT_SCALE "text-scaling-factor"
         CURSOR_SIZE "cursor-size"
         LOCATE_POINTER "locate-pointer"
+        CURSOR_BLINK "cursor-blink"
+        CURSOR_BLINK_TIME "cursor-blink-time"
         OVERLAY_SCROLLING "overlay-scrolling"
         BATTERY_PERCENTAGE "show-battery-percentage"
         CLOCK_FORMAT "clock-format"
@@ -48,6 +65,7 @@ keys! {
         EDGE_TILING "edge-tiling"
         DYNAMIC_WORKSPACES "dynamic-workspaces"
         PRIMARY_ONLY "workspaces-only-on-primary"
+        OVERLAY "overlay-key"
     }
     sound "org.gnome.desktop.sound" {
         EVENTS "event-sounds"
@@ -60,8 +78,9 @@ keys! {
     }
     wm_preferences "org.gnome.desktop.wm.preferences" {
         WORKSPACES "num-workspaces"
-        AUDIBLE_BELL "audible-bell"
         VISUAL_BELL "visual-bell"
+        VISUAL_BELL_TYPE "visual-bell-type"
+        FOCUS "focus-mode"
     }
     proxy "org.gnome.system.proxy" { MODE "mode" URL "autoconfig-url" IGNORE "ignore-hosts" }
     proxy_http "org.gnome.system.proxy.http" { HOST "host" PORT "port" }
@@ -95,6 +114,7 @@ keys! {
         SPEED "speed"
         ACCELERATION "accel-profile"
         NATURAL_SCROLL "natural-scroll"
+        DOUBLE_CLICK "double-click"
     }
     touchpad "org.gnome.desktop.peripherals.touchpad" {
         SEND_EVENTS "send-events"
@@ -102,16 +122,47 @@ keys! {
         TAP_TO_CLICK "tap-to-click"
         NATURAL_SCROLL "natural-scroll"
         TWO_FINGER_SCROLL "two-finger-scrolling-enabled"
+        EDGE_SCROLL "edge-scrolling-enabled"
         WHILE_TYPING "disable-while-typing"
         CLICK_METHOD "click-method"
+    }
+    pointing_stick "org.gnome.desktop.peripherals.pointingstick" {
+        SPEED "speed"
+        ACCELERATION "accel-profile"
     }
     keyboard "org.gnome.desktop.peripherals.keyboard" {
         REPEAT "repeat"
         DELAY "delay"
         INTERVAL "repeat-interval"
-        NUM_LOCK "remember-numlock-state"
     }
-    input_sources "org.gnome.desktop.input-sources" { PER_WINDOW "per-window" }
+    input_sources "org.gnome.desktop.input-sources" {
+        PER_WINDOW "per-window"
+        SOURCES "sources"
+        OPTIONS "xkb-options"
+    }
+    file_sharing "org.gnome.desktop.file-sharing" { PASSWORD "require-password" }
+    media_keys "org.gnome.settings-daemon.plugins.media-keys" { OWN "custom-keybindings" }
+    background "org.gnome.desktop.background" {
+        LIGHT "picture-uri"
+        DARK "picture-uri-dark"
+        STYLE "picture-options"
+        SHADING "color-shading-type"
+        COLOR "primary-color"
+        COLOR_2 "secondary-color"
+    }
+    screen_time "org.gnome.desktop.screen-time-limits" {
+        HISTORY "history-enabled"
+        LIMITED "daily-limit-enabled"
+        LIMIT "daily-limit-seconds"
+        GRAY "grayscale"
+    }
+    breaks "org.gnome.desktop.break-reminders" { SELECTED "selected-breaks" }
+    eyesight "org.gnome.desktop.break-reminders.eyesight" { SOUND "play-sound" }
+    movement "org.gnome.desktop.break-reminders.movement" {
+        SOUND "play-sound"
+        EVERY "interval-seconds"
+        LASTS "duration-seconds"
+    }
     power "org.gnome.settings-daemon.plugins.power" {
         AMBIENT "ambient-enabled"
         DIM "idle-dim"
@@ -132,14 +183,22 @@ keys! {
     a11y_interface "org.gnome.desktop.a11y.interface" {
         HIGH_CONTRAST "high-contrast"
         STATUS_SHAPES "show-status-shapes"
+        REDUCED_MOTION "reduced-motion"
+        FOCUS_TIMEOUT "keyboard-focus-visible-timeout"
     }
     a11y_keyboard "org.gnome.desktop.a11y.keyboard" {
         BY_KEYBOARD "enable"
         STICKY "stickykeys-enable"
+        STICKY_OFF "stickykeys-two-key-off"
+        STICKY_BEEP "stickykeys-modifier-beep"
         SLOW "slowkeys-enable"
         SLOW_DELAY "slowkeys-delay"
+        SLOW_PRESSED "slowkeys-beep-press"
+        SLOW_ACCEPTED "slowkeys-beep-accept"
+        SLOW_REJECTED "slowkeys-beep-reject"
         BOUNCE "bouncekeys-enable"
         BOUNCE_DELAY "bouncekeys-delay"
+        BOUNCE_REJECTED "bouncekeys-beep-reject"
         MOUSE "mousekeys-enable"
         TOGGLE "togglekeys-enable"
     }
@@ -148,11 +207,32 @@ keys! {
         SECONDARY_DELAY "secondary-click-time"
         HOVER_CLICK "dwell-click-enabled"
         HOVER_DELAY "dwell-time"
+        HOVER_THRESHOLD "dwell-threshold"
+    }
+    a11y_magnifier "org.gnome.desktop.a11y.magnifier" {
+        FACTOR "mag-factor"
+        LENS "lens-mode"
+        EDGES "scroll-at-edges"
+        AREA "screen-position"
+        FOLLOW "mouse-tracking"
+        CROSS "show-cross-hairs"
+        CROSS_CLIP "cross-hairs-clip"
+        CROSS_THICKNESS "cross-hairs-thickness"
+        CROSS_LENGTH "cross-hairs-length"
+        CROSS_COLOR "cross-hairs-color"
+        INVERT "invert-lightness"
+        BRIGHTNESS_RED "brightness-red"
+        BRIGHTNESS_GREEN "brightness-green"
+        BRIGHTNESS_BLUE "brightness-blue"
+        CONTRAST_RED "contrast-red"
+        CONTRAST_GREEN "contrast-green"
+        CONTRAST_BLUE "contrast-blue"
+        SATURATION "color-saturation"
     }
     screensaver "org.gnome.desktop.screensaver" {
+        PICTURE "picture-uri"
         LOCK "lock-enabled"
         LOCK_DELAY "lock-delay"
-        LOCK_ON_SUSPEND "ubuntu-lock-on-suspend"
     }
     privacy "org.gnome.desktop.privacy" {
         NO_CAMERA "disable-camera"
@@ -164,6 +244,7 @@ keys! {
         EMPTY_TEMP "remove-old-temp-files"
         OLD_AGE "old-files-age"
         USB "usb-protection"
+        SCREEN "privacy-screen"
         TECHNICAL_REPORTS "report-technical-problems"
     }
     location "org.gnome.system.location" { ENABLED "enabled" }
@@ -175,7 +256,7 @@ keys! {
         TEMPERATURE "night-light-temperature"
     }
     datetime "org.gnome.desktop.datetime" { AUTOMATIC_ZONE "automatic-timezone" }
-    calendar "org.gnome.desktop.calendar" { WEEK_NUMBERS "show-weekdate" }
+    calendar "org.gnome.desktop.calendar" { WEEK_NUMBERS "show-weekdate" WEEK_START "week-start-day" }
 
     tuna_wm "org.tuna.shell.wm" {
         LAYOUT "layout-mode"
@@ -210,6 +291,18 @@ keys! {
         SENSITIVITY "strip-swipe-sensitivity"
         FRICTION "strip-swipe-friction"
         ANIMATION "animation-time"
+        WIDTHS "preset-column-widths"
+        RULES "window-rules"
+        SELECTION_RADIUS "selection-border-radius"
+        GRADIENT_ACTIVE "focus-ring-active-gradient"
+        GRADIENT_INACTIVE "focus-ring-inactive-gradient"
+        GRADIENT_URGENT "focus-ring-urgent-gradient"
+        SWITCH_ANIMATION "workspace-switch-animation"
+        VIEW_ANIMATION "view-movement-animation"
+        MOVE_ANIMATION "window-movement-animation"
+        RESIZE_ANIMATION "window-resize-animation"
+        OPEN_ANIMATION "window-open-animation"
+        CLOSE_ANIMATION "window-close-animation"
     }
     mosaic "org.tuna.shell.mosaic" { OVERFLOW "overflow" }
     blur "org.tuna.shell.blur" {
@@ -251,6 +344,14 @@ keys! {
         SCROLL "scroll-action"
         INDICATOR "running-indicator-style"
         START_ON_DESKTOP "disable-overview-on-startup"
+        PUSH "pressure-threshold"
+        SHOW_DELAY "show-delay"
+        HIDE_DELAY "hide-delay"
+        LENGTH "height-fraction"
+        MONITOR "preferred-monitor-by-connector"
+        MOUNTS_MOUNTED "show-mounts-only-mounted"
+        SHIFT_CLICK "shift-click-action"
+        SHIFT_MIDDLE_CLICK "shift-middle-click-action"
     }
     restore "org.tuna.desktop.session" { APPS "app-restore" }
     color_filter "org.tuna.shell.color-filter" {
@@ -266,7 +367,49 @@ keys! {
     }
     pointer "org.tuna.shell.pointer" { SHAKE "shake-to-find" }
     tray "org.tuna.shell.tray" { ENABLED "enabled" }
-    extensions "org.tuna.shell.extensions" { DISABLE_USER "disable-user-extensions" }
+    extensions "org.tuna.shell.extensions" {
+        DISABLE_USER "disable-user-extensions"
+        ENABLED "enabled-extensions"
+        REVOKED "revoked-capabilities"
+    }
+    remote_desktop "org.gnome.desktop.remote-desktop.rdp" {
+        ENABLED "enable"
+        VIEW_ONLY "view-only"
+        PORT "port"
+        CERTIFICATE "tls-cert"
+        KEY "tls-key"
+    }
+    tuna_shell "org.tuna.shell" { AGENT "default-agent" }
+    dictation "org.tuna.dictation" {
+        SERVER "endpoint"
+        MODEL "model"
+        REMOTE "allow-remote"
+    }
+    launcher "org.tuna.shell.launcher" {
+        WINDOWS_YES "list-windows-allowed-clients"
+        WINDOWS_NO "list-windows-denied-clients"
+        CLIPBOARD_YES "clipboard-history-allowed-clients"
+        CLIPBOARD_NO "clipboard-history-denied-clients"
+        APPS "app-ids"
+    }
+    blur_popup "org.tuna.shell.blur-my-shell.popup" at "/org/gnome/shell/extensions/blur-my-shell/popup/" {
+        MENUS "blur-menus"
+        CALENDAR "blur-calendar"
+        NOTIFICATIONS "blur-notifications"
+        OSDS "blur-osds"
+        SWITCHERS "blur-switchers"
+        DIALOGS "blur-dialogs"
+        BEHIND_DIALOGS "blur-behind-dialogs"
+        CANDIDATES "blur-candidates"
+        KEYBOARD "blur-keyboard"
+        SCREENSHOT "blur-screenshot"
+    }
+    blur_app "org.tuna.shell.blur-my-shell.applications" at "/org/gnome/shell/extensions/blur-my-shell/applications/" {
+        ENABLED "blur"
+        ALL "enable-all"
+        ONLY "whitelist"
+        NEVER "blacklist"
+    }
     tuna_search "org.tuna.shell.search" { FUZZY "fuzzy-app-search" }
     caffeine "org.tuna.shell.caffeine" {
         TOGGLE "show-toggle"
@@ -274,8 +417,12 @@ keys! {
         INDICATOR "show-indicator"
         NOTIFY "show-notifications"
         TIMER "show-timer"
+        TIMES "duration-timer-list"
     }
-    app_menu "org.tuna.shell.app-menu" { STORE_PAGES "flatpak-store-pages" }
+    app_menu "org.tuna.shell.app-menu" {
+        STORE_PAGES "flatpak-store-pages"
+        STORE "store-app-id"
+    }
     updates "org.tuna.shell.updates" {
         ENABLED "enabled"
         INTERVAL "check-interval"

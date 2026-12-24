@@ -77,16 +77,41 @@ It covers the first screen of each page, not hovering, animations or dialogs.
 Tuna Desktop's own settings inside the ones they belong to: the dock, top bar and blur in
 Appearance, window layouts in Multitasking, Caffeine in Power, and so on.
 
-Made here: Wi-Fi, Network, Proxy, Bluetooth, Displays, Night Light, Sound, Power, Multitasking,
-Appearance, Apps, Notifications, Search, Mouse & Touchpad, Keyboard, Accessibility, Privacy & Security
-and System, with languages, date and time, users, updates, Secure Shell and About. They follow
-changes other programs make. Settings that aren't installed are hidden.
+Every panel of GNOME Settings is made here. They follow changes other programs make, and settings
+that aren't installed are hidden.
 
-Not yet: Online Accounts, Sharing, Color and Printers, which open GNOME Settings, as do
-parts of a few others. VPNs can't be added. Sound was
-tried with a real PipeWire and made-up sound cards, the others with imitations of the system's
-services; none on real hardware yet:
+Not yet: connecting an online account opens GNOME Settings, whose library is registered with the
+providers; VPNs can be imported from a file but not typed in; Remote Desktop shares a session but
+can't offer a login screen; and screens and tablets can't be calibrated. A tablet's pens with a
+serial number appear once GNOME Settings has noted them.
+
+Sound was tried with a real PipeWire and made-up sound cards, and Printers with a real CUPS and
+printers that aren't there. VPN import was tried with a real NetworkManager (WireGuard only), and
+Remote Desktop's login with a real keyring, but not the sharing itself. The others were tried with imitations of the system's services, and none
+on real hardware yet:
 `apps/tuna-settings/dev/mock-services.py cargo run -p tuna-settings -- display`.
+
+### In a desktop
+
+Tuna Settings runs once: `tuna-settings PANEL` turns the window that is open to that panel and brings
+it to the front. Runa Tuna, Tuna Desktop's shell on Rune, opens it that way from quick settings, and
+its `runa/settings` checks the two together.
+
+### Compared with GNOME Settings
+
+`scripts/compare-settings.sh` opens GNOME Settings 51.1 and Tuna Settings in the same made-up
+computer, without Tuna Desktop's own settings, and compares 39 pages at 980×1300, 2x. On average
+0.7% of pixels differ visibly, and at most 1.8%. Most of that is the edges of letters. The rest:
+
+- Thunderbolt: GNOME Settings 51.1 always says it isn't supported; here it works.
+- About: the names of the disk and of the logo's file aren't found the same way.
+- Sharing: GNOME Settings opens with the device's name selected.
+- Titles are paler here, as for a window in the background: the script's screen has no keyboard.
+- Users: GNOME Settings dims what needs an administrator, which the made-up computer can't ask for.
+
+With Tuna Desktop's settings installed, the only other differences are those settings. It covers how
+the pages look when opened, in the light style; dialogs and the pages inside them were compared by
+hand, and Mobile Network only with GNOME Settings' source, as it needs a real modem.
 
 ## Desktop shells
 
@@ -94,7 +119,7 @@ services; none on real hardware yet:
 calendar, notifications, the overview's search, app tiles and dash, what goes over windows there,
 the window switcher and on-screen displays. Its functions give plain elements with sizes, colours
 and accessible names; the shell brings the state and the layer-shell surfaces.
-`adw::icon::picture` loads apps' icons, and `adw::icon::bundle` adds icons of your own.
+`adw::icon::picture` loads apps' icons, and `adw::icon::add` adds icons of your own.
 
 Runa Tuna, a proof of concept of Tuna Desktop's shell, is made with it, and is compared there with
 the GTK shell pixel by pixel. Sizes and colours come from that comparison.
@@ -122,4 +147,9 @@ cargo run -p rune --example panel_menu
 
 ## Licence
 
-MIT. It has no code from GTK or libadwaita; sizes and colours follow libadwaita's stylesheet.
+The libraries in `crates/` are under the [MIT licence](LICENSE). They have no code from GTK or
+libadwaita; sizes and colours follow libadwaita's stylesheet.
+
+Tuna Settings, in `apps/tuna-settings`, has icons, pictures and wording from GNOME Settings, so it is
+under the [GNU GPL](apps/tuna-settings/LICENSE), version 3 or later.
+[What comes from where](apps/tuna-settings/NOTICE.md).

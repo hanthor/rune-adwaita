@@ -3,42 +3,95 @@
 //! `tuna-settings [PANEL]` opens a panel, e.g. `tuna-settings dock`.
 
 mod about;
+mod access;
 mod agent;
+mod appearance;
 mod apps;
+mod art;
 mod battery;
 mod bluetooth;
 mod bus;
+mod color;
 mod displays;
+mod hardware;
+mod input;
+mod ipp;
 mod keys;
+mod mouse;
 mod network;
+mod online;
 mod panels;
 mod picker;
+mod printers;
+mod privacy;
 mod proxy;
+mod remote;
+mod sharing;
 mod sound;
 mod system;
+mod tablet;
+mod tuna;
+mod typing;
 mod users;
+mod wallpaper;
+mod wellbeing;
+mod words;
+mod wwan;
+
+use std::collections::HashMap;
 
 use adw::prelude::*;
 use adw::{Accent, Preferences};
 use rune::edit::{Key as Pressed, KeyEvent};
 
 use bus::Bus;
-use panels::{Kind, Panel, SECTIONS};
+use panels::{Panel, SECTIONS};
 
 /// The app.
 pub struct Tuna {
     settings: Settings,
     bus: Bus,
     panel: &'static Panel,
+    /// The devices that point.
+    input: input::Devices,
+    /// The view that is open where a panel has several.
+    tabs: HashMap<&'static str, String>,
     bluetooth: bluetooth::State,
     apps: apps::State,
     displays: displays::State,
+    mouse: mouse::State,
     network: network::State,
+    online: online::State,
+    power: battery::State,
+    printers: printers::State,
+    sharing: sharing::State,
     sound: sound::State,
     system: system::State,
+    tuna: tuna::State,
+    hardware: hardware::State,
+    remote: remote::State,
+    tablet: tablet::State,
+    wwan: wwan::State,
+    typing: typing::State,
     users: users::State,
+    wallpaper: wallpaper::State,
+    wellbeing: wellbeing::State,
+    color: color::State,
     /// The open list to pick from, over any other dialog.
     picker: Option<picker::Picker>,
+    /// What to delete, once it is confirmed.
+    clearing: Option<privacy::Clear>,
+    /// The window of the main menu that is open.
+    window: Option<Shown>,
+    /// The size of text being tried out.
+    text_size: Option<f64>,
+}
+
+/// What the main menu shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    Shortcuts,
+    About,
 }
 
 impl Tuna {
@@ -48,15 +101,63 @@ impl Tuna {
             settings,
             bus,
             panel,
+            input: input::Devices::plugged_in(),
+            tabs: HashMap::new(),
             bluetooth: bluetooth::State::default(),
             apps: apps::State::default(),
             displays: displays::State::default(),
+            mouse: mouse::State::default(),
             network: network::State::default(),
+            online: online::State::default(),
+            power: battery::State::default(),
+            printers: printers::State::default(),
+            sharing: sharing::State::default(),
             sound: sound::State::default(),
             system: system::State::default(),
+            tuna: tuna::State::default(),
+            hardware: hardware::State::default(),
+            remote: remote::State::default(),
+            tablet: tablet::State::default(),
+            wwan: wwan::State::default(),
+            typing: typing::State::default(),
             users: users::State::default(),
+            wallpaper: wallpaper::State::default(),
+            wellbeing: wellbeing::State::default(),
+            color: color::State::default(),
             picker: None,
+            clearing: None,
+            window: None,
+            text_size: None,
         }
+    }
+
+    /// Whether this is Tuna Desktop, which has more to set than GNOME.
+    fn is_tuna(&self) -> bool {
+        self.settings.has(keys::tuna_wm::LAYOUT)
+    }
+
+    /// Gives a page with several views a switcher, and tells which one is open.
+    fn views(
+        &self,
+        page: Page<Self>,
+        of: &'static str,
+        views: impl IntoIterator<Item = View>,
+    ) -> (Page<Self>, String) {
+        let views: Vec<_> = views.into_iter().collect();
+        let first = views.first().map(|v| v.id.clone()).unwrap_or_default();
+        let open = self
+            .tabs
+            .get(of)
+            .filter(|o| views.iter().any(|v| v.id == **o));
+        let open = open.cloned().unwrap_or(first);
+        if views.len() < 2 {
+            return (page, open);
+        }
+        let switcher =
+            ViewSwitcher::new(views, open.clone()).on_select(move |t: &mut Self, id, _| {
+                t.tabs.insert(of, id);
+            });
+        (page.title_widget(switcher), open)
     }
 
     fn open(&mut self, id: &str, ev: &mut Event<'_>) {
@@ -71,6 +172,8 @@ impl Tuna {
     /// Starts what a panel only needs while it is open.
     fn enter(&mut self) {
         use bus::*;
+        // The sidebar only has what there is hardware for.
+        self.bus.follow(&[NETWORK, MODEMS]);
         match self.panel.id {
             "wifi" | "wifi-saved" | "network" => {
                 self.bus.follow(&[NETWORK, RFKILL]);
@@ -81,17 +184,58 @@ impl Tuna {
                 bluetooth::scan(self, true);
             }
             "applications" | "default-apps" | "app-details" | "notifications"
-            | "app-notifications" | "search" => apps::enter(self),
+            | "search-locations" | "app-notifications" | "search" => apps::enter(self),
+            "extensions" => tuna::enter(self),
+            "wwan" => self.bus.follow(&[MODEMS, NETWORK, RFKILL]),
+            "thunderbolt" => self.bus.follow(&[BOLT]),
+            "device-security" => {
+                self.bus.follow(&[FWUPD]);
+                hardware::enter(self);
+            }
+            "remote-desktop" => {
+                self.bus.follow(&[HOSTNAME]);
+                remote::enter(self);
+            }
+            "tablet" => {
+                self.bus.follow(&[DISPLAYS]);
+                tablet::enter(self);
+            }
+            "blur-apps" | "app-access" | "window-rules" => apps::enter(self),
+            "dock-behavior" => self.bus.follow(&[DISPLAYS]),
             "sound" | "volume-levels" | "sound-menu" => sound::enter(self),
             "display" | "night-light" => self.bus.follow(&[DISPLAYS, NIGHT_LIGHT]),
-            "power" => self.bus.follow(&[UPOWER, PROFILES]),
+            "power" => battery::enter(self),
+            "mouse" => self.input = input::Devices::plugged_in(),
+            "privacy" => self.bus.follow(&[BOLT, PROBLEMS]),
+            "screen-lock" => self.bus.follow(&[USB_PROTECTION, DISPLAYS]),
+            "location" | "cameras" => apps::enter(self),
             "region" => {
                 self.bus.follow(&[LOCALE, ACCOUNTS]);
                 system::refresh(self);
             }
-            "datetime" => self.bus.follow(&[TIMEDATE]),
-            "users" => self.bus.follow(&[ACCOUNTS]),
-            "about" => self.bus.follow(&[HOSTNAME]),
+            "online-accounts" | "online-account" => self.bus.follow(&[GOA]),
+            "sharing" | "file-sharing" | "media-sharing" => {
+                self.bus.follow(&[SHARING, HOSTNAME]);
+                sharing::enter(self);
+            }
+            "color" => self.bus.follow(&[COLORD]),
+            "printers" | "printer" => printers::enter(self),
+            "add-printer" => printers::look(self),
+            "keyboard" | "shortcuts" | "shortcut-section" => typing::enter(self),
+            "appearance" => wallpaper::enter(self),
+            "wellbeing" => wellbeing::enter(self),
+            "datetime" => {
+                self.bus.follow(&[TIMEDATE]);
+                system::enter_time(self);
+            }
+            "users" | "user" => {
+                self.bus.follow(&[ACCOUNTS]);
+                system::refresh(self);
+            }
+            "about" => {
+                self.bus.follow(&[HOSTNAME]);
+                system::enter_about(self);
+            }
             "system" | "secure-shell" => {
                 self.bus.follow(&[HOSTNAME]);
                 system::refresh(self);
@@ -104,6 +248,7 @@ impl Tuna {
         if self.panel.id == "bluetooth" {
             bluetooth::scan(self, false);
         }
+        printers::leave(self);
         sound::leave(self);
     }
 
@@ -114,9 +259,18 @@ impl Tuna {
         }
     }
 
+    /// Asks GNOME Settings to sign in to a service.
+    fn connect_account(&mut self, provider: &str, ev: &mut Event<'_>) {
+        self.gnome(&["online-accounts", "add", provider], ev);
+    }
+
     fn open_gnome(&mut self, panel: &str, ev: &mut Event<'_>) {
+        self.gnome(&[panel], ev);
+    }
+
+    fn gnome(&mut self, args: &[&str], ev: &mut Event<'_>) {
         let started = std::process::Command::new("gnome-control-center")
-            .arg(panel)
+            .args(args)
             // GNOME Settings only starts in a desktop it knows.
             .env("XDG_CURRENT_DESKTOP", "GNOME")
             .spawn();
@@ -129,45 +283,92 @@ impl Tuna {
         }
     }
 
-    fn page(&self, panel: &'static Panel) -> Page<Self> {
-        match panel.kind {
-            Kind::Page(build) => build(self, Page::new(panel.title)),
-            Kind::Gnome(about) => {
-                let id = panel.id;
-                let status = StatusPage::new(panel.icon, panel.title)
-                    .description(format!("Tuna Settings doesn’t handle {about} yet."))
-                    .button(
-                        Button::new("open-gnome", "Open GNOME Settings")
-                            .pill()
-                            .style(ButtonStyle::Suggested)
-                            .on_press(move |t: &mut Tuna, ev| t.open_gnome(id, ev)),
-                    );
-                Page::status(panel.title, status)
-            }
+    /// What was opened from the main menu.
+    fn window(&self) -> Option<adw::Dialog<Self>> {
+        let close = |t: &mut Self, _: &mut Event<'_>| t.window = None;
+        Some(match self.window? {
+            Shown::Shortcuts => ShortcutsDialog::new()
+                .section(
+                    "General",
+                    [("Search", "<Control>f"), ("Quit", "<Control>q")],
+                )
+                .on_close(close)
+                .into(),
+            Shown::About => AboutDialog::new(
+                "Settings",
+                "org.gnome.Settings-symbolic",
+                "Tuna Desktop",
+                env!("CARGO_PKG_VERSION"),
+            )
+            .comments("The settings of Tuna Desktop, after those of GNOME")
+            .link("Website", env!("CARGO_PKG_REPOSITORY"))
+            .license("GNU General Public License, version 3 or later")
+            .on_close(close)
+            .into(),
+        })
+    }
+
+    /// Whether there is anything for a panel to be about.
+    fn has(&self, panel: &str) -> bool {
+        match panel {
+            "wifi" => network::has_wifi(self),
+            "wwan" => wwan::has_modem(self),
+            "tablet" => self.input.tablet,
+            _ => true,
         }
     }
 
-    /// Panels and settings whose words all match, as sidebar items.
-    fn matches(&self, query: &str) -> Vec<SidebarItem> {
-        let query = query.to_lowercase();
+    fn page(&self, panel: &'static Panel) -> Page<Self> {
+        (panel.build)(self, Page::new(panel.title))
+    }
+
+    /// What the sidebar shows for `query`: the panels GNOME Settings would, those with it early
+    /// in their name first, and then Tuna Desktop's own pages and settings.
+    fn matches(&self, query: &str) -> (Vec<SidebarItem>, Vec<SidebarItem>) {
+        let query = query.trim().to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
-        let found = |text: &str| {
-            let text = text.to_lowercase();
-            words.iter().all(|w| text.contains(w))
+        let (mut titles, mut own) = (Vec::new(), Vec::new());
+        let panels = SECTIONS.iter().copied().flatten();
+        let page_of = |title: &str| {
+            let mut own = panels.clone().filter(|p| panels::TUNA.contains(&p.id));
+            own.any(|p| p.title == title)
         };
-        let (mut titles, mut settings) = (Vec::new(), Vec::new());
-        for panel in SECTIONS.iter().copied().flatten() {
-            let icon = panel.parent.and_then(panels::find).unwrap_or(panel).icon;
-            if found(panel.title) {
-                titles.push(SidebarItem::new(panel.id, panel.title).icon(icon));
+        for panel in panels.clone().filter(|p| self.has(panels::root(p).id)) {
+            let icon = panels::root(panel).icon;
+            let title = panel.title.to_lowercase();
+            if let Some((_, about, others)) = words::WORDS.iter().find(|w| w.0 == panel.id) {
+                let low = about.to_lowercase();
+                let found = words.iter().all(|w| {
+                    title.contains(w)
+                        || low.contains(w)
+                        || others.split(';').any(|k| k.starts_with(w))
+                });
+                if found {
+                    let item = SidebarItem::new(panel.id, panel.title)
+                        .icon(panels::own_icon(panel).unwrap_or(icon))
+                        .subtitle(*about);
+                    titles.push((title.find(&query).unwrap_or(usize::MAX), item));
+                }
             }
-            for (group, row) in self.page(panel).index() {
+            let tunas = panels::TUNA.contains(&panel.id);
+            let rows = self.page(panel).index();
+            let shown = |key: &str| tunas || key.starts_with("org.tuna.");
+            let rows: Vec<_> = rows
+                .into_iter()
+                // Rows that lead to a page are listed as that page.
+                .filter(|(_, row)| row.visible && shown(&row.key) && !page_of(&row.title))
+                .collect();
+            if tunas && !rows.is_empty() && words.iter().all(|w| title.contains(w)) {
+                own.push(SidebarItem::new(panel.id, panel.title).icon(icon));
+            }
+            for (group, row) in rows {
                 let text = [&row.title, group.as_deref().unwrap_or(""), panel.title].join(" ");
-                let own = row.title.to_lowercase();
+                let (text, name) = (text.to_lowercase(), row.title.to_lowercase());
                 // At least one word is about the setting itself, not only where it is.
-                if row.visible && found(&text) && words.iter().any(|w| own.contains(w)) {
+                let found = words.iter().all(|w| text.contains(w));
+                if found && words.iter().any(|w| name.contains(w)) {
                     let id = format!("{}#{}", panel.id, row.key);
-                    settings.push(
+                    own.push(
                         SidebarItem::new(id, row.title)
                             .subtitle(panel.title)
                             .icon(icon),
@@ -175,26 +376,49 @@ impl Tuna {
                 }
             }
         }
-        titles.extend(settings);
-        titles
+        titles.sort_by_key(|t| t.0);
+        (titles.into_iter().map(|t| t.1).collect(), own)
     }
 }
 
 impl App for Tuna {
     fn view(&self, cx: &ViewCx) -> Window<Self> {
+        let menu = Menu::new()
+            .item("Keyboard Shortcuts", |t: &mut Self, _| {
+                t.window = Some(Shown::Shortcuts);
+            })
+            .item("Help", |_, ev| {
+                let none = None::<&gio::AppLaunchContext>;
+                if gio::AppInfo::launch_default_for_uri("help:gnome-help/prefs", none).is_err() {
+                    ev.toast("The help isn’t installed");
+                }
+            })
+            .item("About Settings", |t: &mut Self, _| {
+                t.window = Some(Shown::About)
+            });
         let sidebar = Sidebar::new("Settings")
+            .header_end(MenuButton::icon(
+                "main-menu",
+                "open-menu-symbolic",
+                "Main Menu",
+                menu,
+            ))
+            .row_height(43.0)
             .searchable()
-            .selected(self.panel.parent.unwrap_or(self.panel.id))
+            .selected(panels::root(self.panel).id)
             .on_select(|t: &mut Tuna, id, ev| {
                 t.open(id.split('#').next().unwrap_or_default(), ev);
             });
         let sidebar = if cx.search.trim().is_empty() {
             SECTIONS.iter().fold(sidebar, |sidebar, section| {
-                let own = section.iter().filter(|p| p.parent.is_none());
+                let own = section
+                    .iter()
+                    .filter(|p| p.parent.is_none() && self.has(p.id));
                 sidebar.section(own.map(|p| SidebarItem::new(p.id, p.title).icon(p.icon)))
             })
         } else {
-            sidebar.section(self.matches(&cx.search))
+            let (panels, own) = self.matches(&cx.search);
+            sidebar.section(panels).section(own)
         };
         let page = self.page(self.panel);
         let page = match self.panel.parent {
@@ -205,13 +429,24 @@ impl App for Tuna {
             .sidebar(sidebar)
             .dialog(bluetooth::dialog(self))
             .dialog(network::dialog(self))
+            .dialog(wwan::dialog(self))
             .dialog(users::dialog(self))
+            .dialog(system::dialog(self))
+            .dialog(remote::dialog(self))
+            .dialog(hardware::dialog(self))
             .dialog(sound::dialog(self))
+            .dialog(typing::dialog(self))
+            .dialog(access::dialog(self))
             .dialog(picker::dialog(self))
+            .dialog(self.window())
             .alert(
                 bluetooth::question(self)
                     .or_else(|| network::question(self))
-                    .or_else(|| users::question(self)),
+                    .or_else(|| users::question(self))
+                    .or_else(|| online::question(self))
+                    .or_else(|| printers::question(self))
+                    .or_else(|| privacy::question(self))
+                    .or_else(|| typing::question(self)),
             )
     }
 
@@ -230,6 +465,9 @@ impl App for Tuna {
     }
 
     fn key(&mut self, key: &KeyEvent, ev: &mut Event<'_>) -> bool {
+        if typing::key(self, key, ev) {
+            return true;
+        }
         match (&key.key, self.panel.parent) {
             (Pressed::Command('f'), _) => ev.set_searching(true),
             (Pressed::Command('q' | 'w'), _) => ev.close(),
@@ -262,9 +500,17 @@ fn main() {
     Application::new("org.tunaos.Settings", "Settings")
         .size(980.0, 640.0)
         .run(move |handle| {
+            adw::icon::add(art::ICONS.iter().copied());
             let settings = Settings::system();
             settings.watch(handle.clone(), keys::SCHEMAS.iter().copied());
             let mut tuna = Tuna::new(settings, Bus::system(handle), first.as_deref());
+            // `app-details` takes the app's id too, and `shortcut-section` the section's name.
+            if let Some(what) = std::env::args().nth(2) {
+                match tuna.panel.id {
+                    "shortcut-section" => tuna.typing.start_with(what),
+                    _ => tuna.start_with_app(&what),
+                }
+            }
             tuna.enter();
             tuna
         });
@@ -283,6 +529,8 @@ mod tests {
         network::sample(&mut bus);
         battery::sample(&mut bus);
         users::sample(&mut bus);
+        color::sample(&mut bus);
+        online::sample(&mut bus);
         bus.put(
             bus::DISPLAYS,
             "/org/gnome/Mutter/DisplayConfig",
@@ -290,10 +538,12 @@ mod tests {
             [(bus::ANSWER, displays::sample())],
         );
         // Tall enough that nothing has to be scrolled to.
-        Tester::new(
-            Tuna::new(Settings::memory(), bus, Some(panel)),
-            (980.0, 1400.0),
-        )
+        let mut tuna = Tuna::new(Settings::memory(), bus, Some(panel));
+        tuna.input = input::Devices {
+            mouse: true,
+            ..tuna.input
+        };
+        Tester::new(tuna, (980.0, 1400.0))
     }
 
     /// Only for schemas chosen for it: an older GNOME rightly lacks some keys, which are hidden.
@@ -352,7 +602,11 @@ mod tests {
         assert!(!s.bool(mutter::DYNAMIC_WORKSPACES));
         assert!(t.has(&panels::id(wm_preferences::WORKSPACES)));
         t.click("dynamic");
-        assert!(!t.has(&panels::id(wm_preferences::WORKSPACES)));
+        t.click(&format!(
+            "{}-increase",
+            panels::id(wm_preferences::WORKSPACES)
+        ));
+        assert!(!s.is_set(wm_preferences::WORKSPACES));
     }
 
     #[test]
@@ -371,20 +625,24 @@ mod tests {
     #[test]
     fn search_finds_settings() {
         let t = start("about");
-        if !t.app().settings.has(mouse::SPEED) {
-            return;
-        }
-        let ids = |q: &str| -> Vec<String> {
-            t.app()
-                .matches(q)
-                .iter()
-                .map(|i| i.id().to_owned())
-                .collect()
+        let names = |items: Vec<SidebarItem>| -> Vec<String> {
+            items.iter().map(|i| i.id().to_owned()).collect()
         };
-        assert!(ids("natural").is_empty());
+        let ids = |q: &str| names(t.app().matches(q).0);
         assert_eq!(ids("mouse")[0], "mouse");
-        assert!(ids("POINTER speed").contains(&format!("mouse#{}", panels::id(mouse::SPEED))));
-        assert!(ids("wifi").is_empty() && ids("wi-fi")[0] == "wifi");
+        assert_eq!(ids("sound"), ["sound", "accessibility"]);
+        assert!(ids("wifi")[0] == "wifi" && ids("wi-fi")[0] == "wifi");
+        // By description, and by a keyword.
+        assert!(ids("projectors")[0] == "display" && ids("wallp")[0] == "appearance");
+        for (id, ..) in words::WORDS {
+            assert!(panels::find(id).is_some(), "{id}");
+        }
+        for id in panels::TUNA {
+            assert!(panels::find(id).is_some(), "{id}");
+        }
+        let own = names(t.app().matches("DOCK").1);
+        let installed = t.app().settings.has(keys::dock::POSITION);
+        assert_eq!(own.iter().any(|i| i == "dock"), installed);
     }
 
     #[test]
@@ -475,12 +733,13 @@ mod tests {
     #[test]
     fn screens_are_arranged() {
         let mut t = start("display");
-        assert!(t.reads("1 Built-in display") && !t.has("displays-apply"));
-        t.act(|t, ev| t.open("display", ev));
+        assert!(t.has("arrange-1") && !t.has("displays-apply"));
+        t.click("open-screen1");
+        assert!(t.reads("Resolution"));
         t.click("screen1-on");
-        assert!(t.has("displays-apply") && !t.reads("Position"));
+        assert!(t.has("displays-apply") && !t.reads("Resolution"));
         t.click("displays-cancel");
-        assert!(t.reads("Position"));
+        assert!(t.reads("Resolution"));
         t.click("screen1-on");
         t.click("displays-apply");
         let calls = t.app().bus.calls();
@@ -525,7 +784,7 @@ mod tests {
         );
         t.act(|t, ev| t.open("applications", ev));
         t.click("app-org.b.Files");
-        assert!(t.reads("Not sandboxed") && !t.has("may-background"));
+        assert!(t.has("app-launch") && !t.has("may-background"));
     }
 
     #[test]
@@ -535,7 +794,8 @@ mod tests {
         if !t.app().settings.has(keys::search_providers::ORDER) {
             return;
         }
-        t.click("up-org.b.Files");
+        t.click("more-org.b.Files");
+        t.click("more-org.b.Files-Move Up");
         t.click("results-org.b.Files");
         t.click("results-org.a.Cheese");
         let s = &t.app().settings;
@@ -572,5 +832,274 @@ mod tests {
         assert!(t.reads("61 %") && t.reads("2 hours 5 minutes remaining"));
         t.click("mode-power-saver");
         assert_eq!(t.app().bus.calls()[0].method, "Set");
+    }
+
+    #[test]
+    fn shortcuts_are_changed() {
+        let mut t = start("shortcuts");
+        let s = t.app().settings.clone();
+        let close = Key::new("org.gnome.desktop.wm.keybindings", "close");
+        let maximize = Key::new("org.gnome.desktop.wm.keybindings", "maximize");
+        assert!(s.set_strings(close, &["<Alt>F4".into()]));
+        let press = |t: &mut Tester<Tuna>, key: Pressed, mods: rune::Mods| {
+            t.act(move |app, ev| {
+                app.key(&KeyEvent { key, mods }, ev);
+            });
+        };
+        let alt = rune::Mods {
+            alt: true,
+            ..Default::default()
+        };
+        t.click("shortcut-search-entry");
+        t.type_text("nothing like this");
+        assert!(t.reads("No Results Found"));
+        t.act(|t, _| t.typing.start_with("Windows".into()));
+        t.act(|t, ev| t.open("shortcut-section", ev));
+        t.click(&panels::id(maximize));
+        assert!(t.app().typing.is_editing());
+        press(&mut t, Pressed::Function(4), alt);
+        assert!(t.reads("already being used for “Close window”"));
+        t.click("keys-set");
+        assert_eq!(s.strings(maximize), ["<Alt>F4"]);
+        assert!(s.strings(close).is_empty());
+        assert!(!t.app().typing.is_editing());
+        // Escape changes nothing.
+        t.click(&panels::id(maximize));
+        press(&mut t, Pressed::Escape, Default::default());
+        assert!(!t.app().typing.is_editing());
+        assert_eq!(s.strings(maximize), ["<Alt>F4"]);
+        t.click(&format!("reset-{}", panels::id(maximize)));
+        assert!(!s.is_set(maximize));
+
+        // The other direction follows.
+        let switch = |name| Key::new("org.gnome.desktop.wm.keybindings", name);
+        t.act(|t, _| t.typing.start_with("Navigation".into()));
+        t.click(&panels::id(switch("switch-windows")));
+        press(&mut t, Pressed::Tab, alt);
+        t.click("keys-set");
+        assert_eq!(s.strings(switch("switch-windows")), ["<Alt>Tab"]);
+        assert_eq!(
+            s.strings(switch("switch-windows-backward")),
+            ["<Shift><Alt>Tab"]
+        );
+        t.act(|t, ev| t.open("shortcuts", ev));
+        t.act(|t, _| t.typing.clear_search());
+        t.click("shortcuts-reset");
+        t.click("response-reset");
+        assert!(!s.is_set(switch("switch-windows-backward")) && !s.is_set(close));
+
+        // One of the person's own.
+        if !s.has(media_keys::OWN) {
+            return println!("custom shortcuts not checked: the settings aren't installed");
+        }
+        t.click("section-Custom Shortcuts");
+        t.click("own-add");
+        t.click("own-name");
+        t.type_text("Terminal");
+        t.click("own-command");
+        t.type_text("ptyxis --new-window");
+        t.click("own-keys");
+        press(&mut t, Pressed::Command('t'), alt);
+        t.click("keys-set");
+        let own = s.strings(media_keys::OWN);
+        assert_eq!(own.len(), 1);
+        assert!(t.reads("Terminal") && t.reads("Alt+T"));
+        t.click(&format!("own-{}", own[0]));
+        t.click("own-remove");
+        assert!(s.strings(media_keys::OWN).is_empty());
+    }
+
+    #[test]
+    fn input_sources_are_added_and_ordered() {
+        let mut t = start("keyboard");
+        let s = t.app().settings.clone();
+        let pair = |id: &str| ("xkb".to_owned(), id.to_owned());
+        assert!(s.set_pairs(input_sources::SOURCES, &[pair("us"), pair("de")]));
+        t.act(|_, _| {});
+        t.click("source-more-xkb-de");
+        t.click("source-more-xkb-de-Move Up");
+        assert_eq!(s.pairs(input_sources::SOURCES), [pair("de"), pair("us")]);
+        t.click("source-more-xkb-us");
+        t.click("source-more-xkb-us-Remove");
+        assert_eq!(s.pairs(input_sources::SOURCES), [pair("de")]);
+    }
+
+    #[test]
+    fn wallpapers_are_chosen() {
+        let mut t = start("appearance");
+        let s = t.app().settings.clone();
+        t.act(|app, _| wallpaper::sample(app));
+        t.click("wallpaper-0");
+        assert_eq!(s.string(background::LIGHT), "file:///w/sea.jpg");
+        assert_eq!(s.string(background::COLOR), "#112233");
+        assert_eq!(s.string(screensaver::PICTURE), "file:///w/sea.jpg");
+    }
+
+    #[test]
+    fn printers_are_changed() {
+        let mut t = start("printers");
+        t.act(|app, _| printers::sample(app));
+        assert!(t.reads("Office Printer") && t.reads("Ready · 1 job"));
+        t.click("printer-Office");
+        t.click("printer-default");
+        t.click("job-cancel-7");
+        t.click("printer-remove");
+        t.click("response-remove");
+        let calls: Vec<_> = t.app().bus.calls().into_iter().map(|c| c.method).collect();
+        assert_eq!(
+            calls,
+            ["PrinterSetDefault", "JobCancelPurge", "PrinterDelete"]
+        );
+    }
+
+    #[test]
+    fn color_profiles_are_chosen() {
+        let mut t = start("color");
+        assert!(t.reads("Automatic") && t.reads("Measured"));
+        if !t.has("color-use-/d/1-/p/b") {
+            t.click("color-show-/d/1");
+        }
+        t.click("color-use-/d/1-/p/b");
+        t.click("color-add-/d/1");
+        assert!(t.reads("sRGB"));
+        let calls: Vec<_> = t.app().bus.calls().into_iter().map(|c| c.method).collect();
+        assert_eq!(calls, ["MakeProfileDefault"]);
+    }
+
+    #[test]
+    fn online_accounts_are_limited() {
+        let mut t = start("online-accounts");
+        t.click("account-/a/1");
+        assert!(t.reads("me@cloud.example.com"));
+        t.click("account-CalendarDisabled");
+        t.click("account-remove");
+        t.click("response-remove");
+        let calls: Vec<_> = t.app().bus.calls().into_iter().map(|c| c.method).collect();
+        assert_eq!(calls, ["Set", "Remove"]);
+    }
+
+    #[test]
+    fn extensions_are_limited() {
+        let mut t = start("extensions");
+        let s = t.app().settings.clone();
+        if !s.has(extensions::ENABLED) {
+            return println!("not checked: Tuna isn't installed");
+        }
+        t.act(|app, _| tuna::sample(app));
+        t.click("extension-org.example.Clock-enable");
+        assert_eq!(s.strings(extensions::ENABLED), ["org.example.Clock"]);
+        t.click("extension-org.example.Clock");
+        t.click("may-org.example.Clock-send-notification");
+        let taken = || {
+            s.variant(extensions::REVOKED)
+                .expect("a value")
+                .print(false)
+        };
+        assert_eq!(taken(), "{'org.example.Clock': ['send-notification']}");
+        t.click("may-org.example.Clock-send-notification");
+        assert_eq!(taken(), "{}");
+    }
+
+    #[test]
+    fn window_rules_keep_what_they_dont_know() {
+        let mut t = start("window-rules");
+        let s = t.app().settings.clone();
+        if !s.has(strip::RULES) {
+            return println!("not checked: Tuna isn't installed");
+        }
+        let text = "[{'app-id': <'a.b'>, 'later': <true>}, {'title': <'/x/'>}]";
+        let rules = gio::glib::Variant::parse(None, text).expect("rules");
+        assert!(s.set_variant(strip::RULES, &rules));
+        t.act(|_, _| {});
+        assert!(t.reads("a.b") && t.reads("“/x/”"));
+        t.click("rule-remove-1");
+        let left = s.variant(strip::RULES).expect("a value").print(false);
+        assert!(
+            left.contains("'later': <true>") && !left.contains("title"),
+            "{left}"
+        );
+    }
+
+    fn methods(t: &Tester<Tuna>) -> Vec<&'static str> {
+        t.app().bus.calls().iter().map(|c| c.method).collect()
+    }
+
+    #[test]
+    fn mobile_network() {
+        let mut t = start("wwan");
+        t.act(|app, _| wwan::sample(&mut app.bus, true));
+        t.act(|app, _| {
+            app.bus.put(
+                crate::bus::NETWORK,
+                network::ROOT,
+                network::MANAGER,
+                [("WwanEnabled", true.into())],
+            )
+        });
+        t.click("unlock-/m/0");
+        t.click("sim-pin");
+        t.type_text("0000");
+        t.click("sim-unlock");
+        assert_eq!(methods(&t), ["SendPin"]);
+        t.act(|app, _| wwan::sample(&mut app.bus, false));
+        assert!(t.reads("Example Mobile") && t.reads("3G, 4G (Preferred)"));
+        for (row, says) in [
+            ("details-/m/0", "72%"),
+            ("points-/m/0", "internet"),
+            ("lock-/m/0", "Current PIN"),
+            ("modes-/m/0", "3G Only"),
+        ] {
+            t.click(row);
+            assert!(t.reads(says), "{says}");
+            t.act(|app, _| app.wwan = wwan::State::default());
+        }
+        t.click("roaming-/m/0");
+        let calls = t.app().bus.calls();
+        let args = calls[0].args.as_ref().expect("arguments").print(false);
+        assert!(
+            args.contains("'home-only': <false>") && args.contains("'apn': <'internet'>"),
+            "{args}"
+        );
+    }
+
+    #[test]
+    fn thunderbolt_devices() {
+        let mut t = start("thunderbolt");
+        t.act(|app, _| hardware::sample(app));
+        t.click("bolt-u1");
+        t.click("bolt-allow-u1");
+        t.click("bolt-u2");
+        t.click("bolt-forget-u2");
+        t.click("bolt-access");
+        assert_eq!(methods(&t), ["EnrollDevice", "ForgetDevice", "Set"]);
+    }
+
+    #[test]
+    fn hardware_checks() {
+        let mut t = start("device-security");
+        assert!(t.has("security-help") && !t.reads("Secure Boot"));
+        t.act(|app, _| hardware::sample(app));
+        assert!(t.reads("Secure Boot") && !t.reads("Old check"));
+    }
+
+    #[test]
+    fn tablets_are_set_up() {
+        let mut t = start("tablet");
+        t.act(|app, _| tablet::sample(app));
+        let s = t.app().settings.clone();
+        let path = "/org/gnome/desktop/peripherals/tablets/056a:0375/";
+        let key = |name| Key {
+            schema: "org.gnome.desktop.peripherals.tablet",
+            path: Some(keys::kept(path)),
+            name,
+        };
+        if !s.has(key("mapping")) {
+            return println!("not checked: the settings aren't installed");
+        }
+        assert!(t.reads("Wacom Intuos M"));
+        t.click("tablet-absolute-056a:0375");
+        assert_eq!(s.string(key("mapping")), "relative");
+        t.click("tablet-left-056a:0375");
+        assert!(s.bool(key("left-handed")));
     }
 }
