@@ -22,8 +22,8 @@
 //! ```
 
 use rune::{
-    Align, Beat, Color, Curve, Easing, Edge, El, GridTrack, Pixels, ScreenEdge, Sequence, Shadow,
-    Span, Spring, TextStyle, Transition, Vec2, col, el, rich, row, text,
+    Align, Beat, Color, Curve, Edge, El, GridTrack, Pixels, ScreenEdge, Sequence, Shadow, Span,
+    Spring, TextStyle, Transition, Vec2, col, el, rich, row, text,
 };
 use rune_headless::Slider;
 
@@ -32,7 +32,10 @@ use std::cell::Cell;
 use crate::icon::{lookup, symbolic};
 
 mod launcher;
+mod motion;
 pub use launcher::*;
+use motion::EASE_OUT_BACK;
+pub use motion::*;
 
 /// What the user asks of every part, from GNOME's accessibility settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -250,7 +253,9 @@ pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
 // The top bar.
 
 /// How the top bar's parts move and light up under the pointer. Rune would take twice that.
-const PANEL_FADE: Spring = Spring::snappy(0.25, 0.0);
+fn panel_fade() -> Spring {
+    Spring::snappy(time(0.25), 0.0)
+}
 
 /// A colour under a part of the top bar that comes and goes in GNOME's 250 ms. It is a fade and
 /// no change of the part's own colour, as that would be a spring: those are drawn for another
@@ -263,7 +268,7 @@ fn panel_shade(key: &str, color: Color, radius: f32, shown: bool) -> El {
         .radius(radius)
         .fill(color)
         .opacity(if shown { 1.0 } else { 0.0 })
-        .opacity_motion(Curve::tween(0.25, EASE_OUT_QUAD))
+        .opacity_motion(tween(0.25, EASE_OUT_QUAD))
         .a11y_hidden()
 }
 
@@ -274,7 +279,7 @@ pub fn panel() -> El {
         .w_full()
         .h(panel_height())
         .items_center()
-        .motion(PANEL_FADE)
+        .motion(panel_fade())
 }
 
 /// The black of the [`panel`], its first child: `shown` but in the overview, where the bar is over
@@ -306,7 +311,7 @@ pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
         .items_center()
         .radius(height / 2.0)
         .hover_fill(tint(hover))
-        .motion(PANEL_FADE)
+        .motion(panel_fade())
         .child(panel_shade("open", tint(OPEN), height / 2.0, open))
 }
 
@@ -341,7 +346,7 @@ pub fn panel_stop_sharing(key: &str, label: &str) -> El {
         .radius(height / 2.0)
         .fill(Color::srgb(PRIVACY))
         .hover_fill(Color::srgb(0xff8c26))
-        .motion(PANEL_FADE)
+        .motion(panel_fade())
         .child(icon("screen-shared-symbolic"))
         .child(icon("screencast-stop-symbolic"))
 }
@@ -1592,7 +1597,7 @@ pub fn switcher_item(
 
 /// The items of a [`switcher`] in a row, of which `size` is seen. The rest is `scroll` to the left.
 pub fn switcher_row(size: (f32, f32), scroll: f32, items: impl IntoIterator<Item = El>) -> El {
-    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
+    let quad = tween(FADE, EASE_OUT_QUAD);
     let row = row()
         .gap(SWITCHER_GAP)
         .items_start()
@@ -2006,11 +2011,6 @@ pub fn chip(icon: Option<&str>, words: &str) -> El {
         .child(line(words, small(400.0)))
 }
 
-/// Clutter's ease-out-quad.
-pub const EASE_OUT_QUAD: Easing = Easing::cubic(0.5, 1.0, 0.89, 1.0);
-/// Clutter's ease-out-back, a bit too far and back.
-const EASE_OUT_BACK: Easing = Easing::cubic(0.34, 1.56, 0.64, 1.0);
-
 /// How long dialogs, the on-screen display and other [`fading`] things take.
 pub const FADE: f32 = 0.1;
 /// How long a [`dropping`] banner takes.
@@ -2026,7 +2026,7 @@ pub fn fading(e: El) -> El {
     if look().still {
         return e;
     }
-    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
+    let quad = tween(FADE, EASE_OUT_QUAD);
     e.transition(Transition::opacity())
         .transition_motion(quad, quad)
 }
@@ -2036,7 +2036,7 @@ pub fn fading_for(e: El, seconds: f32) -> El {
     if look().still {
         return e;
     }
-    let quad = Curve::tween(seconds, EASE_OUT_QUAD);
+    let quad = tween(seconds, EASE_OUT_QUAD);
     e.transition(Transition::opacity())
         .transition_motion(quad, quad)
 }
@@ -2047,7 +2047,7 @@ pub fn fading_in(e: El) -> El {
         return e;
     }
     // `WINDOW_OVERLAY_FADE_TIME`.
-    let quad = Curve::tween(0.2, EASE_OUT_QUAD);
+    let quad = tween(0.2, EASE_OUT_QUAD);
     e.transition(Transition::asymmetric(
         Transition::opacity(),
         Transition::none(),
@@ -2060,7 +2060,7 @@ pub fn fading_out(e: El) -> El {
     if look().still {
         return e;
     }
-    let quad = Curve::tween(FADE, EASE_OUT_QUAD);
+    let quad = tween(FADE, EASE_OUT_QUAD);
     e.transition(Transition::asymmetric(
         Transition::none(),
         Transition::opacity(),
@@ -2073,8 +2073,8 @@ pub fn dropping(e: El) -> El {
     if look().still {
         return e;
     }
-    let back = Curve::tween(DROP, EASE_OUT_BACK);
-    let quad = Curve::tween(DROP, EASE_OUT_QUAD);
+    let back = tween(DROP, EASE_OUT_BACK);
+    let quad = tween(DROP, EASE_OUT_QUAD);
     let away = Transition::move_edge(Edge::Top).combined(Transition::opacity());
     let small = Transition::asymmetric(Transition::scale(0.9), Transition::opacity());
     e.transition(away.combined(small))
