@@ -2109,15 +2109,21 @@ pub fn dropping(e: El) -> El {
         .transition_opacity_motion(quad, quad)
 }
 
+/// What a menu comes from and goes to: 96% of it, slightly higher up.
+fn folded() -> Transition {
+    let top = Vec2::new(0.5, 0.0);
+    Transition::scale_anchor(0.96, top)
+        .combined(Transition::offset(0.0, -6.0))
+        .combined(Transition::opacity())
+}
+
 /// A menu of the top bar: from 96% and slightly higher up.
 pub fn unfolding(e: El) -> El {
     if look().still {
         return e;
     }
-    let quad = Curve::tween(UNFOLD, EASE_OUT_QUAD);
-    let top = Vec2::new(0.5, 0.0);
-    let from = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
-    e.transition(from).transition_motion(quad, quad)
+    let quad = tween(UNFOLD, EASE_OUT_QUAD);
+    e.transition(folded()).transition_motion(quad, quad)
 }
 
 /// The two pages of a lock screen, its clock and its question: each leaves the way it came,

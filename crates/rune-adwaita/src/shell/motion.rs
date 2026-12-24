@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use rune::{Anim, AnimExt, Curve, Easing, El, Transition};
+use rune::{Anim, AnimExt, Curve, Easing, El, Transition, col};
 
 use super::look;
 
@@ -164,4 +164,102 @@ pub fn arrow_fading(e: El) -> El {
     let cubic = tween(0.2, EASE_OUT_CUBIC);
     e.transition(Transition::opacity())
         .transition_motion(cubic, cubic)
+}
+
+/// How long a part of quick settings takes to open and to close. Half of that is for its height
+/// and that of the whole menu, and half for what is in it.
+pub const SUBMENU: f32 = 0.4;
+
+/// How the height of quick settings, and of what opens in it, changes.
+pub fn submenu_height(open: bool) -> Anim {
+    let half = SUBMENU / 2.0;
+    let grow = tween(half, EASE_OUT_QUAD);
+    match (look().still, open) {
+        (true, _) => Curve::Instant.into(),
+        (_, true) => grow.into(),
+        (_, false) => Anim::from(grow).delay(time(half)),
+    }
+}
+
+/// The place in quick settings where `part` opens, `gap` below what is above it. It has to be there
+/// before and after that, and is nothing then.
+pub fn submenu_place(key: &str, part: Option<El>, gap: f32) -> El {
+    let open = part.is_some();
+    let half = SUBMENU / 2.0;
+    let part = part.map(|e| {
+        let e = col().w_full().pt(gap).key("part").child(e);
+        match look().still {
+            true => e,
+            false => fades(e, half, half).enter_delay(time(half)),
+        }
+    });
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .mt(-gap)
+        .animated_height_auto(open, submenu_height(open))
+        .children(part)
+}
+
+/// How long a message takes to come into the list, and its [`group_place`] to open.
+const MESSAGE: f32 = 0.1;
+const GROUP: f32 = 0.2;
+
+/// A message of the list, which comes and goes.
+pub fn message_coming(e: El) -> El {
+    if look().still {
+        return e;
+    }
+    let quad = tween(MESSAGE, EASE_OUT_QUAD);
+    e.transition(Transition::scale(0.0).allow_small_scale().hold_layout())
+        .transition_motion(quad, quad)
+}
+
+/// The messages of a group, which has to be there before it is `open`. Only its height moves.
+pub fn group_place(open: bool, messages: impl IntoIterator<Item = El>) -> El {
+    let motion = match look().still {
+        true => Curve::Instant,
+        false => tween(GROUP, EASE_OUT_QUAD),
+    };
+    col()
+        .key("messages")
+        .w_full()
+        .gap(12.0)
+        .animated_height_auto(open, motion)
+        .children(
+            messages
+                .into_iter()
+                .map(|e| e.transition(Transition::none())),
+        )
+}
+
+/// The menu of a window: it fades in where it is, and goes as an [`unfolding`](super::unfolding)
+/// one does.
+pub fn appearing(e: El) -> El {
+    if look().still {
+        return e;
+    }
+    let quad = tween(super::UNFOLD, EASE_OUT_QUAD);
+    e.transition(Transition::asymmetric(
+        Transition::opacity(),
+        super::folded(),
+    ))
+    .transition_motion(quad, quad)
+}
+
+/// How long the parts of the overview take to come when the session starts in it.
+const STARTUP: f32 = 0.5;
+
+/// A part of the overview when the session starts: from `away` points below its place, or above
+/// it, `after` another part when that has come. It is on its way once it is `here`.
+pub fn starting(e: El, here: bool, away: f32, after: bool) -> El {
+    if look().still {
+        return e;
+    }
+    let quad = tween(STARTUP, EASE_OUT_QUAD);
+    let wait = if after { time(STARTUP) } else { 0.0 };
+    e.offset(0.0, if here { 0.0 } else { away })
+        .offset_motion(Anim::from(quad).delay(wait))
+        .opacity(if here { 1.0 } else { 0.0 })
+        .opacity_motion(quad)
 }
