@@ -1147,7 +1147,10 @@ pub fn osd_level_of(level: f32, limit: f32) -> El {
     };
     let end = at(level) + height / 2.0;
     let round = height / 2.0;
-    let track = el().size(width, height).radius(round).fill(tint(pick(0.2, 0.4)));
+    let track = el()
+        .size(width, height)
+        .radius(round)
+        .fill(tint(pick(0.2, 0.4)));
     if level <= 0.0 {
         return track;
     }
