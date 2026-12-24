@@ -949,14 +949,58 @@ pub fn osd(key: &str, label: &str) -> El {
 
 /// A bar in an [`osd`], filled from 0 to 1.
 pub fn osd_level(level: f32) -> El {
+    osd_level_of(level, 1.0)
+}
+
+/// The same for a level that may go over 1, up to `limit`: what is over it is red, after a gap.
+pub fn osd_level_of(level: f32, limit: f32) -> El {
     let (width, height) = (160.0, 6.0);
-    let part = |width: f32, shade| {
-        el().size(width, height)
-            .radius(height / 2.0)
-            .fill(tint(shade))
+    let limit = limit.max(1.0);
+    let level = level.clamp(0.0, limit);
+    // The round ends are outside of the scale.
+    let at = |level: f32| height / 2.0 + (width - height) * level / limit;
+    let bar = |from: f32, to: f32, color| {
+        el().absolute(from, 0.0)
+            .size((to - from).max(0.0), height)
+            .fill(color)
     };
-    let level = level.clamp(0.0, 1.0);
-    part(width, 0.2).child(part((width * level).max(height * level.ceil()), 1.0))
+    let end = at(level) + height / 2.0;
+    let round = height / 2.0;
+    let track = el().size(width, height).radius(round).fill(tint(0.2));
+    if level <= 0.0 {
+        return track;
+    }
+    if limit == 1.0 {
+        return track.child(bar(0.0, end, FG).radius(round));
+    }
+    let (before, after) = (at(1.0) - 1.5, at(1.0) + 1.5);
+    let gap = bar(before, after, Color::srgb(OSD));
+    if level <= 1.0 {
+        let end = if level < 1.0 { end.min(before) } else { before };
+        return track.child(bar(0.0, end, FG).radius(round)).child(gap);
+    }
+    let over = Color::srgb(0xc01c28);
+    track
+        .child(bar(0.0, before + round, FG).radius(round))
+        .child(bar(after - round, end, over).radius(round))
+        .child(gap)
+}
+
+/// The number that tells a monitor from the others, for a corner of it.
+pub fn monitor_label(label: &str) -> El {
+    // Three times the size of the shell's text.
+    let style = type_scale(3.0, 700.0);
+    row()
+        .key("monitor-label")
+        .role("status")
+        .label(label.to_owned())
+        .mt(32.0)
+        .ml(32.0)
+        .px(24.0)
+        .py(12.0)
+        .radius(12.0)
+        .fill(Color::srgb(OSD).alpha(0.9))
+        .child(line(label, style).a11y_hidden())
 }
 
 /// Where the active workspace is among `count`, shown for a moment after switching.
@@ -1244,6 +1288,115 @@ pub fn window_menu_line() -> El {
 // How things come and go. Rune drops the movement and keeps a fade when the user wants less
 // motion. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
 // or one that a key or click made.
+
+// A window of the shell's own, over everything.
+
+/// The card a window of the shell is on, such as the list of keyboard shortcuts.
+pub fn window_card(label: &str) -> El {
+    col()
+        .key("dialog")
+        .role("dialog")
+        .label(label.to_owned())
+        .radius(15.0)
+        .fill(Color::srgb(MENU))
+}
+
+/// A line across a [`window_card`], or down it.
+pub fn rule(down: bool) -> El {
+    let line = el().fill(tint(0.1)).shrink_by(0.0);
+    match down {
+        true => line.w(1.0).h_full(),
+        false => line.h(1.0).w_full(),
+    }
+}
+
+/// The box around a text field in a [`window_card`], which goes in it.
+pub fn field() -> El {
+    row()
+        .h(34.0)
+        .px(9.0)
+        .gap(6.0)
+        .items_center()
+        .radius(9.0)
+        .fill(tint(0.1))
+        .focus_within_ring(2.0, -2.0, Color::srgb(BLUE).alpha(0.5))
+}
+
+/// A page to choose at the side of a [`window_card`].
+pub fn sidebar_row(key: &str, label: &str, icon: &str, on: bool) -> El {
+    let row = pressable(row(), key, label)
+        .role("tab")
+        .a11y_selected(on)
+        .w_full()
+        .h(36.0)
+        .px(12.0)
+        .gap(12.0)
+        .items_center()
+        .shrink_by(0.0)
+        .radius(6.0)
+        .hover_fill(tint(if on { 0.13 } else { 0.07 }));
+    let row = if on { row.fill(tint(0.1)) } else { row };
+    row.child(symbolic(icon, 16.0, FG))
+        .child(line(label, body()).a11y_hidden())
+}
+
+/// Rows on a card, with a line between them.
+pub fn boxed_list(key: &str, label: &str, rows: impl IntoIterator<Item = El>) -> El {
+    let rows = rows.into_iter().enumerate();
+    col()
+        .key(key.to_owned())
+        .role("list")
+        .label(label.to_owned())
+        .w_full()
+        .radius(12.0)
+        .fill(tint(0.08))
+        .children(rows.flat_map(|(i, row)| {
+            [(i > 0).then(|| rule(false)), Some(row)]
+                .into_iter()
+                .flatten()
+        }))
+}
+
+/// A key of the keyboard, `lit` when it is one that is asked for.
+pub fn keycap(name: &str, lit: bool) -> El {
+    let fill = if lit { Color::srgb(BLUE) } else { tint(0.1) };
+    row()
+        .min_w(34.0)
+        .h(26.0)
+        .px(7.0)
+        .items_center()
+        .justify_center()
+        .shrink_by(0.0)
+        .radius(6.0)
+        .fill(fill)
+        .child(line(name, small(700.0)))
+}
+
+/// A [`keycap`] to press, which is `on` once it was.
+pub fn keycap_toggle(key: &str, label: &str, name: &str, on: bool, lit: bool) -> El {
+    pressable(row(), key, label)
+        .checked(on)
+        .padding(2.0)
+        .radius(8.0)
+        .child(keycap(name, lit).a11y_hidden())
+}
+
+/// A few words about a row, on a rounded ground.
+pub fn chip(icon: Option<&str>, words: &str) -> El {
+    row()
+        .h(22.0)
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .shrink_by(0.0)
+        .radius(11.0)
+        .fill(match icon {
+            Some(_) => tint(0.07),
+            None => Color::srgb(BLUE).alpha(0.25),
+        })
+        .children(icon.map(|icon| symbolic(icon, 16.0, FG)))
+        .child(line(words, small(400.0)))
+}
 
 /// Clutter's ease-out-quad.
 const EASE_OUT_QUAD: Easing = Easing::cubic(0.5, 1.0, 0.89, 1.0);
