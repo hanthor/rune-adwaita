@@ -22,8 +22,8 @@
 //! ```
 
 use rune::{
-    Align, Beat, Color, Curve, Easing, Edge, El, GridTrack, Pixels, Sequence, Shadow, Span, Spring,
-    TextStyle, Transition, Vec2, col, el, rich, row, text,
+    Align, Beat, Color, Curve, Edge, El, GridTrack, Pixels, ScreenEdge, Sequence, Shadow, Span,
+    Spring, TextStyle, Transition, Vec2, col, el, rich, row, text,
 };
 use rune_headless::Slider;
 
@@ -31,8 +31,13 @@ use std::cell::Cell;
 
 use crate::icon::{lookup, symbolic};
 
+mod glass;
 mod launcher;
+mod motion;
+pub use glass::{Glass, behind, glass, set_glass};
 pub use launcher::*;
+pub use motion::*;
+use motion::{EASE_OUT_BACK, moving};
 
 /// What the user asks of every part, from GNOME's accessibility settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +142,10 @@ pub fn calendar_width() -> f32 {
 /// The height of a [`calendar`].
 pub fn calendar_height() -> f32 {
     calendar_head() + weekday_height() + 6.0 * day_size().1
+}
+/// What [`week_number`]s add to the width of a [`calendar`].
+pub fn week_number_width() -> f32 {
+    (37.0 * look().text_scale).ceil()
 }
 fn calendar_head() -> f32 {
     room(ROUND_BUTTON, bold().line_height, 0.0)
@@ -258,7 +267,7 @@ pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
 fn panel_fade() -> Spring {
     match look().still {
         true => Spring::NONE,
-        false => Spring::snappy(0.25, 0.0),
+        false => Spring::snappy(time(0.25), 0.0),
     }
 }
 
@@ -273,10 +282,7 @@ fn panel_shade(key: &str, color: Color, radius: f32, shown: bool) -> El {
         .radius(radius)
         .fill(color)
         .opacity(if shown { 1.0 } else { 0.0 })
-        .opacity_motion(match look().still {
-            true => Curve::Instant,
-            false => Curve::tween(0.25, EASE_OUT_QUAD),
-        })
+        .opacity_motion(tween(0.25, EASE_OUT_QUAD))
         .a11y_hidden()
 }
 
@@ -291,9 +297,25 @@ pub fn panel() -> El {
 }
 
 /// The black of the [`panel`], its first child: `shown` but in the overview, where the bar is over
-/// the wallpaper.
+/// the wallpaper. With [`Glass::panel`] another one takes its place, and either fades.
 pub fn panel_black(shown: bool) -> El {
-    panel_shade("black", Color::BLACK, 0.0, shown)
+    let Glass {
+        panel, panel_tint, ..
+    } = glass();
+    let black = panel_shade("black", Color::BLACK, 0.0, shown && !panel);
+    let over = panel_shade("glass", panel_tint, 0.0, shown && panel);
+    let over = behind(over, (shown && panel).then_some(panel_tint));
+    el().absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .a11y_hidden()
+        .child(black)
+        .child(over)
+}
+
+/// The near black of the [`panel`] over the shade of an open folder, after [`panel_black`].
+pub fn panel_dim(shown: bool) -> El {
+    panel_shade("dim", Color::srgb(0x070708), 0.0, shown)
 }
 
 /// A side of the [`panel`]; end the second one with `justify_end`.
@@ -304,12 +326,16 @@ pub fn panel_side() -> El {
 /// A button of the top bar: a pill that shows under the pointer and while its menu is open.
 /// GNOME pads the clock and Activities by 12 points and the others by 9.
 pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
-    const OPEN: f32 = 0.28;
-    // White over what is there already: 32% in all when it is open.
+    // Less over a blur, where white text needs what is behind it to stay dark.
+    let (under, down, both) = match glass().panel {
+        true => (0.12, 0.18, 0.22),
+        false => (0.17, 0.28, 0.32),
+    };
+    // White over what is there already: `both` in all when it is open.
     let hover = if open {
-        1.0 - (1.0 - 0.32) / (1.0 - OPEN)
+        1.0 - (1.0 - both) / (1.0 - down)
     } else {
-        0.17
+        under
     };
     let height = panel_height() - 6.0;
     pressable(row(), key, label)
@@ -320,7 +346,7 @@ pub fn panel_button(key: &str, label: &str, padding: f32, open: bool) -> El {
         .radius(height / 2.0)
         .hover_fill(tint(hover))
         .motion(panel_fade())
-        .child(panel_shade("open", tint(OPEN), height / 2.0, open))
+        .child(panel_shade("open", tint(down), height / 2.0, open))
 }
 
 /// Text in a [`panel_button`].
@@ -331,6 +357,18 @@ pub fn panel_text(content: impl Into<String>) -> El {
 /// A status icon in a [`panel_button`].
 pub fn panel_icon(name: &str) -> El {
     symbolic(name, 16.0, FG).mx(4.0)
+}
+
+/// The dot on an icon in the top bar that says something new came, such as a copy.
+pub fn panel_badge(on: bool) -> El {
+    el().key("badge")
+        .pin(None, None, Some(3.0), Some(0.0))
+        .size(6.0, 6.0)
+        .radius(3.0)
+        .fill(Color::srgb(0x26a269))
+        .opacity(if on { 1.0 } else { 0.0 })
+        .opacity_motion(tween(0.6, EASE_OUT_QUAD))
+        .a11y_hidden()
 }
 
 /// GNOME Shell's colour for what watches or listens.
@@ -359,29 +397,47 @@ pub fn panel_stop_sharing(key: &str, label: &str) -> El {
         .child(icon("screencast-stop-symbolic"))
 }
 
-/// The Activities button's picture: a dot per workspace, and a pill for the `active` one.
-pub fn workspace_dots(count: usize, active: usize) -> El {
+/// How long the pill of [`workspace_dots`] takes to the next one, and dots to come.
+pub const DOTS_MOVE: f32 = 0.25;
+const DOTS_COME: f32 = 0.5;
+
+/// The Activities button's picture: a dot per workspace, and a pill for the active one. `position`
+/// is that one, or between two of them during a swipe. They get there with `motion`.
+pub fn workspace_dots(count: usize, position: f32, motion: Curve) -> El {
     const DOT: f32 = 8.0;
+    const GAP: f32 = 5.0;
     let wide = match count {
         0..=2 => 3.625,
         3..=5 => 3.25,
         _ => 2.75,
     };
-    row()
-        .gap(5.0)
-        .items_center()
+    let come = tween(DOTS_COME, EASE_OUT_CUBIC);
+    let mut x = 0.0;
+    let dots = (0..count).map(|i| {
+        let open = (1.0 - (i as f32 - position).abs()).max(0.0);
+        // Each has the room of a whole dot; the small ones are drawn in its middle.
+        let width = DOT * (1.0 + (wide - 1.0) * open);
+        let dot = el()
+            .key(format!("dot-{i}"))
+            .absolute(x, 0.0)
+            .size(width, DOT)
+            .frame_motion(motion)
+            .radius(DOT / 2.0)
+            .fill(FG)
+            .opacity(0.5 + 0.5 * open)
+            .opacity_motion(motion)
+            .scale(0.75 + 0.25 * open)
+            .scale_motion(motion);
+        x += width + GAP;
+        dot.transition(moving(Transition::scale(0.0).allow_small_scale()))
+            .transition_motion(come, come)
+    });
+    let dots: Vec<El> = dots.collect();
+    // The dots move in it, and it stays: the bar isn't laid out again for them.
+    let width = count.saturating_sub(1) as f32 * (DOT + GAP) + DOT * wide;
+    el().size(if count > 0 { width } else { 0.0 }, DOT)
         .a11y_hidden()
-        .children((0..count).map(|i| {
-            let on = i == active;
-            // Each has the room of a whole dot; the small ones are drawn in its middle.
-            let size = if on { DOT } else { DOT * 0.75 };
-            el().key(format!("dot-{i}"))
-                .size(if on { DOT * wide } else { size }, size)
-                .mx((DOT - size) / 2.0)
-                .radius(size / 2.0)
-                .fill(tint(if on { 1.0 } else { 0.5 }))
-                .motion(panel_fade())
-        }))
+        .children(dots)
 }
 
 // Menus.
@@ -394,11 +450,31 @@ pub fn menu_size(content: (f32, f32), padding: f32) -> (f32, f32) {
 
 /// The card of a menu, filling a surface of [`menu_size`] but for the margin.
 pub fn menu(radius: f32, padding: f32, content: El) -> El {
-    let (fill, border) = menu_colors();
-    menu_card(radius, padding, fill, border, content)
+    menu_over(glass().menus, radius, padding, content)
 }
 
-fn menu_card(radius: f32, padding: f32, fill: Color, border: Color, content: El) -> El {
+/// The [`menu`] of the clock.
+pub fn calendar_menu(radius: f32, padding: f32, content: El) -> El {
+    menu_over(glass().calendar, radius, padding, content)
+}
+
+/// The [`menu`] of quick settings.
+pub fn quick_settings_menu(radius: f32, padding: f32, content: El) -> El {
+    menu_over(glass().quick_settings, radius, padding, content)
+}
+
+fn menu_over(glass: Option<Color>, radius: f32, padding: f32, content: El) -> El {
+    let (fill, border) = menu_colors();
+    menu_card((fill, glass), border, radius, padding, content)
+}
+
+fn menu_card(
+    (fill, glass): (Color, Option<Color>),
+    border: Color,
+    radius: f32,
+    padding: f32,
+    content: El,
+) -> El {
     let card = col()
         .grow(1.0)
         .w_full()
@@ -414,6 +490,7 @@ fn menu_card(radius: f32, padding: f32, fill: Color, border: Color, content: El)
             ..Shadow::default()
         })
         .child(content);
+    let card = behind(card, glass);
     col().w_full().h_full().padding(MENU_MARGIN).child(card)
 }
 
@@ -547,7 +624,8 @@ pub fn dimmed_menu(radius: f32, padding: f32, content: El) -> El {
         (Color::srgb(0x202023), Color::srgb(0x28282b)),
         (Color::srgb(0x101010), tint(0.3)),
     );
-    menu_card(radius, padding, fill, border, content)
+    let fill = (fill, glass().quick_settings_dimmed);
+    menu_card(fill, border, radius, padding, content)
 }
 
 /// How high a row of a [`quick_menu`] is.
@@ -735,6 +813,77 @@ pub fn round_button(key: &str, label: &str, icon: &str) -> El {
     outlined(button)
 }
 
+/// A button with text in the first row of quick settings, called `label` by screen readers.
+pub fn quick_button(key: &str, label: &str, text: &str) -> El {
+    boxy(key, label, text, ROUND_BUTTON)
+}
+
+/// The square-cornered buttons of quick settings' editor.
+fn boxy(key: &str, label: &str, text: &str, height: f32) -> El {
+    let (fill, hover) = button_fill(false, None);
+    let button = pressable(row(), key, label)
+        .h(height)
+        .px(17.0)
+        .items_center()
+        .radius(5.0)
+        .fill(fill)
+        .hover_fill(hover)
+        .child(line(text, bold()).a11y_hidden());
+    outlined(button)
+}
+
+fn quick_edit_height() -> f32 {
+    room(34.0, body().line_height, 10.0)
+}
+const EDIT_GAP: f32 = 8.0;
+
+/// The room a [`quick_editor`] needs across.
+pub fn quick_editor_width() -> f32 {
+    (371.0 * look().text_scale).ceil()
+}
+
+/// How high a [`quick_editor`] with this many titles and rows is.
+pub fn quick_editor_height(titles: usize, rows: usize) -> f32 {
+    let lines = titles as f32 * bold().line_height + rows as f32 * quick_edit_height();
+    lines + (titles + rows).saturating_sub(1) as f32 * EDIT_GAP
+}
+
+/// Groups of [`quick_edit_row`]s, each under its title.
+pub fn quick_editor(groups: impl IntoIterator<Item = (&'static str, Vec<El>)>) -> El {
+    let mut all = col().w_full().gap(EDIT_GAP);
+    for (title, rows) in groups {
+        all = all
+            .child(line(title, bold()).role("heading"))
+            .children(rows);
+    }
+    all
+}
+
+/// Whether a toggle is shown, and the buttons that move it.
+pub fn quick_edit_row(check: El, buttons: [El; 2]) -> El {
+    row()
+        .h(quick_edit_height())
+        .items_center()
+        .gap(6.0)
+        .child(check.grow(1.0).min_w(0.0))
+        .children(buttons)
+}
+
+/// The check box of a [`quick_edit_row`].
+pub fn quick_edit_check(key: &str, label: &str, on: bool) -> El {
+    let text = line(label, body()).min_w(0.0);
+    check(key, label, on, text).h(quick_edit_height()).pl(4.0)
+}
+
+/// A button of a [`quick_edit_row`]. One that can't do anything now keeps the keyboard.
+pub fn quick_edit_button(key: &str, label: &str, text: &str, enabled: bool) -> El {
+    let button = boxy(key, label, text, quick_edit_height());
+    match enabled {
+        true => button,
+        false => button.aria_disabled(true).opacity(0.5),
+    }
+}
+
 /// An icon and a text in the first row of quick settings, for the battery.
 pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
     quick_pill_with(key, label, symbolic(icon, 16.0, FG), title)
@@ -776,14 +925,40 @@ pub struct Day {
     pub events: bool,
 }
 
+/// The number of a week beside its days, called `name` by screen readers.
+fn week_number(key: String, number: &str, name: &str) -> El {
+    let style = TextStyle {
+        features: "'tnum' 1",
+        ..small(700.0)
+    };
+    let quiet = Color::srgb(pick(0x9b9b9d, 0xffffff));
+    let (_, high) = day_size();
+    let number = line(number, style).color(quiet);
+    col()
+        .key(key)
+        .role("rowheader")
+        .label(name.to_owned())
+        .w(week_number_width() - 12.0)
+        .h(high - 12.0)
+        .mx(6.0)
+        .my(6.0)
+        .radius(4.0)
+        .fill(quiet.alpha(0.2))
+        .items_center()
+        .justify_center()
+        .child(number.a11y_hidden())
+}
+
 /// A month: its `title`, the letter and name of each weekday, and rows of seven `days`, whose
-/// buttons `press` is given with their place among them. `previous` and `next` are the buttons on
-/// either side of the title, made by [`calendar_pager`]. `accent` is GNOME's blue when it is
-/// `None`.
+/// buttons `press` is given with their place among them. `weeks` has the number of each row and
+/// what it is called; without any, the calendar is narrower by [`week_number_width`]. `previous`
+/// and `next` are the buttons on either side of the title, made by [`calendar_pager`]. `accent` is
+/// GNOME's blue when it is `None`.
 pub fn calendar(
     title: &str,
     weekdays: [(&str, &str); 7],
     days: &[Day],
+    weeks: &[(String, String)],
     accent: Option<Color>,
     [previous, next]: [El; 2],
     press: impl Fn(usize, El) -> El,
@@ -861,18 +1036,26 @@ pub fn calendar(
         let number = line(number, style).color(color);
         press(at, e.child(number.a11y_hidden()))
     };
-    let weeks = days.chunks(7).enumerate().map(|(w, week)| {
+    let numbered = match weeks.is_empty() {
+        true => 0.0,
+        false => week_number_width(),
+    };
+    let rows = days.chunks(7).enumerate().map(|(w, week)| {
+        let number = weeks.get(w);
+        let number = number.map(|(n, name)| week_number(format!("week-{w}"), n, name));
         let week = week.iter().enumerate();
-        row().children(week.map(|(d, day)| cell(w * 7 + d, day)))
+        row()
+            .children(number)
+            .children(week.map(|(d, day)| cell(w * 7 + d, day)))
     });
     col()
         .key("calendar")
         .role("group")
         .label(title.to_owned())
-        .w(calendar_width())
+        .w(calendar_width() + numbered)
         .child(head)
-        .child(row().children(names))
-        .child(col().directional_focus().children(weeks))
+        .child(row().pl(numbered).children(names))
+        .child(col().directional_focus().children(rows))
 }
 
 /// A button that turns the pages of a [`calendar`].
@@ -1192,10 +1375,8 @@ pub fn banner(message: El) -> El {
         color: Color::BLACK.alpha(0.2),
         ..Shadow::default()
     };
-    col()
-        .w_full()
-        .padding(BANNER_MARGIN)
-        .child(message.box_shadow(shadow))
+    let message = behind(message.box_shadow(shadow), glass().banners);
+    col().w_full().padding(BANNER_MARGIN).child(message)
 }
 
 // The overview.
@@ -1271,25 +1452,72 @@ pub fn app_tile(key: &str, name: &str, picture: Option<&Pixels>, icon: f32, sele
 /// The dash's icons, and the room each has.
 pub const DASH_ICON: f32 = 64.0;
 /// See [`DASH_ICON`].
-pub const DASH_ITEM: f32 = DASH_ICON + 12.0 + 4.0;
+pub const DASH_ITEM: f32 = DASH_ICON + DASH_AROUND;
+/// Around an icon: the padding and the margin of its item.
+const DASH_AROUND: f32 = 12.0 + 4.0;
 
-/// How big a [`dash`] with this many items is.
-pub fn dash_size(items: usize, separator: bool) -> (f32, f32) {
-    let line = if separator { 9.0 } else { 0.0 };
-    (
-        items as f32 * DASH_ITEM + line + 20.0,
-        DASH_ICON + 12.0 + 24.0,
-    )
+/// How a dash looks: GNOME's own by default, or as a dock at an edge of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DashLook {
+    /// How big its icons are.
+    pub icon: f32,
+    /// The edge of the screen it is at.
+    pub edge: ScreenEdge,
+    /// Along the whole edge, without corners.
+    pub flat: bool,
 }
 
-/// The dash: a row of [`dash_item`]s.
-pub fn dash() -> El {
-    let dash = row()
-        .h(DASH_ICON + 12.0 + 24.0)
-        .px(10.0)
+impl Default for DashLook {
+    fn default() -> Self {
+        Self {
+            icon: DASH_ICON,
+            edge: ScreenEdge::Bottom,
+            flat: false,
+        }
+    }
+}
+
+impl DashLook {
+    /// It goes down a side of the screen.
+    pub fn vertical(&self) -> bool {
+        matches!(self.edge, ScreenEdge::Left | ScreenEdge::Right)
+    }
+
+    /// The room each item has.
+    pub fn item(&self) -> f32 {
+        self.icon + DASH_AROUND
+    }
+
+    /// How long the [`dash`] with this many items is, and how thick.
+    pub fn size(&self, items: usize, separator: bool) -> (f32, f32) {
+        let line = if separator { 9.0 } else { 0.0 };
+        (
+            items as f32 * self.item() + line + 20.0,
+            self.icon + 12.0 + 24.0,
+        )
+    }
+
+    /// `along` the dash and across it, as width and height or x and y.
+    pub fn turned(&self, along: f32, across: f32) -> (f32, f32) {
+        match self.vertical() {
+            true => (across, along),
+            false => (along, across),
+        }
+    }
+}
+
+/// The dash: a line of [`dash_item`]s.
+pub fn dash(look_: DashLook) -> El {
+    let thick = look_.size(0, false).1;
+    let dash = match look_.vertical() {
+        true => col().w(thick).py(10.0),
+        false => row().h(thick).px(10.0),
+    };
+    let dash = dash
         .items_center()
-        .radius(28.0)
+        .radius(if look_.flat { 0.0 } else { 28.0 })
         .fill(Color::srgb(pick(0x38383b, 0x252525)));
+    let dash = behind(dash, glass().dash);
     match look().high_contrast {
         true => dash.border(2.0, tint(0.4)),
         false => dash,
@@ -1297,29 +1525,86 @@ pub fn dash() -> El {
 }
 
 /// Between favourite apps and those that are only running.
-pub fn dash_separator() -> El {
-    el().size(1.0, 64.0)
-        .mx(4.0)
-        .fill(overview_text().alpha(pick(0.1, 0.5)))
+pub fn dash_separator(look: DashLook) -> El {
+    let (width, height) = look.turned(1.0, look.icon);
+    let line = el()
+        .size(width, height)
+        .fill(overview_text().alpha(pick(0.1, 0.5)));
+    match look.vertical() {
+        true => line.my(4.0),
+        false => line.mx(4.0),
+    }
 }
 
-/// An item of the [`dash`]: `icon` is [`DASH_ICON`] big. A dot marks a `running` app.
-pub fn dash_item(key: &str, label: &str, icon: El, running: bool, on: bool) -> El {
-    const SIDE: f32 = DASH_ICON + 12.0;
+/// What marks a running app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// A round one.
+    Dot,
+    /// A square one.
+    Square,
+    /// A short line.
+    Dash,
+    /// Several of them are one bar with gaps.
+    Segment,
+    /// One line over the whole icon.
+    Solid,
+}
+
+impl Mark {
+    /// How long and how thick one is.
+    fn size(self) -> (f32, f32) {
+        match self {
+            Self::Dot | Self::Square => (5.0, 5.0),
+            Self::Dash | Self::Segment => (10.0, 3.0),
+            Self::Solid => (32.0, 3.0),
+        }
+    }
+}
+
+/// An item of the [`dash`]: `icon` is as big as the look says. The marks are at the edge of the
+/// screen.
+pub fn dash_item(
+    look: DashLook,
+    key: &str,
+    label: &str,
+    icon: El,
+    (mark, count): (Mark, usize),
+    on: bool,
+) -> El {
+    let side = look.icon + 12.0;
     let item = pressable(col(), key, label)
-        .size(SIDE, SIDE)
-        .mx(2.0)
+        .size(side, side)
         .items_center()
         .justify_center()
         .radius(16.0)
         .fill(tint(if on { 0.1 } else { 0.0 }))
         .hover_fill(tint(if on { 0.13 } else { 0.06 }))
         .child(icon);
-    if !running {
+    let item = match look.vertical() {
+        true => item.my(2.0),
+        false => item.mx(2.0),
+    };
+    if count == 0 {
         return item;
     }
-    let dot = el().size(5.0, 5.0).radius(2.5).fill(overview_text());
-    item.child(dot.absolute((SIDE - 5.0) / 2.0, SIDE - 2.0))
+    let (long, thick) = mark.size();
+    let (width, height) = look.turned(long, thick);
+    let radius = if mark == Mark::Dot { 2.5 } else { 0.0 };
+    let one = || {
+        el().size(width, height)
+            .radius(radius)
+            .fill(overview_text())
+    };
+    let line = if look.vertical() { col() } else { row() };
+    let length = count as f32 * (long + 2.0) - 2.0;
+    let across = match look.edge {
+        ScreenEdge::Bottom | ScreenEdge::Right => side - thick,
+        ScreenEdge::Top | ScreenEdge::Left => 0.0,
+    };
+    let (x, y) = look.turned((side - length) / 2.0, across);
+    let marks = (0..count).map(|_| one());
+    item.child(line.gap(2.0).children(marks).absolute(x, y))
 }
 
 /// The size of the app icon over a window in the overview.
@@ -1378,6 +1663,10 @@ pub fn window_close(key: &str, label: &str) -> El {
 
 /// The pill of the on-screen display: a 32 point icon, a text, or what you add.
 pub fn osd(key: &str, label: &str) -> El {
+    behind(osd_pill(key, label), glass().osds)
+}
+
+fn osd_pill(key: &str, label: &str) -> El {
     row()
         .key(key.to_owned())
         .role("status")
@@ -1454,7 +1743,7 @@ pub fn monitor_label(label: &str) -> El {
 /// Where the active workspace is among `count`, shown for a moment after switching.
 pub fn workspace_switcher(count: usize, active: usize) -> El {
     let label = format!("Workspace {} of {count}", active + 1);
-    osd("workspace-switcher", &label).children((0..count).map(|i| {
+    osd_pill("workspace-switcher", &label).children((0..count).map(|i| {
         let (size, shade) = if i == active {
             (32.0 / 3.0, 1.0)
         } else {
@@ -1472,6 +1761,11 @@ pub fn workspace_switcher(count: usize, active: usize) -> El {
 
 /// The card behind the windows or apps that Alt+Tab goes through.
 pub fn switcher() -> El {
+    behind(window_switcher(), glass().switchers)
+}
+
+/// The same behind single windows, which is always opaque.
+pub fn window_switcher() -> El {
     col()
         .role("list")
         .padding(13.0)
@@ -1524,6 +1818,67 @@ pub fn switcher_item(
     if selected { outlined(item) } else { item }
 }
 
+/// The items of a [`switcher`] in a row, of which `size` is seen. The rest is `scroll` to the left.
+pub fn switcher_row(size: (f32, f32), scroll: f32, items: impl IntoIterator<Item = El>) -> El {
+    let quad = tween(FADE, EASE_OUT_QUAD);
+    let row = row()
+        .gap(SWITCHER_GAP)
+        .items_start()
+        .absolute(0.0, 0.0)
+        .offset(-scroll, 0.0)
+        .offset_motion(quad)
+        .children(items);
+    el().size(size.0, size.1).clip_soft(0.0).child(row)
+}
+
+/// What says that an app has several windows, for below its [`switcher_item`] of this size.
+pub fn switcher_arrow(item: f32, selected: bool) -> El {
+    symbolic(
+        "switcher-arrow-symbolic",
+        8.0,
+        tint(if selected { 1.0 } else { 0.8 }),
+    )
+    .absolute((item / 2.0).floor() - 4.0, item + 4.0)
+}
+
+/// An item of the [`switcher`] for a window, with room for its picture and a line of text under
+/// that when it has a `title`.
+pub fn switcher_window(
+    key: &str,
+    label: &str,
+    (width, height): (f32, f32),
+    title: Option<&str>,
+    selected: bool,
+) -> El {
+    let around = if title.is_some() { 8.0 } else { 6.0 };
+    let picture = el().size(width, height);
+    let item = col()
+        .key(key.to_owned())
+        .role("listitem")
+        .a11y_selected(selected)
+        .label(label.to_owned())
+        .padding(around)
+        .items_center()
+        .radius(16.0)
+        .fill(tint(if selected { pick(0.2, 0.3) } else { 0.0 }))
+        .child(picture);
+    let item = match title {
+        Some(title) => item.gap(6.0).child(switcher_title(title, width)),
+        None => item,
+    };
+    if selected { outlined(item) } else { item }
+}
+
+/// A line of text in the [`switcher`], in the middle of its `width`.
+pub fn switcher_title(title: &str, width: f32) -> El {
+    let line = line(title, body()).a11y_hidden();
+    let height = body().line_height;
+    row()
+        .size(width, height)
+        .justify_center()
+        .child(row().max_w(width).child(line))
+}
+
 // Dialogs over the whole session.
 
 /// The dark vignette behind a dialog, on a screen `width` by `height`.
@@ -1531,11 +1886,12 @@ pub fn modal_shade(width: f32, height: f32) -> El {
     // An ellipse through the corners.
     let radius = [width, height].map(|side| side * std::f32::consts::FRAC_1_SQRT_2);
     let dark = |amount| Color::srgb(0).alpha(amount);
-    el().absolute(0.0, 0.0).size(width, height).radial_gradient(
+    let shade = el().absolute(0.0, 0.0).size(width, height).radial_gradient(
         [0.5, 0.5],
         radius,
         [(0.0, dark(0.5)), (1.0, dark(0.854))],
-    )
+    );
+    behind(shade, glass().backdrops.then_some(Color::TRANSPARENT))
 }
 
 /// How wide a [`modal_card`] is. Bigger text makes it wider.
@@ -1545,7 +1901,7 @@ fn modal_width(width: f32) -> f32 {
 
 /// A dialog's card. `width` is without its padding.
 pub fn modal_card(label: &str, width: f32) -> El {
-    col()
+    let card = col()
         .key("dialog")
         .role("alertdialog")
         .label(label.to_owned())
@@ -1553,7 +1909,8 @@ pub fn modal_card(label: &str, width: f32) -> El {
         .padding(24.0)
         .pt(36.0)
         .radius(18.0)
-        .fill(menu_colors().0)
+        .fill(menu_colors().0);
+    behind(card, glass().dialogs)
 }
 
 /// The title of a [`modal_card`].
@@ -1587,6 +1944,67 @@ pub fn modal_buttons(buttons: impl IntoIterator<Item = El>) -> El {
         .children(buttons.into_iter().map(share))
 }
 
+/// Rows to choose one of in a dialog, each a [`modal_radio`].
+pub fn modal_radios(label: &str, rows: impl IntoIterator<Item = El>) -> El {
+    let mut list = col()
+        .role("radiogroup")
+        .label(label.to_owned())
+        .w_full()
+        .mt(23.0)
+        .radius(12.0)
+        .fill(tint(0.08));
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            list = list.child(el().w_full().h(1.0).fill(Color::srgb(0x2d2d31)));
+        }
+        list = list.child(row);
+    }
+    list
+}
+
+/// One of [`modal_radios`]: what it is, and what comes of it.
+pub fn modal_radio(key: &str, title: &str, detail: &str, on: bool) -> El {
+    let dot = el().size(8.0, 8.0).radius(4.0).fill(FG);
+    let mark = col()
+        .size(20.0, 20.0)
+        .items_center()
+        .justify_center()
+        .radius(10.0)
+        .children(on.then_some(dot));
+    let mark = match on {
+        true => mark.fill(Color::srgb(ACCENT)),
+        false => mark.border(2.0, tint(pick(0.15, 0.5))),
+    };
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(line(title, body()))
+        .child(line(detail, small(400.0)).color(secondary()));
+    pressable(row(), key, title)
+        .role("radio")
+        .description(detail.to_owned())
+        .checked(on)
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(4.0)
+        .items_center()
+        .radius(12.0)
+        .hover_fill(tint(0.07))
+        .child(mark)
+        .child(words.a11y_hidden())
+}
+
+/// A [`modal_button`] for what can't be undone.
+pub fn modal_destructive(key: &str, label: &str) -> El {
+    let red = Color::srgb(0xff938c);
+    labelled_button(true, key, label, red)
+        .fill(red.alpha(0.15))
+        .hover_fill(red.alpha(0.25))
+        .focus_ring(2.0, -2.0, red)
+}
+
 /// A button of [`modal_buttons`].
 pub fn modal_button(key: &str, label: &str) -> El {
     modal_button_if(true, key, label)
@@ -1594,7 +2012,10 @@ pub fn modal_button(key: &str, label: &str) -> El {
 
 /// A [`modal_button`] that can only be pressed when `enabled`.
 pub fn modal_button_if(enabled: bool, key: &str, label: &str) -> El {
-    let color = tint(if enabled { 1.0 } else { 0.5 });
+    labelled_button(enabled, key, label, tint(if enabled { 1.0 } else { 0.5 }))
+}
+
+fn labelled_button(enabled: bool, key: &str, label: &str, color: Color) -> El {
     let ring = Color::srgb(0x79a0d0);
     let button = pressable(row(), key, label)
         .h(room(43.0, bold().line_height, 14.0))
@@ -1679,6 +2100,11 @@ pub fn modal_user(name: &str, administrator: bool) -> El {
 
 /// A check box of a dialog.
 pub fn modal_check(key: &str, label: &str, on: bool) -> El {
+    let text = text(label.to_owned()).font(body()).color(FG).wrap();
+    check(key, label, on, text)
+}
+
+fn check(key: &str, label: &str, on: bool, text: El) -> El {
     let mark = symbolic("object-select-symbolic", 14.0, FG);
     let mark = col()
         .size(20.0, 20.0)
@@ -1690,7 +2116,6 @@ pub fn modal_check(key: &str, label: &str, on: bool) -> El {
         true => mark.fill(Color::srgb(ACCENT)),
         false => mark.border(2.0, tint(pick(0.15, 0.5))),
     };
-    let label_text = text(label.to_owned()).font(body()).color(FG).wrap();
     pressable(row(), key, label)
         .role("checkbox")
         .checked(on)
@@ -1698,7 +2123,7 @@ pub fn modal_check(key: &str, label: &str, on: bool) -> El {
         .items_center()
         .radius(6.0)
         .child(mark)
-        .child(label_text.a11y_hidden())
+        .child(text.a11y_hidden())
 }
 
 /// The menu of a window's title bar, to put [`window_menu_row`]s in.
@@ -1788,7 +2213,8 @@ pub fn rule(down: bool) -> El {
     }
 }
 
-// How things come and go, unless [`Look::still`]; with [`Look::fades_only`] they only fade. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
+// How things come and go: at once with [`Look::still`], and with [`Look::fades_only`] they only
+// fade. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
 // or one that a key or click made.
 
 /// The box around a text field in a [`window_card`], which goes in it.
@@ -1879,11 +2305,6 @@ pub fn chip(icon: Option<&str>, words: &str) -> El {
         .child(line(words, small(400.0)))
 }
 
-/// Clutter's ease-out-quad.
-const EASE_OUT_QUAD: Easing = Easing::cubic(0.5, 1.0, 0.89, 1.0);
-/// Clutter's ease-out-back, a bit too far and back.
-const EASE_OUT_BACK: Easing = Easing::cubic(0.34, 1.56, 0.64, 1.0);
-
 /// How long dialogs, the on-screen display and other [`fading`] things take.
 pub const FADE: f32 = 0.1;
 /// How long a [`dropping`] banner takes.
@@ -1896,53 +2317,68 @@ pub const CURTAIN: f32 = 0.3;
 
 /// Dialogs and the like: they fade.
 pub fn fading(e: El) -> El {
-    coming(e, FADE, |e, _| e)
+    fading_for(e, FADE)
 }
 
-/// What fades within so many seconds, or comes with `motion` for who wants to see that.
-fn coming(e: El, seconds: f32, motion: impl FnOnce(El, Curve) -> El) -> El {
-    // Without a transition of its own Rune would fade it.
-    let quad = match look().still {
-        true => Curve::Instant,
-        false => Curve::tween(seconds, EASE_OUT_QUAD),
-    };
-    let e = e
-        .transition(Transition::opacity())
-        .transition_motion(quad, quad);
-    if look().still || look().fades_only {
-        return e;
-    }
-    motion(e, quad)
+/// The same in another time than GNOME's.
+pub fn fading_for(e: El, seconds: f32) -> El {
+    let quad = tween(seconds, EASE_OUT_QUAD);
+    e.transition(Transition::opacity())
+        .transition_motion(quad, quad)
+}
+
+/// What shows over a window in the overview: it fades in, and is gone at once.
+pub fn fading_in(e: El) -> El {
+    // `WINDOW_OVERLAY_FADE_TIME`.
+    let quad = tween(0.2, EASE_OUT_QUAD);
+    e.transition(Transition::asymmetric(
+        Transition::opacity(),
+        Transition::none(),
+    ))
+    .transition_motion(quad, quad)
+}
+
+/// The [`switcher`]: it is there at once, and fades when it goes.
+pub fn fading_out(e: El) -> El {
+    let quad = tween(FADE, EASE_OUT_QUAD);
+    e.transition(Transition::asymmetric(
+        Transition::none(),
+        Transition::opacity(),
+    ))
+    .transition_motion(quad, quad)
 }
 
 /// A notification banner: down from above the edge, growing from 90%.
 pub fn dropping(e: El) -> El {
-    coming(e, DROP, |e, quad| {
-        let back = Curve::tween(DROP, EASE_OUT_BACK);
-        let away = Transition::move_edge(Edge::Top).combined(Transition::opacity());
-        let small = Transition::asymmetric(Transition::scale(0.9), Transition::opacity());
-        e.transition(away.combined(small))
-            .transition_motion(back, quad)
-            .transition_opacity_motion(quad, quad)
-    })
+    let back = tween(DROP, EASE_OUT_BACK);
+    let quad = tween(DROP, EASE_OUT_QUAD);
+    let away = Transition::move_edge(Edge::Top).combined(Transition::opacity());
+    let small = Transition::asymmetric(Transition::scale(0.9), Transition::opacity());
+    e.transition(moving(away.combined(small)))
+        .transition_motion(back, quad)
+        .transition_opacity_motion(quad, quad)
+}
+
+/// What a menu comes from and goes to: 96% of it, slightly higher up.
+fn folded() -> Transition {
+    let top = Vec2::new(0.5, 0.0);
+    let small = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
+    moving(small.combined(Transition::opacity()))
 }
 
 /// A menu of the top bar: from 96% and slightly higher up.
 pub fn unfolding(e: El) -> El {
-    coming(e, UNFOLD, |e, _| {
-        let top = Vec2::new(0.5, 0.0);
-        let from = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
-        e.transition(from)
-    })
+    let quad = tween(UNFOLD, EASE_OUT_QUAD);
+    e.transition(folded()).transition_motion(quad, quad)
 }
 
 /// The two pages of a lock screen, its clock and its question: each leaves the way it came,
 /// `away` points off and shrinking, while the other takes its place.
 pub fn curtain(e: El, away: f32) -> El {
-    coming(e, CURTAIN, |e, _| {
-        let from = Transition::scale(0.3).combined(Transition::offset(0.0, away));
-        e.transition(from.combined(Transition::opacity()))
-    })
+    let quad = tween(CURTAIN, EASE_OUT_QUAD);
+    let from = Transition::scale(0.3).combined(Transition::offset(0.0, away));
+    e.transition(moving(from.combined(Transition::opacity())))
+        .transition_motion(quad, quad)
 }
 
 /// Shakes `e` once more whenever `count` goes up, as GNOME does with the field after a wrong
@@ -2018,7 +2454,11 @@ mod tests {
     fn view(d: &Demo, _: &mut Cx<Demo>) -> El {
         let bar = panel()
             .child(panel_side().child(
-                panel_button("activities", "Activities", 12.0, false).child(workspace_dots(2, 0)),
+                panel_button("activities", "Activities", 12.0, false).child(workspace_dots(
+                    2,
+                    0.0,
+                    Curve::Instant,
+                )),
             ))
             .child(panel_button("clock", "Date and Time", 12.0, false).child(panel_text("13:37")))
             .child(
@@ -2108,6 +2548,7 @@ mod tests {
         let plain = (panel_height(), quick_toggle_size(), menu_colors().0);
         assert_eq!((plain.0, plain.1), (32.0, (176.0, 48.0)));
         assert_eq!((calendar_width(), calendar_height()), (280.0, 307.0));
+        assert_eq!(week_number_width(), 37.0);
         assert_eq!((osd_height(), window_menu_row_height()), (58.0, 37.0));
         assert_eq!((quick_row_height(), app_tile_size(64.0)), (37.0, 113.0));
         assert_eq!(window_caption_height(), 33.0);
@@ -2139,7 +2580,14 @@ mod tests {
     #[test]
     fn sizes_match_the_parts() {
         // Three favourites and Show Apps, as GNOME Shell lays them out.
-        assert_eq!(dash_size(4, false), (340.0, 100.0));
+        assert_eq!(DashLook::default().size(4, false), (340.0, 100.0));
+        let dock = DashLook {
+            icon: 48.0,
+            edge: ScreenEdge::Left,
+            flat: false,
+        };
+        assert_eq!(dock.size(4, true), (285.0, 84.0));
+        assert_eq!(dock.turned(285.0, 84.0), (84.0, 285.0));
         assert_eq!(menu_size((364.0, 158.0), QUICK_PADDING), (414.0, 208.0));
     }
 
@@ -2202,7 +2650,16 @@ mod tests {
             still: true,
             ..Look::default()
         };
-        for how in [fading, dropping, unfolding] {
+        let ways: [fn(El) -> El; 7] = [
+            fading,
+            fading_in,
+            dropping,
+            unfolding,
+            appearing,
+            message_coming,
+            |e| curtain(e, 100.0),
+        ];
+        for how in ways {
             let (off, seen) = coming_in(fades, how);
             assert_eq!(off, 0.0, "it moves");
             assert!(seen > 0.0 && seen < 1.0, "it doesn't fade: {seen}");
