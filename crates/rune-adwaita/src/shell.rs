@@ -134,6 +134,10 @@ pub fn calendar_width() -> f32 {
 pub fn calendar_height() -> f32 {
     calendar_head() + weekday_height() + 6.0 * day_size().1
 }
+/// What [`week_number`]s add to the width of a [`calendar`].
+pub fn week_number_width() -> f32 {
+    (37.0 * look().text_scale).ceil()
+}
 fn calendar_head() -> f32 {
     room(ROUND_BUTTON, bold().line_height, 0.0)
 }
@@ -703,6 +707,77 @@ pub fn round_button(key: &str, label: &str, icon: &str) -> El {
     outlined(button)
 }
 
+/// A button with text in the first row of quick settings, called `label` by screen readers.
+pub fn quick_button(key: &str, label: &str, text: &str) -> El {
+    boxy(key, label, text, ROUND_BUTTON)
+}
+
+/// The square-cornered buttons of quick settings' editor.
+fn boxy(key: &str, label: &str, text: &str, height: f32) -> El {
+    let (fill, hover) = button_fill(false, None);
+    let button = pressable(row(), key, label)
+        .h(height)
+        .px(17.0)
+        .items_center()
+        .radius(5.0)
+        .fill(fill)
+        .hover_fill(hover)
+        .child(line(text, bold()).a11y_hidden());
+    outlined(button)
+}
+
+fn quick_edit_height() -> f32 {
+    room(34.0, body().line_height, 10.0)
+}
+const EDIT_GAP: f32 = 8.0;
+
+/// The room a [`quick_editor`] needs across.
+pub fn quick_editor_width() -> f32 {
+    (371.0 * look().text_scale).ceil()
+}
+
+/// How high a [`quick_editor`] with this many titles and rows is.
+pub fn quick_editor_height(titles: usize, rows: usize) -> f32 {
+    let lines = titles as f32 * bold().line_height + rows as f32 * quick_edit_height();
+    lines + (titles + rows).saturating_sub(1) as f32 * EDIT_GAP
+}
+
+/// Groups of [`quick_edit_row`]s, each under its title.
+pub fn quick_editor(groups: impl IntoIterator<Item = (&'static str, Vec<El>)>) -> El {
+    let mut all = col().w_full().gap(EDIT_GAP);
+    for (title, rows) in groups {
+        all = all
+            .child(line(title, bold()).role("heading"))
+            .children(rows);
+    }
+    all
+}
+
+/// Whether a toggle is shown, and the buttons that move it.
+pub fn quick_edit_row(check: El, buttons: [El; 2]) -> El {
+    row()
+        .h(quick_edit_height())
+        .items_center()
+        .gap(6.0)
+        .child(check.grow(1.0).min_w(0.0))
+        .children(buttons)
+}
+
+/// The check box of a [`quick_edit_row`].
+pub fn quick_edit_check(key: &str, label: &str, on: bool) -> El {
+    let text = line(label, body()).min_w(0.0);
+    check(key, label, on, text).h(quick_edit_height()).pl(4.0)
+}
+
+/// A button of a [`quick_edit_row`]. One that can't do anything now keeps the keyboard.
+pub fn quick_edit_button(key: &str, label: &str, text: &str, enabled: bool) -> El {
+    let button = boxy(key, label, text, quick_edit_height());
+    match enabled {
+        true => button,
+        false => button.aria_disabled(true).opacity(0.5),
+    }
+}
+
 /// An icon and a text in the first row of quick settings, for the battery.
 pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
     let pill = row()
@@ -739,14 +814,40 @@ pub struct Day {
     pub events: bool,
 }
 
+/// The number of a week beside its days, called `name` by screen readers.
+fn week_number(key: String, number: &str, name: &str) -> El {
+    let style = TextStyle {
+        features: "'tnum' 1",
+        ..small(700.0)
+    };
+    let quiet = Color::srgb(pick(0x9b9b9d, 0xffffff));
+    let (_, high) = day_size();
+    let number = line(number, style).color(quiet);
+    col()
+        .key(key)
+        .role("rowheader")
+        .label(name.to_owned())
+        .w(week_number_width() - 12.0)
+        .h(high - 12.0)
+        .mx(6.0)
+        .my(6.0)
+        .radius(4.0)
+        .fill(quiet.alpha(0.2))
+        .items_center()
+        .justify_center()
+        .child(number.a11y_hidden())
+}
+
 /// A month: its `title`, the letter and name of each weekday, and rows of seven `days`, whose
-/// buttons `press` is given with their place among them. `previous` and `next` are the buttons on
-/// either side of the title, made by [`calendar_pager`]. `accent` is GNOME's blue when it is
-/// `None`.
+/// buttons `press` is given with their place among them. `weeks` has the number of each row and
+/// what it is called; without any, the calendar is narrower by [`week_number_width`]. `previous`
+/// and `next` are the buttons on either side of the title, made by [`calendar_pager`]. `accent` is
+/// GNOME's blue when it is `None`.
 pub fn calendar(
     title: &str,
     weekdays: [(&str, &str); 7],
     days: &[Day],
+    weeks: &[(String, String)],
     accent: Option<Color>,
     [previous, next]: [El; 2],
     press: impl Fn(usize, El) -> El,
@@ -824,18 +925,26 @@ pub fn calendar(
         let number = line(number, style).color(color);
         press(at, e.child(number.a11y_hidden()))
     };
-    let weeks = days.chunks(7).enumerate().map(|(w, week)| {
+    let numbered = match weeks.is_empty() {
+        true => 0.0,
+        false => week_number_width(),
+    };
+    let rows = days.chunks(7).enumerate().map(|(w, week)| {
+        let number = weeks.get(w);
+        let number = number.map(|(n, name)| week_number(format!("week-{w}"), n, name));
         let week = week.iter().enumerate();
-        row().children(week.map(|(d, day)| cell(w * 7 + d, day)))
+        row()
+            .children(number)
+            .children(week.map(|(d, day)| cell(w * 7 + d, day)))
     });
     col()
         .key("calendar")
         .role("group")
         .label(title.to_owned())
-        .w(calendar_width())
+        .w(calendar_width() + numbered)
         .child(head)
-        .child(row().children(names))
-        .child(col().directional_focus().children(weeks))
+        .child(row().pl(numbered).children(names))
+        .child(col().directional_focus().children(rows))
 }
 
 /// A button that turns the pages of a [`calendar`].
@@ -1806,6 +1915,11 @@ pub fn modal_user(name: &str, administrator: bool) -> El {
 
 /// A check box of a dialog.
 pub fn modal_check(key: &str, label: &str, on: bool) -> El {
+    let text = text(label.to_owned()).font(body()).color(FG).wrap();
+    check(key, label, on, text)
+}
+
+fn check(key: &str, label: &str, on: bool, text: El) -> El {
     let mark = symbolic("object-select-symbolic", 14.0, FG);
     let mark = col()
         .size(20.0, 20.0)
@@ -1817,7 +1931,6 @@ pub fn modal_check(key: &str, label: &str, on: bool) -> El {
         true => mark.fill(Color::srgb(ACCENT)),
         false => mark.border(2.0, tint(pick(0.15, 0.5))),
     };
-    let label_text = text(label.to_owned()).font(body()).color(FG).wrap();
     pressable(row(), key, label)
         .role("checkbox")
         .checked(on)
@@ -1825,7 +1938,7 @@ pub fn modal_check(key: &str, label: &str, on: bool) -> El {
         .items_center()
         .radius(6.0)
         .child(mark)
-        .child(label_text.a11y_hidden())
+        .child(text.a11y_hidden())
 }
 
 /// The menu of a window's title bar, to put [`window_menu_row`]s in.
@@ -2268,6 +2381,7 @@ mod tests {
         let plain = (panel_height(), quick_toggle_size(), menu_colors().0);
         assert_eq!((plain.0, plain.1), (32.0, (176.0, 48.0)));
         assert_eq!((calendar_width(), calendar_height()), (280.0, 307.0));
+        assert_eq!(week_number_width(), 37.0);
         assert_eq!((osd_height(), window_menu_row_height()), (58.0, 37.0));
         assert_eq!((quick_row_height(), app_tile_size(64.0)), (37.0, 113.0));
         assert_eq!(window_caption_height(), 33.0);
