@@ -30,9 +30,31 @@ pub fn time(seconds: f32) -> f32 {
     seconds * SLOWDOWN.get().copied().unwrap_or(1.0)
 }
 
-/// A motion of so many seconds.
+/// A motion of so many seconds, or a jump with [`Look::still`](super::Look::still).
 pub fn tween(seconds: f32, easing: Easing) -> Curve {
-    Curve::tween(time(seconds), easing)
+    match look().still {
+        true => Curve::Instant,
+        false => Curve::tween(time(seconds), easing),
+    }
+}
+
+/// How long something waits for the motion of something else.
+fn wait(seconds: f32) -> f32 {
+    if look().still { 0.0 } else { time(seconds) }
+}
+
+/// Whether things may move and grow, and not only fade.
+fn moves() -> bool {
+    !look().still && !look().fades_only
+}
+
+/// How something comes and goes, for who wants to see it move; for others it is a fade. What has
+/// no transition at all Rune would fade by itself, also with `still`: its [`tween`] ends that.
+pub(super) fn moving(way: Transition) -> Transition {
+    match moves() {
+        true => way,
+        false => Transition::opacity(),
+    }
 }
 
 /// A motion that something else timed, such as the compositor when fingers let go: what it says
@@ -46,9 +68,6 @@ pub fn settling(seconds: f32) -> Curve {
 
 /// `e` fades in within `enter` seconds and out within `exit`.
 fn fades(e: El, enter: f32, exit: f32) -> El {
-    if look().still {
-        return e;
-    }
     let quad = |seconds| tween(seconds, EASE_OUT_QUAD);
     e.transition(Transition::opacity())
         .transition_motion(quad(enter), quad(exit))
@@ -60,10 +79,7 @@ const GRID_WAIT: f32 = 0.1;
 
 /// The app grid comes while the windows make room for it.
 pub fn grid_fading(e: El) -> El {
-    match look().still {
-        true => e,
-        false => fades(e, GRID_FADE, GRID_FADE).enter_delay(time(GRID_WAIT)),
-    }
+    fades(e, GRID_FADE, GRID_FADE).enter_delay(wait(GRID_WAIT))
 }
 
 /// How long a [`dash_label`](super::dash_label) takes to go.
@@ -76,12 +92,9 @@ pub fn label_fading(e: El) -> El {
 
 /// An app that comes into the dash. One that goes is gone at once, as is its room.
 pub fn dash_item_coming(e: El) -> El {
-    if look().still {
-        return e;
-    }
     let quad = tween(0.2, EASE_OUT_QUAD);
     e.transition(Transition::asymmetric(
-        Transition::scale(0.0).allow_small_scale(),
+        moving(Transition::scale(0.0).allow_small_scale()),
         Transition::none(),
     ))
     .transition_motion(quad, quad)
@@ -89,12 +102,8 @@ pub fn dash_item_coming(e: El) -> El {
 
 /// The dash steps back while a window is dragged in the overview.
 pub fn dash_dimmed(e: El, dim: bool) -> El {
-    let motion = match look().still {
-        true => Curve::Instant,
-        false => tween(0.125, EASE_OUT_QUAD),
-    };
     e.opacity(if dim { 128.0 / 255.0 } else { 1.0 })
-        .opacity_motion(motion)
+        .opacity_motion(tween(0.125, EASE_OUT_QUAD))
 }
 
 /// How long an app that is started takes to grow and fade.
@@ -106,15 +115,15 @@ pub const LAUNCH_SCALE: f32 = 3.0;
 /// is `gone`.
 pub fn launching(e: El, by: [f32; 2], gone: bool) -> El {
     let quad = tween(LAUNCH, EASE_OUT_QUAD);
-    let ([x, y], scale, opacity) = match gone {
-        true => (by, LAUNCH_SCALE, 0.0),
-        false => ([0.0; 2], 1.0, 1.0),
+    let ([x, y], scale) = match gone && moves() {
+        true => (by, LAUNCH_SCALE),
+        false => ([0.0; 2], 1.0),
     };
     e.offset(x, y)
         .offset_motion(quad)
         .scale(scale)
         .scale_motion(quad)
-        .opacity(opacity)
+        .opacity(if gone { 0.0 } else { 1.0 })
         .opacity_motion(quad)
 }
 
@@ -125,17 +134,19 @@ pub const FOLDER: f32 = 0.2;
 /// icon is from it and how big compared to it.
 pub fn folder_zoom(e: El, open: bool, from: ([f32; 2], f32)) -> El {
     let fade = tween(FOLDER, if open { EASE_OUT_EXPO } else { EASE_OUT_QUAD });
-    let still = look().still;
-    let ([x, y], scale) = if open || still { ([0.0; 2], 1.0) } else { from };
+    let ([x, y], scale) = if open || !moves() {
+        ([0.0; 2], 1.0)
+    } else {
+        from
+    };
     let zoom = tween(FOLDER, EASE_OUT_EXPO);
-    let motion = |curve| if still { Curve::Instant } else { curve };
     e.origin(0.0, 0.0)
         .offset(x, y)
-        .offset_motion(motion(zoom))
+        .offset_motion(zoom)
         .scale(scale)
-        .scale_motion(motion(zoom))
+        .scale_motion(zoom)
         .opacity(if open { 1.0 } else { 0.0 })
-        .opacity_motion(motion(fade))
+        .opacity_motion(fade)
 }
 
 /// What darkens the overview behind a folder.
@@ -147,10 +158,9 @@ pub fn folder_shade(e: El) -> El {
 /// motion.
 pub fn folder_icon(e: El, open: bool) -> El {
     const HALF: f32 = FOLDER / 2.0;
-    let motion: Anim = match (look().still, open) {
-        (true, _) => Curve::Instant.into(),
-        (_, true) => tween(HALF, EASE_OUT_QUAD).into(),
-        (_, false) => Anim::from(tween(HALF, EASE_IN_QUAD)).delay(time(HALF)),
+    let motion: Anim = match open {
+        true => tween(HALF, EASE_OUT_QUAD).into(),
+        false => Anim::from(tween(HALF, EASE_IN_QUAD)).delay(wait(HALF)),
     };
     e.opacity(if open { 0.0 } else { 1.0 })
         .opacity_motion(motion)
@@ -158,9 +168,6 @@ pub fn folder_icon(e: El, open: bool) -> El {
 
 /// The arrows beside pages come and go with this.
 pub fn arrow_fading(e: El) -> El {
-    if look().still {
-        return e;
-    }
     let cubic = tween(0.2, EASE_OUT_CUBIC);
     e.transition(Transition::opacity())
         .transition_motion(cubic, cubic)
@@ -174,10 +181,9 @@ pub const SUBMENU: f32 = 0.4;
 pub fn submenu_height(open: bool) -> Anim {
     let half = SUBMENU / 2.0;
     let grow = tween(half, EASE_OUT_QUAD);
-    match (look().still, open) {
-        (true, _) => Curve::Instant.into(),
-        (_, true) => grow.into(),
-        (_, false) => Anim::from(grow).delay(time(half)),
+    match open {
+        true => grow.into(),
+        false => Anim::from(grow).delay(wait(half)),
     }
 }
 
@@ -188,10 +194,7 @@ pub fn submenu_place(key: &str, part: Option<El>, gap: f32) -> El {
     let half = SUBMENU / 2.0;
     let part = part.map(|e| {
         let e = col().w_full().pt(gap).key("part").child(e);
-        match look().still {
-            true => e,
-            false => fades(e, half, half).enter_delay(time(half)),
-        }
+        fades(e, half, half).enter_delay(wait(half))
     });
     col()
         .key(key.to_owned())
@@ -207,20 +210,15 @@ const GROUP: f32 = 0.2;
 
 /// A message of the list, which comes and goes.
 pub fn message_coming(e: El) -> El {
-    if look().still {
-        return e;
-    }
     let quad = tween(MESSAGE, EASE_OUT_QUAD);
-    e.transition(Transition::scale(0.0).allow_small_scale().hold_layout())
+    let small = Transition::scale(0.0).allow_small_scale();
+    e.transition(moving(small).hold_layout())
         .transition_motion(quad, quad)
 }
 
 /// The messages of a group, which has to be there before it is `open`. Only its height moves.
 pub fn group_place(open: bool, messages: impl IntoIterator<Item = El>) -> El {
-    let motion = match look().still {
-        true => Curve::Instant,
-        false => tween(GROUP, EASE_OUT_QUAD),
-    };
+    let motion = tween(GROUP, EASE_OUT_QUAD);
     col()
         .key("messages")
         .w_full()
@@ -236,9 +234,6 @@ pub fn group_place(open: bool, messages: impl IntoIterator<Item = El>) -> El {
 /// The menu of a window: it fades in where it is, and goes as an [`unfolding`](super::unfolding)
 /// one does.
 pub fn appearing(e: El) -> El {
-    if look().still {
-        return e;
-    }
     let quad = tween(super::UNFOLD, EASE_OUT_QUAD);
     e.transition(Transition::asymmetric(
         Transition::opacity(),
@@ -253,13 +248,10 @@ const STARTUP: f32 = 0.5;
 /// A part of the overview when the session starts: from `away` points below its place, or above
 /// it, `after` another part when that has come. It is on its way once it is `here`.
 pub fn starting(e: El, here: bool, away: f32, after: bool) -> El {
-    if look().still {
-        return e;
-    }
     let quad = tween(STARTUP, EASE_OUT_QUAD);
-    let wait = if after { time(STARTUP) } else { 0.0 };
-    e.offset(0.0, if here { 0.0 } else { away })
-        .offset_motion(Anim::from(quad).delay(wait))
+    let later = if after { wait(STARTUP) } else { 0.0 };
+    e.offset(0.0, if here || !moves() { 0.0 } else { away })
+        .offset_motion(Anim::from(quad).delay(later))
         .opacity(if here { 1.0 } else { 0.0 })
         .opacity_motion(quad)
 }

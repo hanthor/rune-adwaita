@@ -164,6 +164,54 @@ fn a_started_app_grows_and_fades() {
     assert_eq!(part(&rt, "block").unwrap().opacity, 0.0);
 }
 
+#[test]
+fn a_menu_goes_at_once_without_animations() {
+    shell::set_look(shell::Look {
+        still: true,
+        ..shell::Look::default()
+    });
+    let mut rt = page(true, |on, _| {
+        el().children(on.then(|| shell::unfolding(block())))
+    });
+    change(&mut rt, false);
+    assert!(!rt.frame(STEP), "it still fades");
+    assert!(part(&rt, "block").is_none());
+    shell::set_look(shell::Look::default());
+}
+
+#[test]
+fn what_opens_or_starts_only_fades_with_reduced_motion() {
+    shell::set_look(shell::Look {
+        fades_only: true,
+        ..shell::Look::default()
+    });
+    let views: [fn(&bool, &mut Cx<bool>) -> El; 3] = [
+        |on, cx| {
+            shell::focus_ring(cx);
+            shell::launching(block(), [40.0, 0.0], !*on)
+        },
+        |on, cx| {
+            shell::focus_ring(cx);
+            shell::folder_zoom(block(), *on, ([120.0, 60.0], 0.25))
+        },
+        |on, cx| {
+            shell::focus_ring(cx);
+            shell::starting(block(), *on, 80.0, false)
+        },
+    ];
+    for view in views {
+        let mut rt = page(false, view);
+        change(&mut rt, true);
+        go(&mut rt, 0.034);
+        let now = part(&rt, "block").unwrap();
+        assert_eq!((now.rect[0], now.rect[1], now.scale), (0.0, 0.0, 1.0));
+        assert!(between(now.opacity, 0.0, 1.0), "{}", now.opacity);
+        assert!(!go(&mut rt, 0.5));
+        assert_eq!(part(&rt, "block").unwrap().opacity, 1.0);
+    }
+    shell::set_look(shell::Look::default());
+}
+
 /// The dots move in one box, whatever is between them.
 #[test]
 fn the_dots_have_the_same_room_on_the_way() {

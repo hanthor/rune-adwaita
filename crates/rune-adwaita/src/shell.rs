@@ -36,8 +36,8 @@ mod launcher;
 mod motion;
 pub use glass::{Glass, behind, glass, set_glass};
 pub use launcher::*;
-use motion::EASE_OUT_BACK;
 pub use motion::*;
+use motion::{EASE_OUT_BACK, moving};
 
 /// What the user asks of every part, from GNOME's accessibility settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +48,8 @@ pub struct Look {
     pub text_scale: f32,
     /// Nothing moves or fades.
     pub still: bool,
+    /// Things fade, but don't move or grow.
+    pub fades_only: bool,
 }
 
 impl Default for Look {
@@ -56,6 +58,7 @@ impl Default for Look {
             high_contrast: false,
             text_scale: 1.0,
             still: false,
+            fades_only: false,
         }
     }
 }
@@ -65,6 +68,7 @@ thread_local! {
         high_contrast: false,
         text_scale: 1.0,
         still: false,
+        fades_only: false,
     }) };
 }
 
@@ -246,11 +250,12 @@ fn pressable(e: El, key: impl Into<String>, label: impl Into<String>) -> El {
     e.focusable(true)
 }
 
-/// Marks what the keyboard is on as GNOME Shell does, lets Enter press it as Space does, and keeps
-/// things still for who wants that. Call it in the view of each surface.
+/// Marks what the keyboard is on as GNOME Shell does, for as long as it is there; lets Enter press
+/// it as Space does; and keeps things still for who wants that. Call it in the view of each
+/// surface.
 pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
     cx.focus_ring(3.0, -3.0, ring());
-    if look().still {
+    if look().still || look().fades_only {
         cx.reduced_motion(true);
     }
     cx.press_on_return();
@@ -260,7 +265,10 @@ pub fn focus_ring<S>(cx: &mut rune::Cx<S>) {
 
 /// How the top bar's parts move and light up under the pointer. Rune would take twice that.
 fn panel_fade() -> Spring {
-    Spring::snappy(time(0.25), 0.0)
+    match look().still {
+        true => Spring::NONE,
+        false => Spring::snappy(time(0.25), 0.0),
+    }
 }
 
 /// A colour under a part of the top bar that comes and goes in GNOME's 250 ms. It is a fade and
@@ -359,7 +367,7 @@ pub fn panel_badge(on: bool) -> El {
         .radius(3.0)
         .fill(Color::srgb(0x26a269))
         .opacity(if on { 1.0 } else { 0.0 })
-        .opacity_motion(Curve::tween(0.6, EASE_OUT_QUAD))
+        .opacity_motion(tween(0.6, EASE_OUT_QUAD))
         .a11y_hidden()
 }
 
@@ -433,12 +441,8 @@ pub fn workspace_dots(count: usize, position: f32, motion: Curve) -> El {
             .scale(0.75 + 0.25 * open)
             .scale_motion(motion);
         x += width + GAP;
-        match look().still {
-            true => dot,
-            false => dot
-                .transition(Transition::scale(0.0).allow_small_scale())
-                .transition_motion(come, come),
-        }
+        dot.transition(moving(Transition::scale(0.0).allow_small_scale()))
+            .transition_motion(come, come)
     });
     let dots: Vec<El> = dots.collect();
     // The dots move in it, and it stays: the bar isn't laid out again for them.
@@ -707,6 +711,25 @@ pub fn quick_check() -> El {
     symbolic("object-select-symbolic", 16.0, FG)
 }
 
+/// The switch at the end of a [`quick_row`], which handles the pressing.
+pub fn quick_switch(on: bool, accent: Option<Color>) -> El {
+    let knob = el().size(20.0, 20.0).radius(10.0).fill(FG);
+    let track = row()
+        .size(46.0, 26.0)
+        .shrink_by(0.0)
+        .padding(3.0)
+        .radius(13.0)
+        .fill(match on {
+            true => button_fill(true, accent).0,
+            false => tint(0.2),
+        })
+        .a11y_hidden();
+    outlined(match on {
+        true => track.justify_end().child(knob),
+        false => track.child(knob),
+    })
+}
+
 /// A Wi-Fi network's icon, with a small padlock when it asks for a password.
 pub fn network_icon(name: &str, locked: bool) -> El {
     let icon = row().items_end().child(symbolic(name, 16.0, FG));
@@ -875,6 +898,11 @@ pub fn quick_edit_button(key: &str, label: &str, text: &str, enabled: bool) -> E
 
 /// An icon and a text in the first row of quick settings, for the battery.
 pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
+    quick_pill_with(key, label, symbolic(icon, 16.0, FG), title)
+}
+
+/// A [`quick_pill`] with a picture of its own.
+pub fn quick_pill_with(key: &str, label: &str, picture: El, title: &str) -> El {
     let pill = row()
         .key(key.to_owned())
         .label(label.to_owned())
@@ -885,7 +913,7 @@ pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
         .items_center()
         .radius(ROUND_BUTTON / 2.0)
         .fill(button_fill(false, None).0)
-        .child(symbolic(icon, 16.0, FG))
+        .child(picture)
         .child(line(title, bold()).a11y_hidden());
     outlined(pill)
 }
@@ -2260,7 +2288,8 @@ pub fn rule(down: bool) -> El {
     }
 }
 
-// How things come and go, unless [`Look::still`]. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
+// How things come and go: at once with [`Look::still`], and with [`Look::fades_only`] they only
+// fade. Only what comes after a surface's first frame moves, and only in a `Tx::animated` change
 // or one that a key or click made.
 
 /// The box around a text field in a [`window_card`], which goes in it.
@@ -2363,19 +2392,11 @@ pub const CURTAIN: f32 = 0.3;
 
 /// Dialogs and the like: they fade.
 pub fn fading(e: El) -> El {
-    if look().still {
-        return e;
-    }
-    let quad = tween(FADE, EASE_OUT_QUAD);
-    e.transition(Transition::opacity())
-        .transition_motion(quad, quad)
+    fading_for(e, FADE)
 }
 
 /// The same in another time than GNOME's.
 pub fn fading_for(e: El, seconds: f32) -> El {
-    if look().still {
-        return e;
-    }
     let quad = tween(seconds, EASE_OUT_QUAD);
     e.transition(Transition::opacity())
         .transition_motion(quad, quad)
@@ -2383,9 +2404,6 @@ pub fn fading_for(e: El, seconds: f32) -> El {
 
 /// What shows over a window in the overview: it fades in, and is gone at once.
 pub fn fading_in(e: El) -> El {
-    if look().still {
-        return e;
-    }
     // `WINDOW_OVERLAY_FADE_TIME`.
     let quad = tween(0.2, EASE_OUT_QUAD);
     e.transition(Transition::asymmetric(
@@ -2397,9 +2415,6 @@ pub fn fading_in(e: El) -> El {
 
 /// The [`switcher`]: it is there at once, and fades when it goes.
 pub fn fading_out(e: El) -> El {
-    if look().still {
-        return e;
-    }
     let quad = tween(FADE, EASE_OUT_QUAD);
     e.transition(Transition::asymmetric(
         Transition::none(),
@@ -2410,14 +2425,11 @@ pub fn fading_out(e: El) -> El {
 
 /// A notification banner: down from above the edge, growing from 90%.
 pub fn dropping(e: El) -> El {
-    if look().still {
-        return e;
-    }
     let back = tween(DROP, EASE_OUT_BACK);
     let quad = tween(DROP, EASE_OUT_QUAD);
     let away = Transition::move_edge(Edge::Top).combined(Transition::opacity());
     let small = Transition::asymmetric(Transition::scale(0.9), Transition::opacity());
-    e.transition(away.combined(small))
+    e.transition(moving(away.combined(small)))
         .transition_motion(back, quad)
         .transition_opacity_motion(quad, quad)
 }
@@ -2425,16 +2437,12 @@ pub fn dropping(e: El) -> El {
 /// What a menu comes from and goes to: 96% of it, slightly higher up.
 fn folded() -> Transition {
     let top = Vec2::new(0.5, 0.0);
-    Transition::scale_anchor(0.96, top)
-        .combined(Transition::offset(0.0, -6.0))
-        .combined(Transition::opacity())
+    let small = Transition::scale_anchor(0.96, top).combined(Transition::offset(0.0, -6.0));
+    moving(small.combined(Transition::opacity()))
 }
 
 /// A menu of the top bar: from 96% and slightly higher up.
 pub fn unfolding(e: El) -> El {
-    if look().still {
-        return e;
-    }
     let quad = tween(UNFOLD, EASE_OUT_QUAD);
     e.transition(folded()).transition_motion(quad, quad)
 }
@@ -2442,12 +2450,9 @@ pub fn unfolding(e: El) -> El {
 /// The two pages of a lock screen, its clock and its question: each leaves the way it came,
 /// `away` points off and shrinking, while the other takes its place.
 pub fn curtain(e: El, away: f32) -> El {
-    if look().still {
-        return e;
-    }
-    let quad = Curve::tween(CURTAIN, EASE_OUT_QUAD);
+    let quad = tween(CURTAIN, EASE_OUT_QUAD);
     let from = Transition::scale(0.3).combined(Transition::offset(0.0, away));
-    e.transition(from.combined(Transition::opacity()))
+    e.transition(moving(from.combined(Transition::opacity())))
         .transition_motion(quad, quad)
 }
 
@@ -2627,6 +2632,7 @@ mod tests {
             high_contrast: true,
             text_scale: 2.0,
             still: true,
+            ..Look::default()
         });
         assert_eq!(body().size, 2.0 * EM);
         // Two lines, one above the other, still fit in a toggle.
@@ -2680,6 +2686,61 @@ mod tests {
             }
             assert!(!rt.frame(0.02), "it is still drawn when the fade is over");
         }
+    }
+
+    /// How far a part is off its place, and how much of it can be seen, 40 ms after it came.
+    fn coming_in(look: Look, how: fn(El) -> El) -> (f32, f32) {
+        set_look(look);
+        type State = (bool, fn(El) -> El);
+        fn view((here, how): &State, cx: &mut Cx<State>) -> El {
+            focus_ring(cx);
+            let part = el().size(100.0, 100.0).fill(Color::WHITE).key("part");
+            col().children(here.then(|| how(part)))
+        }
+        let env = Env::new(true, 1.0);
+        let mut rt = Runtime::new((false, how), view, (300.0, 300.0), env);
+        rt.frame(0.0);
+        rt.update(|state, tx| {
+            state.0 = true;
+            tx.animated();
+        });
+        rt.frame(0.0);
+        rt.frame(0.04);
+        set_look(Look::default());
+        let part = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("part"));
+        let part = part.expect("it is there");
+        (part.rect[1].abs() + (1.0 - part.scale).abs(), part.opacity)
+    }
+
+    #[test]
+    fn what_comes_only_fades_with_reduced_motion() {
+        let fades = Look {
+            fades_only: true,
+            ..Look::default()
+        };
+        let still = Look {
+            still: true,
+            ..Look::default()
+        };
+        let ways: [fn(El) -> El; 7] = [
+            fading,
+            fading_in,
+            dropping,
+            unfolding,
+            appearing,
+            message_coming,
+            |e| curtain(e, 100.0),
+        ];
+        for how in ways {
+            let (off, seen) = coming_in(fades, how);
+            assert_eq!(off, 0.0, "it moves");
+            assert!(seen > 0.0 && seen < 1.0, "it doesn't fade: {seen}");
+            assert_eq!(coming_in(still, how), (0.0, 1.0));
+        }
+        assert!(coming_in(Look::default(), unfolding).0 > 0.0);
     }
 
     #[test]
