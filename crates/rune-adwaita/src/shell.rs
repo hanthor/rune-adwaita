@@ -2007,7 +2007,7 @@ pub fn chip(icon: Option<&str>, words: &str) -> El {
 }
 
 /// Clutter's ease-out-quad.
-const EASE_OUT_QUAD: Easing = Easing::cubic(0.5, 1.0, 0.89, 1.0);
+pub const EASE_OUT_QUAD: Easing = Easing::cubic(0.5, 1.0, 0.89, 1.0);
 /// Clutter's ease-out-back, a bit too far and back.
 const EASE_OUT_BACK: Easing = Easing::cubic(0.34, 1.56, 0.64, 1.0);
 
@@ -2039,6 +2039,20 @@ pub fn fading_for(e: El, seconds: f32) -> El {
     let quad = Curve::tween(seconds, EASE_OUT_QUAD);
     e.transition(Transition::opacity())
         .transition_motion(quad, quad)
+}
+
+/// What shows over a window in the overview: it fades in, and is gone at once.
+pub fn fading_in(e: El) -> El {
+    if look().still {
+        return e;
+    }
+    // `WINDOW_OVERLAY_FADE_TIME`.
+    let quad = Curve::tween(0.2, EASE_OUT_QUAD);
+    e.transition(Transition::asymmetric(
+        Transition::opacity(),
+        Transition::none(),
+    ))
+    .transition_motion(quad, quad)
 }
 
 /// The [`switcher`]: it is there at once, and fades when it goes.
