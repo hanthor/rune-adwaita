@@ -10,9 +10,9 @@ rust-version = "1.99"
 
 [workspace.dependencies]
 # Rune has no releases yet: every Rune line must share this one URL and rev.
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 rune-adwaita = { path = "crates/rune-adwaita" }
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 
 [profile.dev]
 debug = "line-tables-only"
