@@ -229,7 +229,9 @@ pub fn large(weight: f32) -> TextStyle {
     type_scale(1.364, weight)
 }
 
-/// One line of `style`, cut short with an ellipsis.
+/// One line of `style`, cut short with an ellipsis. A name in the middle of its place can take the
+/// direction of its own letters with `dir_by_paragraph`, as Pango's do; elsewhere that would move it
+/// to the other edge.
 pub fn line(content: impl Into<String>, style: TextStyle) -> El {
     text(content.into()).font(style).color(FG).truncate()
 }
@@ -1461,9 +1463,12 @@ pub fn app_tile(key: &str, name: &str, picture: Option<&Pixels>, icon: f32, sele
         // The margin keeps the icon on whole pixels, as the room beside it is odd.
         .child(app_icon(picture, icon).mr(1.0))
         .child(
-            row()
-                .max_w(size - 24.0)
-                .child(line(name, body()).color(overview_text()).a11y_hidden()),
+            row().max_w(size - 24.0).child(
+                line(name, body())
+                    .color(overview_text())
+                    .a11y_hidden()
+                    .dir_by_paragraph(),
+            ),
         );
     if selected { outlined(tile) } else { tile }
 }
@@ -1623,7 +1628,9 @@ pub fn dash_item(
     };
     let (x, y) = look.turned((side - length) / 2.0, across);
     let marks = (0..count).map(|_| one());
-    item.child(line.gap(2.0).children(marks).absolute(x, y))
+    // The edge of the screen stays where it is, whatever the direction.
+    let line = line.gap(2.0).children(marks).absolute(x, y);
+    item.child(line.unmirrored())
 }
 
 /// What an app says on its icon in the [`dash`].
@@ -1895,7 +1902,7 @@ pub fn switcher_item(
         .child(
             row()
                 .max_w(size - 12.0)
-                .child(line(name, body()).a11y_hidden()),
+                .child(line(name, body()).a11y_hidden().dir_by_paragraph()),
         );
     if selected { outlined(item) } else { item }
 }
