@@ -34,10 +34,12 @@ use crate::icon::{lookup, symbolic};
 mod glass;
 mod launcher;
 mod motion;
+mod strip;
 pub use glass::{Glass, behind, glass, set_glass};
 pub use launcher::*;
 pub use motion::*;
 use motion::{EASE_OUT_BACK, moving};
+pub use strip::*;
 
 /// What the user asks of every part, from GNOME's accessibility settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1749,13 +1751,16 @@ pub fn osd(key: &str, label: &str) -> El {
 }
 
 fn osd_pill(key: &str, label: &str) -> El {
-    row()
-        .key(key.to_owned())
-        .role("status")
-        .label(label.to_owned())
+    osd_shape(row(), key, label)
         .min_h(osd_height())
         .px(19.0)
         .py(13.0)
+}
+
+fn osd_shape(pill: El, key: &str, label: &str) -> El {
+    pill.key(key.to_owned())
+        .role("status")
+        .label(label.to_owned())
         .gap(12.0)
         .items_center()
         .radius(osd_height() / 2.0)
@@ -1824,8 +1829,24 @@ pub fn monitor_label(label: &str) -> El {
 
 /// Where the active workspace is among `count`, shown for a moment after switching.
 pub fn workspace_switcher(count: usize, active: usize) -> El {
-    let label = format!("Workspace {} of {count}", active + 1);
-    osd_pill("workspace-switcher", &label).children((0..count).map(|i| {
+    osd_pill("workspace-switcher", &workspace_label(count, active))
+        .children(workspace_slots(count, active))
+}
+
+/// The same for workspaces that are one above the other.
+pub fn workspace_switcher_stacked(count: usize, active: usize) -> El {
+    osd_shape(col(), "workspace-switcher", &workspace_label(count, active))
+        .px(13.0)
+        .py(19.0)
+        .children(workspace_slots(count, active))
+}
+
+fn workspace_label(count: usize, active: usize) -> String {
+    format!("Workspace {} of {count}", active + 1)
+}
+
+fn workspace_slots(count: usize, active: usize) -> impl Iterator<Item = El> {
+    (0..count).map(move |i| {
         let (size, shade) = if i == active {
             (32.0 / 3.0, 1.0)
         } else {
@@ -1838,7 +1859,7 @@ pub fn workspace_switcher(count: usize, active: usize) -> El {
             .items_center()
             .justify_center()
             .child(dot)
-    }))
+    })
 }
 
 /// The card behind the windows or apps that Alt+Tab goes through.
