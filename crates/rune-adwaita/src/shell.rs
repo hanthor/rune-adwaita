@@ -820,15 +820,20 @@ pub fn quick_flat(key: &str, label: &str, icon: &str, padding: f32) -> El {
 
 /// A button of quick settings' first row, such as Settings.
 pub fn round_button(key: &str, label: &str, icon: &str) -> El {
+    round_button_in(key, label, icon, FG)
+}
+
+/// A [`round_button`] with its icon in `color`, for one that is filled with a colour.
+pub fn round_button_in(key: &str, label: &str, icon: &str, color: Color) -> El {
     let (fill, hover) = button_fill(false, None);
-    let button = pressable(col(), key, label)
+    let button = pressable(row(), key, label)
         .size(ROUND_BUTTON, ROUND_BUTTON)
         .items_center()
         .justify_center()
         .radius(ROUND_BUTTON / 2.0)
         .fill(fill)
         .hover_fill(hover)
-        .child(symbolic(icon, 16.0, FG));
+        .child(symbolic(icon, 16.0, color));
     outlined(button)
 }
 
@@ -905,11 +910,11 @@ pub fn quick_edit_button(key: &str, label: &str, text: &str, enabled: bool) -> E
 
 /// An icon and a text in the first row of quick settings, for the battery.
 pub fn quick_pill(key: &str, label: &str, icon: &str, title: &str) -> El {
-    quick_pill_with(key, label, symbolic(icon, 16.0, FG), title)
+    quick_pill_with(key, label, symbolic(icon, 16.0, FG), title, FG)
 }
 
-/// A [`quick_pill`] with a picture of its own.
-pub fn quick_pill_with(key: &str, label: &str, picture: El, title: &str) -> El {
+/// A [`quick_pill`] with a picture of its own and its text in `color`.
+pub fn quick_pill_with(key: &str, label: &str, picture: El, title: &str, color: Color) -> El {
     let pill = row()
         .key(key.to_owned())
         .label(label.to_owned())
@@ -921,7 +926,7 @@ pub fn quick_pill_with(key: &str, label: &str, picture: El, title: &str) -> El {
         .radius(ROUND_BUTTON / 2.0)
         .fill(button_fill(false, None).0)
         .child(picture)
-        .child(line(title, bold()).a11y_hidden());
+        .child(line(title, bold()).color(color).a11y_hidden());
     outlined(pill)
 }
 

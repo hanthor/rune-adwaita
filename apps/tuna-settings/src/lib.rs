@@ -456,7 +456,8 @@ impl App for Tuna {
                     .or_else(|| online::question(self))
                     .or_else(|| printers::question(self))
                     .or_else(|| privacy::question(self))
-                    .or_else(|| typing::question(self)),
+                    .or_else(|| typing::question(self))
+                    .or_else(|| tuna::question(self)),
             )
     }
 
@@ -1033,6 +1034,26 @@ mod tests {
         assert_eq!(taken(), "{'org.example.Clock': ['send-notification']}");
         t.click("may-org.example.Clock-send-notification");
         assert_eq!(taken(), "{}");
+    }
+
+    #[test]
+    fn one_that_sees_searches_asks_first() {
+        let mut t = start("extensions");
+        let s = t.app().settings.clone();
+        if !s.has(extensions::ENABLED) {
+            return println!("not checked: Tuna isn't installed");
+        }
+        t.act(|app, _| tuna::sample(app));
+        t.click("extension-org.example.Notes-enable");
+        assert!(s.strings(extensions::ENABLED).is_empty());
+        assert!(t.reads("Sees what you type in search after “nt ”"));
+        t.click("response-cancel");
+        assert!(s.strings(extensions::ENABLED).is_empty());
+        t.click("extension-org.example.Notes-enable");
+        t.click("response-enable");
+        assert_eq!(s.strings(extensions::ENABLED), ["org.example.Notes"]);
+        t.click("extension-org.example.Notes-enable");
+        assert!(s.strings(extensions::ENABLED).is_empty());
     }
 
     #[test]
