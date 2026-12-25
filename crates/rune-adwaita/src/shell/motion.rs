@@ -2,9 +2,9 @@
 
 use std::sync::OnceLock;
 
-use rune::{Anim, AnimExt, Curve, Easing, El, Transition, col};
+use rune::{Anim, AnimExt, Curve, Easing, El, Transition, col, row};
 
-use super::look;
+use super::{DashLook, look};
 
 /// Clutter's ease-out-quad.
 pub const EASE_OUT_QUAD: Easing = Easing::cubic(0.5, 1.0, 0.89, 1.0);
@@ -90,14 +90,29 @@ pub fn label_fading(e: El) -> El {
     fades(e, 0.15, LABEL_LEAVES)
 }
 
-/// An app that comes into the dash. One that goes is gone at once, as is its room.
-pub fn dash_item_coming(e: El) -> El {
-    let quad = tween(0.2, EASE_OUT_QUAD);
-    e.transition(Transition::asymmetric(
-        moving(Transition::scale(0.0).allow_small_scale()),
-        Transition::none(),
-    ))
-    .transition_motion(quad, quad)
+/// How long an app takes to come into the dash and to leave it.
+pub const DASH_ITEM_MOVES: f32 = 0.2;
+
+/// The place of a [`dash_item`](super::dash_item), which grows and shrinks with what is in it as
+/// that comes and goes: it has to be there before the item is `there`, and until it is gone.
+pub fn dash_place(item: El, look: DashLook, there: bool) -> El {
+    let quad = tween(DASH_ITEM_MOVES, EASE_OUT_QUAD);
+    let whole = there || !moves();
+    let item = item
+        .scale(if whole { 1.0 } else { 0.0 })
+        .scale_motion(quad)
+        .opacity(if there { 1.0 } else { 0.0 })
+        .opacity_motion(quad);
+    let room = if whole { look.item() } else { 0.0 };
+    let place = match look.vertical() {
+        true => col().animated_height(room, quad),
+        false => row().animated_width(room, quad),
+    };
+    place
+        .items_center()
+        .justify_center()
+        .transition(Transition::none())
+        .child(item)
 }
 
 /// The dash steps back while a window is dragged in the overview.
@@ -202,6 +217,31 @@ pub fn submenu_place(key: &str, part: Option<El>, gap: f32) -> El {
         .mt(-gap)
         .animated_height_auto(open, submenu_height(open))
         .children(part)
+}
+
+/// How long a submenu within a menu takes to open and to close.
+pub const FOLD: f32 = 0.25;
+
+/// The rows of a submenu below the one that opens it, which has to be there before and after that.
+/// They are uncovered from above, and covered again.
+pub fn fold_place(key: &str, rows: Option<El>) -> El {
+    let expo = tween(FOLD, EASE_OUT_EXPO);
+    let open = rows.is_some();
+    let rows = rows.map(|e| {
+        let e = col().w_full().key("rows").child(e);
+        e.transition(Transition::opacity())
+            .transition_motion(tween(0.0, EASE_OUT_EXPO), expo)
+    });
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .animated_height_auto(open, expo)
+        .children(rows)
+}
+
+/// How the height of a menu with a [`fold_place`] changes.
+pub fn fold_height() -> Anim {
+    tween(FOLD, EASE_OUT_EXPO).into()
 }
 
 /// How long a message takes to come into the list, and its [`group_place`] to open.
