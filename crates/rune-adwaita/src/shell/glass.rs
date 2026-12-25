@@ -9,21 +9,33 @@ use rune::{Color, El, SystemMaterial};
 pub struct Glass {
     /// Whether the top bar is over a blur now, and its colour then: it fades in and out.
     pub panel: bool,
+    /// What it draws over what shows through.
     pub panel_tint: Color,
+    /// The dash and the dock.
     pub dash: Option<Color>,
+    /// Quick settings.
     pub quick_settings: Option<Color>,
     /// Quick settings around an open menu.
     pub quick_settings_dimmed: Option<Color>,
+    /// Menus of the top bar and of apps.
     pub menus: Option<Color>,
+    /// The calendar with its notifications.
     pub calendar: Option<Color>,
+    /// Notifications as they come.
     pub banners: Option<Color>,
+    /// On-screen displays.
     pub osds: Option<Color>,
+    /// The switchers of windows and of workspaces.
     pub switchers: Option<Color>,
+    /// Dialogs.
     pub dialogs: Option<Color>,
     /// The whole screen behind a dialog, which has a dark vignette of its own.
     pub backdrops: bool,
+    /// What an input method offers.
     pub candidates: Option<Color>,
+    /// The on-screen keyboard.
     pub keyboard: Option<Color>,
+    /// An open folder of the app grid.
     pub folder: Option<Color>,
     /// Over a picture of the screen, which the shell draws and so blurs itself; with how far its
     /// corners are round.
