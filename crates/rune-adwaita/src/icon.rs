@@ -105,6 +105,9 @@ thread_local! {
 /// Folders added by [`add_search_path`]. Shared, as Rune may draw on another thread.
 static EXTRA: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
+/// Folders added by [`add_data_dir`].
+static LAST: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+
 /// Icons added by [`add`].
 static OWN: RwLock<Vec<(&'static str, &'static str)>> = RwLock::new(Vec::new());
 
@@ -123,6 +126,15 @@ pub fn add(icons: impl IntoIterator<Item = (&'static str, &'static str)>) {
 pub fn add_search_path(dir: impl Into<PathBuf>) {
     EXTRA
         .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(dir.into());
+    CACHE.with_borrow_mut(HashMap::clear);
+}
+
+/// Also looks in the themes in `dir/icons`, after all others: they add names, and never replace the
+/// desktop's own icons.
+pub fn add_data_dir(dir: impl Into<PathBuf>) {
+    LAST.write()
         .unwrap_or_else(|e| e.into_inner())
         .push(dir.into());
     CACHE.with_borrow_mut(HashMap::clear);
@@ -159,7 +171,9 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
         .and_then(|svg| parse(name, svg, weight))
         .map(IconSource::from);
     let found = found.or_else(|| {
+        let last = || find(name, &LAST.read().unwrap_or_else(|e| e.into_inner()));
         own.or_else(|| find(name, &data_dirs()))
+            .or_else(last)
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|svg| parse(name, &svg, weight))
             .map(IconSource::from)
@@ -421,6 +435,23 @@ mod tests {
         assert!(find("x-symbolic", &dirs).is_some());
         assert!(find("y-symbolic", &dirs).is_none());
         assert!(find("../actions/x-symbolic", &dirs).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_was_added_comes_last() {
+        let dir = std::env::temp_dir().join(format!("adw-added-{}", std::process::id()));
+        let status = dir.join("icons/hicolor/scalable/status");
+        std::fs::create_dir_all(&status).unwrap();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg>"#;
+        std::fs::write(status.join("adw-test-added-symbolic.svg"), svg).unwrap();
+        // It can't take the place of an icon that is there already.
+        std::fs::write(status.join("adw-test-kept-symbolic.svg"), "<svg/>").unwrap();
+        add([("adw-test-kept-symbolic", svg)]);
+        assert!(lookup("adw-test-added-symbolic").is_none());
+        add_data_dir(&dir);
+        assert!(lookup("adw-test-added-symbolic").is_some());
+        assert!(lookup("adw-test-kept-symbolic").is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
