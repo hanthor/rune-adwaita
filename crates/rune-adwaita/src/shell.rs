@@ -33,10 +33,12 @@ use crate::icon::{lookup, symbolic};
 
 mod glass;
 mod launcher;
+mod lock;
 mod motion;
 mod strip;
 pub use glass::{Glass, behind, glass, set_glass};
 pub use launcher::*;
+pub use lock::*;
 pub use motion::*;
 use motion::{EASE_OUT_BACK, moving};
 pub use strip::*;

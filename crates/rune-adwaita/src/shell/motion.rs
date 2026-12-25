@@ -44,7 +44,7 @@ fn wait(seconds: f32) -> f32 {
 }
 
 /// Whether things may move and grow, and not only fade.
-fn moves() -> bool {
+pub(super) fn moves() -> bool {
     !look().still && !look().fades_only
 }
 
