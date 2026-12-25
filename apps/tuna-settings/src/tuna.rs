@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use adw::prelude::*;
 use gio::glib::{self, Variant, prelude::*};
+use gio::prelude::AppInfoExt;
 
 use crate::Tuna;
 use crate::keys::*;
@@ -16,6 +17,8 @@ use crate::picker::{Item, Picker};
 #[derive(Default)]
 pub struct State {
     extensions: Vec<Extension>,
+    /// The one that is only turned on once the person says so.
+    turning_on: Option<String>,
 }
 
 /// A Tuna extension, from its manifest.
@@ -25,9 +28,16 @@ struct Extension {
     name: String,
     description: String,
     capabilities: Vec<String>,
+    /// What a search starts with to be sent to it.
+    prefix: String,
     /// Came with the system, rather than from the person.
     system: bool,
 }
+
+/// Lets an extension see what the person types.
+const SEARCHES: &str = "add-search-provider";
+/// The window with what the shell says of extensions, their logs and their settings.
+const WINDOW: &str = "org.tuna.Extensions.desktop";
 
 /// Looks for the extensions there are.
 pub fn enter(t: &mut Tuna) {
@@ -82,6 +92,7 @@ fn manifest(text: &str, system: bool) -> Option<Extension> {
         name: get("name"),
         description: get("description"),
         capabilities: capabilities.collect(),
+        prefix: get("search-prefix"),
         system,
     };
     (!found.id.is_empty() && !found.name.is_empty()).then_some(found)
@@ -101,8 +112,44 @@ fn capability(id: &str) -> (&str, &str) {
             "See the System’s Status",
             "Whether a restart is due, and since when it runs",
         ),
+        SEARCHES => ("Answer Searches", ""),
         other => (other, ""),
     }
+}
+
+fn sees_searches(e: &Extension) -> String {
+    format!("Sees what you type in search after “{}”", e.prefix)
+}
+
+fn turn(t: &mut Tuna, ev: &mut Event<'_>, extension: &str, on: bool) {
+    let mut all = t.settings.strings(extensions::ENABLED);
+    all.retain(|e| e != extension);
+    if on {
+        all.push(extension.to_owned());
+    }
+    t.set(ev, |s| s.set_strings(extensions::ENABLED, &all));
+}
+
+/// The question before an extension that sees what is typed is turned on.
+pub fn question(t: &Tuna) -> Option<AlertDialog<Tuna>> {
+    let which = t.tuna.turning_on.as_deref()?;
+    let e = t.tuna.extensions.iter().find(|e| e.id == which)?;
+    let body = format!(
+        "This extension has a sensitive permission:\n{}",
+        sees_searches(e)
+    );
+    let which = e.id.clone();
+    Some(
+        AlertDialog::new(format!("Turn On {}?", e.name), body)
+            .response("cancel", "Cancel", ResponseStyle::Default)
+            .response("enable", "Turn On", ResponseStyle::Suggested)
+            .on_response(move |t: &mut Tuna, answer, ev| {
+                t.tuna.turning_on = None;
+                if answer == "enable" {
+                    turn(t, ev, &which, true);
+                }
+            }),
+    )
 }
 
 pub fn extensions_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -122,6 +169,8 @@ pub fn extensions_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         let on = enabled.contains(&e.id);
         let taken = revoked.get(&e.id).cloned().unwrap_or_default();
         let which = e.id.clone();
+        let asks =
+            e.capabilities.iter().any(|c| c == SEARCHES) && !taken.iter().any(|c| c == SEARCHES);
         let row = ExpanderRow::new(format!("extension-{}", e.id), e.name.clone())
             .subtitle(if e.system {
                 e.description.clone()
@@ -130,15 +179,18 @@ pub fn extensions_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             })
             .enabled(writable && (e.system || !own_off))
             .enable_switch(on, move |t: &mut Tuna, on, ev| {
-                let mut all = t.settings.strings(extensions::ENABLED);
-                all.retain(|e| *e != which);
-                if on {
-                    all.push(which.clone());
+                if on && asks {
+                    t.tuna.turning_on = Some(which.clone());
+                } else {
+                    turn(t, ev, &which, on);
                 }
-                t.set(ev, |s| s.set_strings(extensions::ENABLED, &all));
             });
         e.capabilities.iter().fold(row, |row, what| {
             let (title, about) = capability(what);
+            let about = match what.as_str() {
+                SEARCHES => sees_searches(e),
+                _ => about.to_owned(),
+            };
             let (which, what) = (e.id.clone(), what.clone());
             row.row(
                 SwitchRow::new(format!("may-{which}-{what}"), title)
@@ -160,7 +212,19 @@ pub fn extensions_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     } else {
         ""
     };
+    let window = gio::DesktopAppInfo::new(WINDOW).map(|_| {
+        ActionRow::new("extensions-window", "Extensions Window")
+            .subtitle("Whether they run, their logs and their own settings")
+            .on_activated(|_: &mut Tuna, ev| {
+                let info = gio::DesktopAppInfo::new(WINDOW);
+                let none = None::<&gio::AppLaunchContext>;
+                if !info.is_some_and(|i| i.launch(&[], none).is_ok()) {
+                    ev.toast("Couldn’t open the Extensions window");
+                }
+            })
+    });
     page.group(PreferencesGroup::new().description(none).rows(rows))
+        .group(PreferencesGroup::new().rows(window))
         .group(
             PreferencesGroup::new().row(
                 SwitchRow::new(id(extensions::DISABLE_USER), "Extensions Added by You")
@@ -672,7 +736,9 @@ pub fn scrolling_pages(t: &Tuna) -> PreferencesGroup<Tuna> {
 #[cfg(test)]
 pub fn sample(t: &mut Tuna) {
     let text = "id = \"org.example.Clock\"\nname = \"Clock\"\ncapabilities = [\"add-indicator\", \"send-notification\"]";
-    t.tuna.extensions = manifest(text, true).into_iter().collect();
+    let search = "id = \"org.example.Notes\"\nname = \"Notes\"\ncapabilities = [\"add-search-provider\"]\nsearch-prefix = \"nt \"";
+    let all = [text, search].into_iter();
+    t.tuna.extensions = all.filter_map(|text| manifest(text, true)).collect();
 }
 
 #[cfg(test)]
