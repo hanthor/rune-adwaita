@@ -50,7 +50,15 @@ pub struct Look {
     pub still: bool,
     /// Things fade, but don't move or grow.
     pub fades_only: bool,
+    /// How heavy ordinary text is, which is 400 unless the user's font is of another weight.
+    /// Titles and the like keep theirs.
+    pub weight: f32,
+    /// Whether text is slanted.
+    pub italic: bool,
 }
+
+/// The weight of ordinary text.
+const ORDINARY: f32 = 400.0;
 
 impl Default for Look {
     fn default() -> Self {
@@ -59,6 +67,8 @@ impl Default for Look {
             text_scale: 1.0,
             still: false,
             fades_only: false,
+            weight: ORDINARY,
+            italic: false,
         }
     }
 }
@@ -69,6 +79,8 @@ thread_local! {
         text_scale: 1.0,
         still: false,
         fades_only: false,
+        weight: ORDINARY,
+        italic: false,
     }) };
 }
 
@@ -195,16 +207,24 @@ pub fn tint(amount: f32) -> Color {
 /// 11 points of the interface font, which other sizes are relative to.
 const EM: f32 = 11.0 * 96.0 / 72.0;
 
-/// The interface font at `em` times its size of 11 points, spaced as Pango spaces it.
+/// The interface font at `em` times its size of 11 points, spaced as Pango spaces it. The user's
+/// weight takes the place of the ordinary one.
 pub fn type_scale(em: f32, weight: f32) -> TextStyle {
     // How far Adwaita Sans goes above and below its baseline.
     const UP: f32 = 0.96875;
     const DOWN: f32 = 0.2412;
-    let size = EM * em * look().text_scale;
+    let look = look();
+    let size = EM * em * look.text_scale;
+    let weight = if weight == ORDINARY {
+        look.weight
+    } else {
+        weight
+    };
     TextStyle {
         // Whole pixels for each, as Pango has it.
         line_height: (size * UP).ceil() + (size * DOWN).ceil(),
         optical_size: rune::OpticalSize::Fixed(size * 0.75),
+        italic: look.italic,
         ..TextStyle::new(size, weight)
     }
 }
@@ -1907,7 +1927,8 @@ pub fn switcher_item(
     if selected { outlined(item) } else { item }
 }
 
-/// The items of a [`switcher`] in a row, of which `size` is seen. The rest is `scroll` to the left.
+/// The items of a [`switcher`] in a row, of which `size` is seen. The rest is `scroll`
+/// points to the left.
 pub fn switcher_row(size: (f32, f32), scroll: f32, items: impl IntoIterator<Item = El>) -> El {
     let quad = tween(FADE, EASE_OUT_QUAD);
     let row = row()
@@ -2567,6 +2588,20 @@ mod tests {
         };
         let toggle = quick_toggle(&look, None).on_press(|d: &mut Demo| d.dark = !d.dark);
         col().size(1280.0, 800.0).child(bar).child(toggle)
+    }
+
+    #[test]
+    fn ordinary_text_is_as_heavy_and_slanted_as_the_users_font() {
+        set_look(Look {
+            weight: 300.0,
+            italic: true,
+            ..Look::default()
+        });
+        let styles = [body(), small(400.0), bold(), type_scale(1.0, 800.0)];
+        set_look(Look::default());
+        assert_eq!(styles.map(|s| s.weight), [300.0, 300.0, 700.0, 800.0]);
+        assert!(styles.iter().all(|s| s.italic));
+        assert!(body().weight == 400.0 && !body().italic);
     }
 
     #[test]
