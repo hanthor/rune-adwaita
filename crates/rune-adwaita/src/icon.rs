@@ -12,11 +12,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rune::image::{ImageLimits, raster_rgba_contain, svg_rgba, themed_icon_rgba};
 use rune::{Color, El, Icon, IconSource, OwnedIcon, Pixels, el, icon};
 
-const CONTEXTS: [&str; 10] = [
+const CONTEXTS: [&str; 11] = [
     "actions",
     "apps",
     "categories",
     "devices",
+    "emblems",
     "emotes",
     "legacy",
     "mimetypes",
