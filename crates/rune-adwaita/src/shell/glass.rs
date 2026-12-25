@@ -43,6 +43,7 @@ pub struct Glass {
 }
 
 impl Glass {
+    /// Everything as it is without blur.
     pub const NONE: Self = Self {
         panel: false,
         panel_tint: Color::BLACK,

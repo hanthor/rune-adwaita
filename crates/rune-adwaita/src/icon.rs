@@ -334,6 +334,10 @@ pub fn picture(name: &str, points: u32, scale: u32, color: Color) -> Option<Pixe
         own.and_then(|theme| of(&theme)).or_else(|| of(ADWAITA))?
     };
     let (width, height, mut rgba) = made;
+    // Rune leaves out text, and XTerm's icon is nothing else. The caller has a better one.
+    if rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+        return None;
+    }
     if symbolic {
         let hex = color.hex();
         let rgb = u32::from_str_radix(hex.get(1..7).unwrap_or_default(), 16).unwrap_or(0);
@@ -625,6 +629,11 @@ mod tests {
             "picture() reads the colour from this"
         );
         assert!(picture("/no/such/file.png", 16, 1, Color::BLACK).is_none());
+        let words = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><text y="9">X</text></svg>"#;
+        std::fs::write(&file, words).unwrap();
+        let blank = picture(file.to_str().unwrap(), 16, 1, Color::BLACK);
+        std::fs::remove_file(&file).unwrap();
+        assert!(blank.is_none(), "nothing is to be seen in it");
         assert!(picture("no-such-icon-anywhere", 16, 1, Color::BLACK).is_none());
     }
 
