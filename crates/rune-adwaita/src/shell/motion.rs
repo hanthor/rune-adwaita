@@ -177,7 +177,8 @@ pub fn folder_icon(e: El, open: bool) -> El {
         true => tween(HALF, EASE_OUT_QUAD).into(),
         false => Anim::from(tween(HALF, EASE_IN_QUAD)).delay(wait(HALF)),
     };
-    e.opacity(if open { 0.0 } else { 1.0 })
+    // Not seen, but not zero: that would take the keyboard from it, which comes back from the folder.
+    e.opacity(if open { 0.001 } else { 1.0 })
         .opacity_motion(motion)
 }
 
