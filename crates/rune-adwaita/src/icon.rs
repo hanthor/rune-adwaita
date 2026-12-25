@@ -3,10 +3,11 @@
 //! Like GTK, this looks an icon up at run time, so an app shows the desktop's own icons and
 //! ships none. The few glyphs that widgets cannot do without have a built-in fallback.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::image::{ImageLimits, raster_rgba_contain, svg_rgba, themed_icon_rgba};
 use rune::{Color, El, Icon, IconSource, OwnedIcon, Pixels, el, icon};
@@ -100,6 +101,94 @@ const fn glyph(name: &'static str, body: &'static str) -> Icon {
 
 thread_local! {
     static CACHE: RefCell<HashMap<(String, u32), Option<IconSource>>> = RefCell::default();
+    /// The [`generation`] of what is in there.
+    static CACHED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The user's theme and the folders of it and of those it builds on. Empty for Adwaita, which is
+/// where icons come from anyway.
+static THEME: RwLock<(String, Vec<PathBuf>)> = RwLock::new((String::new(), Vec::new()));
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The theme all icons come from.
+const ADWAITA: &str = "Adwaita";
+/// No theme builds on more than this.
+const MOST_THEMES: usize = 16;
+
+/// Icons come from the theme of this name from now on, and from Adwaita where it has none. Draw
+/// again after it, and load pictures again: [`generation`] says when. For a shell or an app that
+/// follows `org.gnome.desktop.interface icon-theme`.
+pub fn set_theme(name: &str) {
+    let name = if name == ADWAITA || !is_theme(name) {
+        ""
+    } else {
+        name
+    };
+    let mut theme = THEME.write().unwrap_or_else(|e| e.into_inner());
+    if theme.0 != name {
+        *theme = (name.to_owned(), folders(name, &data_dirs()));
+        GENERATION.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// Another number after each change of the theme.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
+/// Whether this may be the name of a folder with a theme in it.
+fn is_theme(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains('/')
+}
+
+/// The folders with the icons of the theme called `name` and of those it inherits, except for the
+/// ones every search ends with. Those drawn for one colour or for any size come first.
+fn folders(name: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut themes: Vec<String> = [name]
+        .into_iter()
+        .filter(|n| is_theme(n))
+        .map(String::from)
+        .collect();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(theme) = themes.get(at).cloned() {
+        at += 1;
+        let homes: Vec<PathBuf> = dirs.iter().map(|d| d.join("icons").join(&theme)).collect();
+        let index = homes
+            .iter()
+            .find_map(|h| std::fs::read_to_string(h.join("index.theme")).ok());
+        let Some(index) = index else { continue };
+        let list = |key: &str| {
+            let mut lines = index.lines().filter_map(|l| l.split_once('='));
+            let value = lines.find(|(k, _)| k.trim() == key).map(|(_, v)| v);
+            let parts = value.unwrap_or_default().split(',').map(str::trim);
+            parts
+                .filter(|p| !p.is_empty())
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        for parent in list("Inherits") {
+            let ends = [ADWAITA, "hicolor"].contains(&parent.as_str());
+            if !ends && is_theme(&parent) && !themes.contains(&parent) && themes.len() < MOST_THEMES
+            {
+                themes.push(parent);
+            }
+        }
+        let mut inside = list("Directories");
+        inside.retain(|d| !d.starts_with('/') && !d.split('/').any(|part| part == ".."));
+        inside.sort_by_key(|d| match d {
+            d if d.contains("symbolic") => 0,
+            d if d.contains("scalable") => 1,
+            d if d.contains("16") => 2,
+            _ => 3,
+        });
+        let inside = inside
+            .iter()
+            .flat_map(|d| homes.iter().map(move |h| h.join(d)));
+        found.extend(inside.filter(|d| d.is_dir()));
+    }
+    found
 }
 
 /// Folders added by [`add_search_path`]. Shared, as Rune may draw on another thread.
@@ -149,6 +238,10 @@ pub fn lookup(name: &str) -> Option<IconSource> {
 const REGULAR: u32 = 400;
 
 fn load(name: &str, weight: u32) -> Option<IconSource> {
+    let now = generation();
+    if CACHED.replace(now) != now {
+        CACHE.with_borrow_mut(HashMap::clear);
+    }
     let key = (name.to_owned(), weight);
     if let Some(hit) = CACHE.with_borrow(|c| c.get(&key).cloned()) {
         return hit;
@@ -167,14 +260,22 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(_, svg)| *svg);
-    let found = built_in
-        .and_then(|svg| parse(name, svg, weight))
-        .map(IconSource::from);
+    let read = |path: PathBuf| std::fs::read_to_string(path).ok();
+    let themed = {
+        let theme = THEME.read().unwrap_or_else(|e| e.into_inner());
+        let mut files = theme.1.iter().map(|d| d.join(format!("{name}.svg")));
+        files.find(|p| !name.contains('/') && p.is_file())
+    };
+    let found = (themed
+        .and_then(read)
+        .and_then(|svg| parse(name, &svg, weight)))
+    .or_else(|| parse(name, built_in?, weight))
+    .map(IconSource::from);
     let found = found.or_else(|| {
         let last = || find(name, &LAST.read().unwrap_or_else(|e| e.into_inner()));
         own.or_else(|| find(name, &data_dirs()))
             .or_else(last)
-            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(read)
             .and_then(|svg| parse(name, &svg, weight))
             .map(IconSource::from)
     });
@@ -226,7 +327,11 @@ pub fn picture(name: &str, points: u32, scale: u32, color: Color) -> Option<Pixe
         let plain = [".png", ".svg", ".xpm"]
             .iter()
             .find_map(|e| name.strip_suffix(e));
-        themed_icon_rgba(&[plain.unwrap_or(name)], Some("Adwaita"), points, scale).ok()??
+        let names = [plain.unwrap_or(name)];
+        let theme = THEME.read().unwrap_or_else(|e| e.into_inner()).0.clone();
+        let of = |theme: &str| themed_icon_rgba(&names, Some(theme), points, scale).ok()?;
+        let own = Some(theme).filter(|t| !t.is_empty());
+        own.and_then(|theme| of(&theme)).or_else(|| of(ADWAITA))?
     };
     let (width, height, mut rgba) = made;
     if symbolic {
@@ -435,6 +540,48 @@ mod tests {
         assert!(find("x-symbolic", &dirs).is_some());
         assert!(find("y-symbolic", &dirs).is_none());
         assert!(find("../actions/x-symbolic", &dirs).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_theme_says_where_its_icons_are() {
+        let dir = std::env::temp_dir().join(format!("adw-theme-{}", std::process::id()));
+        let theme = |name: &str, index: &str, inside: &[&str]| {
+            let home = dir.join("icons").join(name);
+            for folder in inside {
+                std::fs::create_dir_all(home.join(folder)).unwrap();
+            }
+            std::fs::write(home.join("index.theme"), index).unwrap();
+        };
+        let index = "[Icon Theme]\nInherits=Under,Adwaita,hicolor,../x\nDirectories=16/apps,\
+                     scalable/apps,actions/symbolic,missing,../../secret,/etc\n[16/apps]\nSize=16\n";
+        let inside = [
+            "16/apps",
+            "scalable/apps",
+            "actions/symbolic",
+            "../../secret",
+        ];
+        theme("Over", index, &inside);
+        let index = "[Icon Theme]\nInherits=Over\nDirectories=scalable/apps\n";
+        theme("Under", index, &["scalable/apps"]);
+        let found = folders("Over", std::slice::from_ref(&dir));
+        let found: Vec<_> = found
+            .iter()
+            .map(|f| f.strip_prefix(dir.join("icons")).unwrap())
+            .collect();
+        let wanted = [
+            "Over/actions/symbolic",
+            "Over/scalable/apps",
+            "Over/16/apps",
+            "Under/scalable/apps",
+        ];
+        assert_eq!(found, wanted.map(Path::new));
+        for name in ["", "..", "../Over", "/etc", "None"] {
+            assert!(
+                folders(name, std::slice::from_ref(&dir)).is_empty(),
+                "{name}"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

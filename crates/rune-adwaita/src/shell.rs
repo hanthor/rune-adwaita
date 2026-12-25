@@ -52,7 +52,15 @@ pub struct Look {
     pub still: bool,
     /// Things fade, but don't move or grow.
     pub fades_only: bool,
+    /// How heavy ordinary text is, which is 400 unless the user's font is of another weight.
+    /// Titles and the like keep theirs.
+    pub weight: f32,
+    /// Whether text is slanted.
+    pub italic: bool,
 }
+
+/// The weight of ordinary text.
+const ORDINARY: f32 = 400.0;
 
 impl Default for Look {
     fn default() -> Self {
@@ -61,6 +69,8 @@ impl Default for Look {
             text_scale: 1.0,
             still: false,
             fades_only: false,
+            weight: ORDINARY,
+            italic: false,
         }
     }
 }
@@ -71,6 +81,8 @@ thread_local! {
         text_scale: 1.0,
         still: false,
         fades_only: false,
+        weight: ORDINARY,
+        italic: false,
     }) };
 }
 
@@ -197,16 +209,24 @@ pub fn tint(amount: f32) -> Color {
 /// 11 points of the interface font, which other sizes are relative to.
 const EM: f32 = 11.0 * 96.0 / 72.0;
 
-/// The interface font at `em` times its size of 11 points, spaced as Pango spaces it.
+/// The interface font at `em` times its size of 11 points, spaced as Pango spaces it. The user's
+/// weight takes the place of the ordinary one.
 pub fn type_scale(em: f32, weight: f32) -> TextStyle {
     // How far Adwaita Sans goes above and below its baseline.
     const UP: f32 = 0.96875;
     const DOWN: f32 = 0.2412;
-    let size = EM * em * look().text_scale;
+    let look = look();
+    let size = EM * em * look.text_scale;
+    let weight = if weight == ORDINARY {
+        look.weight
+    } else {
+        weight
+    };
     TextStyle {
         // Whole pixels for each, as Pango has it.
         line_height: (size * UP).ceil() + (size * DOWN).ceil(),
         optical_size: rune::OpticalSize::Fixed(size * 0.75),
+        italic: look.italic,
         ..TextStyle::new(size, weight)
     }
 }
@@ -231,7 +251,9 @@ pub fn large(weight: f32) -> TextStyle {
     type_scale(1.364, weight)
 }
 
-/// One line of `style`, cut short with an ellipsis.
+/// One line of `style`, cut short with an ellipsis. A name in the middle of its place can take the
+/// direction of its own letters with `dir_by_paragraph`, as Pango's do; elsewhere that would move it
+/// to the other edge.
 pub fn line(content: impl Into<String>, style: TextStyle) -> El {
     text(content.into()).font(style).color(FG).truncate()
 }
@@ -1468,9 +1490,12 @@ pub fn app_tile(key: &str, name: &str, picture: Option<&Pixels>, icon: f32, sele
         // The margin keeps the icon on whole pixels, as the room beside it is odd.
         .child(app_icon(picture, icon).mr(1.0))
         .child(
-            row()
-                .max_w(size - 24.0)
-                .child(line(name, body()).color(overview_text()).a11y_hidden()),
+            row().max_w(size - 24.0).child(
+                line(name, body())
+                    .color(overview_text())
+                    .a11y_hidden()
+                    .dir_by_paragraph(),
+            ),
         );
     if selected { outlined(tile) } else { tile }
 }
@@ -1630,7 +1655,9 @@ pub fn dash_item(
     };
     let (x, y) = look.turned((side - length) / 2.0, across);
     let marks = (0..count).map(|_| one());
-    item.child(line.gap(2.0).children(marks).absolute(x, y))
+    // The edge of the screen stays where it is, whatever the direction.
+    let line = line.gap(2.0).children(marks).absolute(x, y);
+    item.child(line.unmirrored())
 }
 
 /// What an app says on its icon in the [`dash`].
@@ -1921,12 +1948,13 @@ pub fn switcher_item(
         .child(
             row()
                 .max_w(size - 12.0)
-                .child(line(name, body()).a11y_hidden()),
+                .child(line(name, body()).a11y_hidden().dir_by_paragraph()),
         );
     if selected { outlined(item) } else { item }
 }
 
-/// The items of a [`switcher`] in a row, of which `size` is seen. The rest is `scroll` to the left.
+/// The items of a [`switcher`] in a row, of which `size` is seen. The rest is `scroll`
+/// points to the left.
 pub fn switcher_row(size: (f32, f32), scroll: f32, items: impl IntoIterator<Item = El>) -> El {
     let quad = tween(FADE, EASE_OUT_QUAD);
     let row = row()
@@ -2586,6 +2614,20 @@ mod tests {
         };
         let toggle = quick_toggle(&look, None).on_press(|d: &mut Demo| d.dark = !d.dark);
         col().size(1280.0, 800.0).child(bar).child(toggle)
+    }
+
+    #[test]
+    fn ordinary_text_is_as_heavy_and_slanted_as_the_users_font() {
+        set_look(Look {
+            weight: 300.0,
+            italic: true,
+            ..Look::default()
+        });
+        let styles = [body(), small(400.0), bold(), type_scale(1.0, 800.0)];
+        set_look(Look::default());
+        assert_eq!(styles.map(|s| s.weight), [300.0, 300.0, 700.0, 800.0]);
+        assert!(styles.iter().all(|s| s.italic));
+        assert!(body().weight == 400.0 && !body().italic);
     }
 
     #[test]
