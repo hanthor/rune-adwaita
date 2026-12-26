@@ -2,27 +2,35 @@
 
 use rune::*;
 
-use super::{DashLook, body, line, menu_colors, overview_text, pressable, tint, type_scale};
+use super::{
+    DashLook, body, line, menu_colors, outlined, outlined_if, overview_text, pick, pressable, ring,
+    separator, tint, type_scale,
+};
 use crate::icon::symbolic;
 
 /// A folder in the app grid: `picture` is `icon` points big, as is an app's in
 /// [`app_tile`](super::app_tile).
 pub fn folder_tile(key: &str, name: &str, picture: El, icon: f32) -> El {
     let size = icon + 25.0 + 24.0;
-    pressable(col(), key, name)
+    let style = super::glass().overview;
+    let (fill, hover) = pick((0x353539, 0x444447), (0x353535, 0x3e3e3e));
+    let (fill, hover) = (Color::srgb(fill), Color::srgb(hover));
+    let color = style.map_or(overview_text(), |s| s.text);
+    let tile = pressable(col(), key, name)
         .size(size, size)
         .padding(12.0)
         .gap(7.0)
         .items_center()
         .radius(24.0)
-        .fill(Color::srgb(0x353539))
-        .hover_fill(Color::srgb(0x444447))
+        .fill(style.map_or(fill, |s| s.fill))
+        .hover_fill(style.map_or(hover, |s| s.hover))
         .child(picture.mr(1.0))
         .child(
             row()
                 .max_w(size - 24.0)
-                .child(line(name, body()).color(overview_text()).a11y_hidden()),
-        )
+                .child(line(name, body()).color(color).a11y_hidden()),
+        );
+    outlined(tile)
 }
 
 /// The height of a [`page_dot`] with the space around it.
@@ -153,10 +161,15 @@ pub fn app_menu_heading(label: &str) -> El {
 /// The room the dash makes for an app that is dragged over it.
 pub fn dash_room(look: DashLook) -> El {
     let (width, height) = look.turned(look.icon, look.icon / 2.0);
+    let part = if super::glass::dash_style().is_some() {
+        0.2
+    } else {
+        0.12
+    };
     let mark = el()
         .size(width, height)
         .radius(8.0)
-        .fill(overview_text().alpha(0.12));
+        .fill(super::dash_text().alpha(part));
     col()
         .key("dash-room")
         .size(look.item(), look.item())

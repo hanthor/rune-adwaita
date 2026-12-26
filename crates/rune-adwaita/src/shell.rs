@@ -36,7 +36,8 @@ mod launcher;
 mod lock;
 mod motion;
 mod strip;
-pub use glass::{Glass, behind, glass, set_glass};
+use glass::dash_style;
+pub use glass::{Glass, OverviewStyle, behind, glass, set_glass};
 pub use launcher::*;
 pub use lock::*;
 pub use motion::*;
@@ -1440,13 +1441,23 @@ pub fn search_entry(active: bool) -> El {
         .gap(12.0)
         .items_center()
         .radius(height / 2.0);
+    let style = glass().overview;
     match active {
-        true => entry
-            .fill(Color::srgb(pick(0x43454d, 0x323438)))
-            .border(2.0, Color::srgb(0x86b5ef).alpha(0.8)),
-        false => outlined(entry)
-            .fill(Color::srgb(pick(0x404045, 0x2e2e2e)))
-            .hover_fill(Color::srgb(pick(0x4a4a50, 0x383838))),
+        true => {
+            let fill = Color::srgb(pick(0x43454d, 0x323438));
+            let ring = Color::srgb(0x86b5ef).alpha(0.8);
+            let ring = style.and_then(|s| s.rings).map_or(ring, |[ring, _]| ring);
+            entry
+                .fill(style.map_or(fill, |s| s.typing))
+                .border(2.0, ring)
+        }
+        false => {
+            let fill = Color::srgb(pick(0x404045, 0x2e2e2e));
+            let hover = Color::srgb(pick(0x4a4a50, 0x383838));
+            outlined(entry)
+                .fill(style.map_or(fill, |s| s.fill))
+                .hover_fill(style.map_or(hover, |s| s.hover))
+        }
     }
 }
 
@@ -1457,7 +1468,15 @@ pub fn overview_text() -> Color {
 
 /// The colour of a [`search_entry`]'s icon and text.
 pub fn search_color(active: bool) -> Color {
-    overview_text().alpha(if active { 1.0 } else { 0.7 })
+    match glass().overview {
+        Some(style) => style.text,
+        None => overview_text().alpha(if active { 1.0 } else { 0.7 }),
+    }
+}
+
+/// The colour of icons without colours of their own in the [`dash`], and of its marks.
+pub fn dash_text() -> Color {
+    dash_style().map_or(overview_text(), |s| s.text)
 }
 
 /// An app's icon with nothing around it; a stand-in when there is none.
@@ -1570,7 +1589,10 @@ pub fn dash(look_: DashLook) -> El {
         .items_center()
         .radius(if look_.flat { 0.0 } else { 28.0 })
         .fill(Color::srgb(pick(0x38383b, 0x252525)));
-    let dash = behind(dash, glass().dash);
+    let dash = match dash_style() {
+        Some(style) => dash.fill(style.fill),
+        None => behind(dash, glass().dash),
+    };
     match look().high_contrast {
         true => dash.border(2.0, tint(0.4)),
         false => dash,
@@ -1580,9 +1602,12 @@ pub fn dash(look_: DashLook) -> El {
 /// Between favourite apps and those that are only running.
 pub fn dash_separator(look: DashLook) -> El {
     let (width, height) = look.turned(1.0, look.icon);
-    let line = el()
-        .size(width, height)
-        .fill(overview_text().alpha(pick(0.1, 0.5)));
+    let part = if dash_style().is_some() {
+        0.2
+    } else {
+        pick(0.1, 0.5)
+    };
+    let line = el().size(width, height).fill(dash_text().alpha(part));
     match look.vertical() {
         true => line.my(4.0),
         false => line.mx(4.0),
@@ -1626,13 +1651,19 @@ pub fn dash_item(
     on: bool,
 ) -> El {
     let side = look.icon + 12.0;
+    let [hover, checked] = dash_style().map_or([tint(0.06), tint(0.1)], |s| s.items);
+    let over = if dash_style().is_some() {
+        checked
+    } else {
+        tint(0.13)
+    };
     let item = pressable(col(), key, label)
         .size(side, side)
         .items_center()
         .justify_center()
         .radius(16.0)
-        .fill(tint(if on { 0.1 } else { 0.0 }))
-        .hover_fill(tint(if on { 0.13 } else { 0.06 }))
+        .fill(if on { checked } else { Color::TRANSPARENT })
+        .hover_fill(if on { over } else { hover })
         .child(icon);
     let item = match look.vertical() {
         true => item.my(2.0),
@@ -1644,11 +1675,7 @@ pub fn dash_item(
     let (long, thick) = mark.size();
     let (width, height) = look.turned(long, thick);
     let radius = if mark == Mark::Dot { 2.5 } else { 0.0 };
-    let one = || {
-        el().size(width, height)
-            .radius(radius)
-            .fill(overview_text())
-    };
+    let one = || el().size(width, height).radius(radius).fill(dash_text());
     let line = if look.vertical() { col() } else { row() };
     let length = count as f32 * (long + 2.0) - 2.0;
     let across = match look.edge {
@@ -1679,9 +1706,11 @@ pub fn dash_marked(icon: El, size: f32, marks: DashMarks<'_>) -> El {
     let edge = size * 0.05;
     let mut icon = el().size(size, size).child(icon);
     if marks.urgent {
+        let urgent = dash_style().and_then(|s| s.rings);
+        let urgent = urgent.map_or(Color::srgb(0xffa348).alpha(0.9), |[_, urgent]| urgent);
         icon = icon.radius(8.0).box_shadow(Shadow {
             spread: 2.0,
-            color: Color::srgb(0xffa348).alpha(0.9),
+            color: urgent,
             ..Shadow::default()
         });
     }

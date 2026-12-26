@@ -4,6 +4,26 @@ use std::cell::Cell;
 
 use rune::{Color, El, SystemMaterial};
 
+/// How the overview's parts are drawn over a backdrop that is blurred, in place of the usual.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverviewStyle {
+    /// Text and icons.
+    pub text: Color,
+    /// The search entry, the dash and folders.
+    pub fill: Color,
+    /// The search entry and folders under the pointer.
+    pub hover: Color,
+    /// The search entry with text in it.
+    pub typing: Color,
+    /// An item of the dash under the pointer, and one that is on.
+    pub items: [Color; 2],
+    /// The rings of the entry with text in it and of an app that wants to be looked at, where the
+    /// usual ones would not show.
+    pub rings: Option<[Color; 2]>,
+    /// Whether the dash is drawn so too.
+    pub dash: bool,
+}
+
 /// The colour of each part over the blur. `None` keeps the part opaque, with nothing behind it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glass {
@@ -40,6 +60,8 @@ pub struct Glass {
     /// Over a picture of the screen, which the shell draws and so blurs itself; with how far its
     /// corners are round.
     pub screenshot: Option<(Color, f32)>,
+    /// The parts of the overview, which blur nothing themselves.
+    pub overview: Option<OverviewStyle>,
 }
 
 impl Glass {
@@ -61,6 +83,7 @@ impl Glass {
         keyboard: None,
         folder: None,
         screenshot: None,
+        overview: None,
     };
 }
 
@@ -82,6 +105,11 @@ pub fn set_glass(glass: Glass) {
 /// What [`set_glass`] was last given on this thread.
 pub fn glass() -> Glass {
     GLASS.get()
+}
+
+/// How the dash is drawn over the overview's backdrop, if not as usual.
+pub(super) fn dash_style() -> Option<OverviewStyle> {
+    glass().overview.filter(|style| style.dash)
 }
 
 /// `part` with this colour over a blur, or as it is.
