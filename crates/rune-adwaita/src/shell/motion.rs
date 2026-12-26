@@ -194,6 +194,29 @@ pub fn dash_place(item: El, look: DashLook, there: bool) -> El {
         .child(item)
 }
 
+/// The icon of an item in a [`dash_place`]. GNOME scales the item's button in the room it has then,
+/// which has less for the icon beside its 16 points of padding, so the icon grows later than the
+/// item and shrinks sooner.
+pub fn dash_place_icon(icon: El, look: DashLook, there: bool) -> El {
+    let whole = there || !moves();
+    // The icon has this part of the item's own scale: 0 until the item is as big as its padding.
+    let padding = 16.0 / look.icon;
+    let small = (padding / (1.0 + padding)).sqrt();
+    let motion = if there {
+        let begins = 1.0 - (1.0 - small * small).sqrt();
+        let grow = tween(DASH_ITEM_MOVES * (1.0 - begins), EASE_OUT_QUAD);
+        Anim::from(grow).delay(wait(DASH_ITEM_MOVES * begins))
+    } else {
+        // The first part of the item's curve, which is a parabola.
+        let ends = 1.0 - small;
+        let up = (1.0 + padding) * ends * 2.0 / 3.0;
+        let part = Easing::cubic(1.0 / 3.0, up, 2.0 / 3.0, up + 1.0 / 3.0);
+        Anim::from(tween(DASH_ITEM_MOVES * ends, part))
+    };
+    icon.scale(if whole { 1.0 } else { 0.0 })
+        .scale_motion(motion)
+}
+
 /// The dash steps back while a window is dragged in the overview, and comes back slowly at first.
 pub fn dash_dimmed(e: El, dim: bool) -> El {
     e.opacity(if dim { 128.0 / 255.0 } else { 1.0 })

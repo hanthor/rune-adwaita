@@ -227,3 +227,34 @@ fn the_dots_have_the_same_room_on_the_way() {
     assert_eq!(width(0.0), width(0.5));
     assert_eq!(width(0.0), width(2.0));
 }
+
+/// GNOME 51 lays the button out in the scaled room and scales it again. The 64 point icon is
+/// `(80 * scale - 16) * scale` wide then, as its frames show.
+#[test]
+fn an_icon_in_the_dash_grows_later_than_its_item_and_shrinks_sooner() {
+    let view = |on: &bool, _: &mut Cx<bool>| {
+        let look = shell::DashLook::default();
+        let icon = shell::dash_place_icon(el().size(64.0, 64.0).key("icon"), look, *on);
+        let item = shell::dash_item(look, "item", "An app", icon, (shell::Mark::Dot, 0), false);
+        row().child(shell::dash_place(item, look, *on))
+    };
+    let mut rt = page(false, view);
+    for on in [true, false] {
+        change(&mut rt, on);
+        for frame in 1..=11 {
+            go(&mut rt, STEP);
+            let gnome = |frame: f64| {
+                let left = 1.0 - (frame * STEP / 0.2) as f32;
+                let scale = if on { 1.0 - left * left } else { left * left };
+                (80.0 * scale - 16.0).max(0.0) * scale
+            };
+            // With the scale of what it is in.
+            let drawn = 64.0 * part(&rt, "icon").map_or(0.0, |p| p.scale);
+            // What waits begins with a frame.
+            let (now, before) = (gnome(frame.into()), gnome(f64::from(frame) - 1.0));
+            let near = before.min(now) - 1.0..before.max(now) + 1.0;
+            assert!(near.contains(&drawn), "{on} {frame}: {drawn}, not {now}");
+        }
+        assert!(!go(&mut rt, 0.1));
+    }
+}

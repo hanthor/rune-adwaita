@@ -146,9 +146,9 @@ pub fn lock_action(key: &str, label: &str, enabled: bool) -> El {
     outlined(action)
 }
 
-/// How wide the notifications on a lock screen are.
+/// How wide the notifications on a lock screen are, as measured in GNOME 51.
 pub fn lock_notices_width() -> f32 {
-    29.0 * EM
+    433.0
 }
 
 /// How high a [`lock_notice`] with so many lines is.

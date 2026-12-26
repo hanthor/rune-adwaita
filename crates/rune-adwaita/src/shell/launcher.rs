@@ -160,18 +160,15 @@ pub fn app_menu_heading(label: &str) -> El {
         .child(el().grow(1.0).h(1.0).fill(separator()))
 }
 
-/// The room the dash makes for an app that is dragged over it.
+/// The room the dash makes for an app that is dragged over it. GNOME 51 paints nothing there, but
+/// Blur my Shell's styles do.
 pub fn dash_room(look: DashLook) -> El {
     let (width, height) = look.turned(look.icon, look.icon / 2.0);
-    let part = if super::glass::dash_style().is_some() {
-        0.2
-    } else {
-        0.12
+    let mark = el().size(width, height).radius(8.0);
+    let mark = match super::glass::dash_style() {
+        Some(_) => mark.fill(super::dash_text().alpha(0.2)),
+        None => mark,
     };
-    let mark = el()
-        .size(width, height)
-        .radius(8.0)
-        .fill(super::dash_text().alpha(part));
     col()
         .key("dash-room")
         .size(look.item(), look.item())
