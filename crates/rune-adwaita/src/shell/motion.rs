@@ -9,7 +9,9 @@ use super::{DashLook, look};
 /// Clutter's ease-out-quad.
 pub const EASE_OUT_QUAD: Easing = Easing::cubic(0.5, 1.0, 0.89, 1.0);
 /// Clutter's ease-out-cubic.
-pub const EASE_OUT_CUBIC: Easing = Easing::cubic(0.215, 0.61, 0.355, 1.0);
+pub const EASE_OUT_CUBIC: Easing = Easing::cubic(1.0 / 3.0, 1.0, 2.0 / 3.0, 1.0);
+/// Clutter's ease-out-sine.
+const EASE_OUT_SINE: Easing = Easing::cubic(0.61, 1.0, 0.88, 1.0);
 /// Clutter's ease-in-quad and ease-out-expo.
 const EASE_IN_QUAD: Easing = Easing::cubic(0.11, 0.0, 0.5, 0.0);
 const EASE_OUT_EXPO: Easing = Easing::cubic(0.16, 1.0, 0.3, 1.0);
@@ -73,13 +75,90 @@ fn fades(e: El, enter: f32, exit: f32) -> El {
         .transition_motion(quad(enter), quad(exit))
 }
 
-/// How long the app grid takes to fade, and how long it waits before it comes.
-pub const GRID_FADE: f32 = 0.4;
+/// How long the app grid takes to come up from below the screen.
+const GRID_SLIDE: f32 = 0.25;
+/// And to fade instead where nothing is to move, and how long it waits before it does.
+const GRID_FADE: f32 = 0.4;
 const GRID_WAIT: f32 = 0.1;
+/// How long the app grid and what a search found take to change places.
+pub const SEARCH_FADE: f32 = 0.25;
 
-/// The app grid comes while the windows make room for it.
-pub fn grid_fading(e: El) -> El {
-    fades(e, GRID_FADE, GRID_FADE).enter_delay(wait(GRID_WAIT))
+/// Why the app grid comes or goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GridWay {
+    /// Show Apps: it slides.
+    #[default]
+    Apps,
+    /// A search has begun or ended: it fades.
+    Search,
+}
+
+/// How long the app grid takes for that, as [`time`] says.
+pub fn grid_time(way: GridWay) -> f32 {
+    time(match way {
+        GridWay::Search => SEARCH_FADE,
+        GridWay::Apps if moves() => GRID_SLIDE,
+        GridWay::Apps => GRID_FADE,
+    })
+}
+
+/// The app grid on its way in or out: it has to be there before it is `shown` and after. `away` is
+/// how far below its place it starts. One that is `faint` goes on to fade as it slides away.
+pub fn grid_moving(e: El, shown: bool, way: GridWay, away: f32, faint: bool) -> El {
+    let slides = way == GridWay::Apps && moves();
+    let easing = if slides { EASE_OUT_SINE } else { EASE_OUT_QUAD };
+    let waits = shown && way == GridWay::Apps && !moves();
+    // Its own time is stretched already.
+    let motion = match look().still {
+        true => Curve::Instant,
+        false => Curve::tween(grid_time(way), easing),
+    };
+    let motion = Anim::from(motion).delay(if waits { wait(GRID_WAIT) } else { 0.0 });
+    let seen = shown || (slides && !faint);
+    e.offset(0.0, if shown || !slides { 0.0 } else { away })
+        .offset_motion(motion)
+        .opacity(if seen { 1.0 } else { 0.0 })
+        .opacity_motion(motion)
+}
+
+/// The app grid with fingers on it, `part` of the way in: `motion` takes it there.
+pub fn grid_pulled(e: El, part: f32, motion: Curve, away: f32) -> El {
+    let (offset, opacity) = match moves() {
+        true => ((1.0 - part) * away, 1.0),
+        false => (0.0, part),
+    };
+    e.offset(0.0, offset)
+        .offset_motion(motion)
+        .opacity(opacity)
+        .opacity_motion(motion)
+}
+
+/// What a search found, which takes the place of the app grid.
+pub fn results_fading(e: El) -> El {
+    fades(e, SEARCH_FADE, SEARCH_FADE)
+}
+
+/// How long the title and the close button of a window in the overview take to come and to go.
+const PREVIEW: f32 = 0.2;
+
+/// A part of a window in the overview that goes `by` with it while the window is `grown`.
+pub fn preview_growing(e: El, by: [f32; 2], grown: bool) -> El {
+    let quad = tween(PREVIEW, EASE_OUT_QUAD);
+    let [x, y] = if grown { by } else { [0.0; 2] };
+    // With fades alone it is in its new place at once.
+    let motion = if moves() { quad } else { Curve::Instant };
+    e.frame_motion(Anim::INSTANT)
+        .offset(x, y)
+        .offset_motion(motion)
+}
+
+/// The title and the close button of a window in the overview, which are only seen when they are
+/// `on`. They have to be there before.
+pub fn preview_overlay(e: El, by: [f32; 2], grown: bool, on: bool) -> El {
+    let e = preview_growing(e, by, grown || (on && !moves()))
+        .opacity(if on { 1.0 } else { 0.0 })
+        .opacity_motion(tween(PREVIEW, EASE_OUT_QUAD));
+    if on { e } else { e.a11y_hidden() }
 }
 
 /// How long a [`dash_label`](super::dash_label) takes to go.
@@ -115,10 +194,10 @@ pub fn dash_place(item: El, look: DashLook, there: bool) -> El {
         .child(item)
 }
 
-/// The dash steps back while a window is dragged in the overview.
+/// The dash steps back while a window is dragged in the overview, and comes back slowly at first.
 pub fn dash_dimmed(e: El, dim: bool) -> El {
     e.opacity(if dim { 128.0 / 255.0 } else { 1.0 })
-        .opacity_motion(tween(0.125, EASE_OUT_QUAD))
+        .opacity_motion(tween(0.125, if dim { EASE_OUT_QUAD } else { EASE_IN_QUAD }))
 }
 
 /// How long an app that is started takes to grow and fade.

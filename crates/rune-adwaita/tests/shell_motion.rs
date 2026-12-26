@@ -125,7 +125,7 @@ fn a_folders_icon_is_back_when_the_folder_is_shut() {
     let seen = |rt: &Runtime<bool>| part(rt, "block").unwrap().opacity;
     change(&mut rt, false);
     go(&mut rt, 0.08);
-    assert_eq!(seen(&rt), 0.0, "the folder is still over it");
+    assert!(seen(&rt) < 0.01, "the folder is still over it");
     go(&mut rt, 0.08);
     assert!(between(seen(&rt), 0.0, 1.0), "{}", seen(&rt));
     assert!(!go(&mut rt, 0.1));

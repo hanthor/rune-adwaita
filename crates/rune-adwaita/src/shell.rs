@@ -2510,17 +2510,6 @@ pub fn fading_for(e: El, seconds: f32) -> El {
         .transition_motion(quad, quad)
 }
 
-/// What shows over a window in the overview: it fades in, and is gone at once.
-pub fn fading_in(e: El) -> El {
-    // `WINDOW_OVERLAY_FADE_TIME`.
-    let quad = tween(0.2, EASE_OUT_QUAD);
-    e.transition(Transition::asymmetric(
-        Transition::opacity(),
-        Transition::none(),
-    ))
-    .transition_motion(quad, quad)
-}
-
 /// The [`switcher`]: it is there at once, and fades when it goes.
 pub fn fading_out(e: El) -> El {
     let quad = tween(FADE, EASE_OUT_QUAD);
@@ -2850,7 +2839,7 @@ mod tests {
         };
         let ways: [fn(El) -> El; 7] = [
             fading,
-            fading_in,
+            results_fading,
             dropping,
             unfolding,
             appearing,
