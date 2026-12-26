@@ -12,6 +12,7 @@ rust-version = "1.99"
 # Rune has no releases yet: every Rune line must share this one URL and rev.
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 rune-adwaita = { path = "crates/rune-adwaita" }
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
 rune-headless = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 
 [profile.dev]

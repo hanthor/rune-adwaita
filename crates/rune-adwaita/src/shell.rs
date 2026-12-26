@@ -35,6 +35,7 @@ mod glass;
 mod launcher;
 mod lock;
 mod motion;
+mod scroll;
 mod strip;
 use glass::dash_style;
 pub use glass::{Glass, OverviewStyle, behind, glass, set_glass};
@@ -42,6 +43,7 @@ pub use launcher::*;
 pub use lock::*;
 pub use motion::*;
 use motion::{EASE_OUT_BACK, moving};
+pub use scroll::*;
 pub use strip::*;
 
 /// What the user asks of every part, from GNOME's accessibility settings.
@@ -60,6 +62,8 @@ pub struct Look {
     pub weight: f32,
     /// Whether text is slanted.
     pub italic: bool,
+    /// Lists that scroll have a bar that stays ([`scrolling`]).
+    pub scroll_bars: bool,
 }
 
 /// The weight of ordinary text.
@@ -74,6 +78,7 @@ impl Default for Look {
             fades_only: false,
             weight: ORDINARY,
             italic: false,
+            scroll_bars: false,
         }
     }
 }
@@ -86,6 +91,7 @@ thread_local! {
         fades_only: false,
         weight: ORDINARY,
         italic: false,
+        scroll_bars: false,
     }) };
 }
 
