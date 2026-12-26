@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use rune::{Anim, AnimExt, Curve, Easing, El, Transition, col, row};
+use rune::{Anim, AnimExt, Curve, Easing, El, Transition, Vec2, col, row};
 
 use super::{DashLook, look};
 
@@ -281,6 +281,16 @@ pub fn appearing(e: El) -> El {
         super::folded(),
     ))
     .transition_motion(quad, quad)
+}
+
+/// A popup over a key of the on-screen keyboard: from 96% and `rise` points lower, which is where
+/// the key is.
+pub fn rising(e: El, rise: f32) -> El {
+    let quad = tween(super::UNFOLD, EASE_OUT_QUAD);
+    let small = Transition::scale_anchor(0.96, Vec2::new(0.5, 1.0));
+    let from = small.combined(Transition::offset(0.0, rise));
+    e.transition(moving(from.combined(Transition::opacity())))
+        .transition_motion(quad, quad)
 }
 
 /// How long the parts of the overview take to come when the session starts in it.
