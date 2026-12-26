@@ -62,14 +62,15 @@ pub fn page_dot(key: &str, label: &str, on: bool, part: f32, motion: Anim) -> El
 
 /// The round arrow at the side of pages.
 pub fn page_arrow(key: &str, label: &str, icon: &str) -> El {
-    pressable(col(), key, label)
+    let arrow = pressable(col(), key, label)
         .size(60.0, 60.0)
         .items_center()
         .justify_center()
         .radius(30.0)
-        .fill(Color::srgb(0x222226))
-        .hover_fill(Color::srgb(0x2f2f34))
-        .child(symbolic(icon, 16.0, overview_text()))
+        .fill(Color::srgb(pick(0x222226, 0x000000)))
+        .hover_fill(Color::srgb(pick(0x2f2f34, 0x313131)))
+        .child(symbolic(icon, 16.0, overview_text()));
+    outlined_if(false, arrow)
 }
 
 /// The size of a [`folder_card`].
@@ -83,8 +84,8 @@ pub fn folder_card(name: &str) -> El {
         .label(name.to_owned())
         .size(FOLDER_CARD.0, FOLDER_CARD.1)
         .radius(64.0)
-        .fill(Color::srgb(0x38383b))
-        .border(1.0, overview_text().alpha(0.1));
+        .fill(Color::srgb(pick(0x38383b, 0x252525)))
+        .border(pick(1.0, 2.0), overview_text().alpha(pick(0.1, 0.4)));
     super::behind(card, super::glass().folder)
 }
 
@@ -100,20 +101,21 @@ pub fn folder_entry() -> El {
         .px(9.0)
         .items_center()
         .radius(8.0)
-        .fill(Color::srgb(0x404045))
-        .border(2.0, Color::srgb(0x79a0d0).alpha(0.8))
+        .fill(Color::srgb(pick(0x404045, 0x232323)))
+        .border(2.0, ring())
 }
 
 /// The button beside a folder's name.
 pub fn folder_button(key: &str, label: &str, icon: &str) -> El {
-    pressable(col(), key, label)
+    let button = pressable(col(), key, label)
         .size(40.0, 40.0)
         .items_center()
         .justify_center()
         .radius(20.0)
-        .fill(Color::srgb(0x49494c))
-        .hover_fill(Color::srgb(0x58585e))
-        .child(symbolic(icon, 16.0, overview_text()))
+        .fill(Color::srgb(pick(0x49494c, 0x535353)))
+        .hover_fill(Color::srgb(pick(0x58585e, 0x5b5b5b)))
+        .child(symbolic(icon, 16.0, overview_text()));
+    outlined(button)
 }
 
 /// The menu of an app, to put [`app_menu_row`]s in.
@@ -139,8 +141,8 @@ pub fn app_menu_row(key: &str, label: &str) -> El {
         .px(12.0)
         .items_center()
         .radius(12.0)
-        .hover_fill(Color::srgb(0x535359))
-        .focus_fill(Color::srgb(0x535359))
+        .hover_fill(Color::srgb(pick(0x535359, 0x4d4d4d)))
+        .focus_fill(Color::srgb(pick(0x535359, 0x4d4d4d)))
         .no_focus_ring()
         .child(line(label, body()).a11y_hidden())
 }
@@ -155,7 +157,7 @@ pub fn app_menu_heading(label: &str) -> El {
         .gap(12.0)
         .items_center()
         .child(line(label, type_scale(1.0, 700.0)).color(tint(0.5)))
-        .child(el().grow(1.0).h(1.0).fill(tint(0.1)))
+        .child(el().grow(1.0).h(1.0).fill(separator()))
 }
 
 /// The room the dash makes for an app that is dragged over it.
@@ -188,7 +190,7 @@ pub fn dash_label(name: &str) -> El {
         .px(13.0)
         .items_center()
         .radius(DASH_LABEL / 2.0)
-        .fill(Color::BLACK.alpha(0.9))
-        .border(1.0, tint(0.1))
+        .fill(Color::BLACK.alpha(pick(0.9, 1.0)))
+        .border(1.0, tint(pick(0.1, 0.4)))
         .child(line(name, body()))
 }

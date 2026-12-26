@@ -105,14 +105,23 @@ pub fn look() -> Look {
 }
 
 /// `normal`, or `high` with high contrast.
-fn pick<T>(normal: T, high: T) -> T {
+pub fn pick<T>(normal: T, high: T) -> T {
     if look().high_contrast { high } else { normal }
 }
 
 /// The line that high contrast draws around what can be told apart by its fill otherwise.
-fn outlined(e: El) -> El {
+pub fn outlined(e: El) -> El {
     match look().high_contrast {
         true => e.border(1.0, tint(0.4)),
+        false => e,
+    }
+}
+
+/// The same for what has it only under the pointer, or while it is `on`.
+pub fn outlined_if(on: bool, e: El) -> El {
+    match on {
+        true => outlined(e),
+        false if look().high_contrast => e.border(1.0, Color::TRANSPARENT).hover_border(tint(0.4)),
         false => e,
     }
 }
@@ -1775,7 +1784,7 @@ pub fn window_caption(title: &str) -> El {
         .px(13.0)
         .items_center()
         .radius(window_caption_height() / 2.0)
-        .fill(Color::BLACK.alpha(0.9))
+        .fill(Color::BLACK.alpha(pick(0.9, 1.0)))
         .border(1.0, tint(pick(0.1, 0.4)))
         .child(line(title, body()))
 }
@@ -1795,7 +1804,7 @@ pub fn window_close(key: &str, label: &str) -> El {
         .justify_center()
         .radius(WINDOW_CLOSE / 2.0)
         .fill(Color::srgb(pick(0x3f3f46, 0x1f1f1f)).alpha(0.98))
-        .hover_fill(Color::srgb(pick(0x505059, 0x3d3d3d)).alpha(0.98))
+        .hover_fill(Color::srgb(pick(0x505059, 0x313131)).alpha(0.98))
         .box_shadow(Shadow {
             y: 2.0,
             blur: 4.0,
@@ -1803,7 +1812,10 @@ pub fn window_close(key: &str, label: &str) -> El {
             ..Shadow::default()
         })
         .child(symbolic(icon, 24.0, overview_text()));
-    outlined(button)
+    match look().high_contrast {
+        true => button.border(2.0, tint(0.4)),
+        false => button,
+    }
 }
 
 // Over windows.
@@ -1877,7 +1889,7 @@ pub fn osd_level_of(level: f32, limit: f32) -> El {
 pub fn monitor_label(label: &str) -> El {
     // Three times the size of the shell's text.
     let style = type_scale(3.0, 700.0);
-    row()
+    let card = row()
         .key("monitor-label")
         .role("status")
         .label(label.to_owned())
@@ -1887,7 +1899,11 @@ pub fn monitor_label(label: &str) -> El {
         .py(12.0)
         .radius(12.0)
         .fill(floating_color())
-        .child(line(label, style).a11y_hidden())
+        .child(line(label, style).a11y_hidden());
+    match look().high_contrast {
+        true => card.border(2.0, tint(0.4)),
+        false => card,
+    }
 }
 
 /// Where the active workspace is among `count`, shown for a moment after switching.
