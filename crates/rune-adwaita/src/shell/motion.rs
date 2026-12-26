@@ -275,7 +275,7 @@ pub const SUBMENU: f32 = 0.4;
 /// How the height of quick settings, and of what opens in it, changes.
 pub fn submenu_height(open: bool) -> Anim {
     let half = SUBMENU / 2.0;
-    let grow = tween(half, EASE_OUT_QUAD);
+    let grow = tween(half, EASE_OUT_CUBIC);
     match open {
         true => grow.into(),
         false => Anim::from(grow).delay(wait(half)),
@@ -289,7 +289,10 @@ pub fn submenu_place(key: &str, part: Option<El>, gap: f32) -> El {
     let half = SUBMENU / 2.0;
     let part = part.map(|e| {
         let e = col().w_full().pt(gap).key("part").child(e);
-        fades(e, half, half).enter_delay(wait(half))
+        let cubic = tween(half, EASE_OUT_CUBIC);
+        e.transition(Transition::opacity())
+            .transition_motion(cubic, cubic)
+            .enter_delay(wait(half))
     });
     col()
         .key(key.to_owned())

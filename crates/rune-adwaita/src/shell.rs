@@ -673,6 +673,13 @@ pub fn dimmed(e: El) -> El {
     e.brightness(DIM)
 }
 
+/// The same for what is in quick settings, which darkens and lights up again as a menu opens and
+/// closes.
+pub fn dimming(e: El, on: bool) -> El {
+    e.brightness(if on { DIM } else { 1.0 })
+        .brightness_motion(tween(SUBMENU, EASE_OUT_QUAD))
+}
+
 /// The card of a [`menu`] with everything on it [`dimmed`] but one part.
 pub fn dimmed_menu(radius: f32, padding: f32, content: El) -> El {
     let (fill, border) = pick(
