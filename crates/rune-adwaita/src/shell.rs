@@ -2834,6 +2834,137 @@ mod tests {
         (part.rect[1].abs() + (1.0 - part.scale).abs(), part.opacity)
     }
 
+    fn part<S: 'static>(rt: &Runtime<S>, key: &str) -> rune::ElementInfo {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.key.as_deref() == Some(key))
+            .expect("it is there")
+    }
+
+    #[test]
+    fn a_part_of_quick_settings_opens_as_gnomes_and_turns_round_where_it_is() {
+        let view = |open: &bool, _: &mut Cx<bool>| {
+            let part = open.then(|| el().size(100.0, 100.0).key("rows"));
+            col().child(submenu_place("place", part, 0.0))
+        };
+        let mut rt = Runtime::new(false, view, (300.0, 300.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let mut turn = |open| {
+            rt.update(move |o, tx| {
+                *o = open;
+                tx.animated();
+            });
+            rt.frame(0.0);
+            rt.frame(0.05);
+            part(&rt, "place").rect[3]
+        };
+        // The capture has 118 of 204 after 50 ms.
+        let first = turn(true);
+        assert!((first - 57.8).abs() < 2.0, "{first}");
+        // What is in it goes first, and then its height from where it is.
+        let back = turn(false);
+        assert!(back >= first, "it jumps from {first} to {back}");
+        rt.frame(0.2);
+        let less = part(&rt, "place").rect[3];
+        assert!(less > 0.0 && less < 100.0, "{less}");
+        rt.frame(0.2);
+        assert_eq!(part(&rt, "place").rect[3], 0.0);
+    }
+
+    #[test]
+    fn a_message_shows_its_whole_text_by_degrees() {
+        let view = |open: &bool, _: &mut Cx<bool>| {
+            let all = el().size(100.0, 95.0).key("all");
+            let line = el().size(100.0, 19.0).key("line");
+            let rows = el().size(100.0, 40.0).key("rows");
+            col()
+                .child(expanding_text(line, all, *open, 95.0))
+                .child(expanding_rows(rows, *open))
+        };
+        let mut rt = Runtime::new(false, view, (300.0, 300.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let high = |rt: &Runtime<bool>| (part(rt, "text").rect[3], part(rt, "more").rect[3]);
+        assert_eq!(high(&rt), (19.0, 0.0));
+        let turn = |rt: &mut Runtime<bool>, open| {
+            rt.update(move |o, tx| {
+                *o = open;
+                tx.animated();
+            });
+            rt.frame(0.0);
+        };
+        turn(&mut rt, true);
+        rt.frame(0.1);
+        let (text, more) = high(&rt);
+        // Clutter's ease-out-quad is at 75% then.
+        assert!(
+            (text - 76.0).abs() < 2.0 && (more - 30.0).abs() < 2.0,
+            "{text} {more}"
+        );
+        turn(&mut rt, false);
+        let (now, _) = high(&rt);
+        assert!((now - text).abs() < 1.0, "it jumps from {text} to {now}");
+        rt.frame(0.1);
+        // It is whole for as long as it moves.
+        assert_eq!(part(&rt, "all").opacity, 1.0);
+        rt.frame(0.12);
+        assert_eq!(high(&rt), (19.0, 0.0));
+        assert_eq!(
+            (part(&rt, "all").opacity, part(&rt, "line").opacity),
+            (0.0, 1.0)
+        );
+        set_look(Look {
+            fades_only: true,
+            ..Look::default()
+        });
+        turn(&mut rt, true);
+        assert_eq!(high(&rt), (95.0, 40.0));
+        set_look(Look::default());
+    }
+
+    #[test]
+    fn a_popup_of_the_keyboard_comes_up_from_its_key() {
+        let view = |here: &bool, _: &mut Cx<bool>| {
+            let popup = || rising(el().size(100.0, 50.0).key("popup"), 10.0);
+            col().children(here.then(popup))
+        };
+        let mut rt = Runtime::new(false, view, (300.0, 300.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.update(|here, tx| {
+            *here = true;
+            tx.animated();
+        });
+        rt.frame(0.0);
+        rt.frame(0.05);
+        let now = part(&rt, "popup");
+        assert!(now.scale > 0.96 && now.scale < 1.0, "{}", now.scale);
+        assert!(now.opacity > 0.3 && now.opacity < 0.8, "{}", now.opacity);
+        rt.frame(0.11);
+        let there = part(&rt, "popup");
+        assert_eq!((there.scale, there.opacity, there.rect[1]), (1.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn the_dash_comes_back_slowly_at_first() {
+        let view =
+            |dim: &bool, _: &mut Cx<bool>| dash_dimmed(el().size(100.0, 100.0).key("part"), *dim);
+        let mut rt = Runtime::new(false, view, (300.0, 300.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let mut turn = |dim| {
+            rt.update(move |d, tx| {
+                *d = dim;
+                tx.animated();
+            });
+            rt.frame(0.0);
+            rt.frame(0.05);
+            let seen = part(&rt, "part").opacity * 255.0;
+            rt.frame(0.1);
+            seen
+        };
+        // Those of the GNOME 51 capture after 50 ms.
+        let (gone, back) = (turn(true), turn(false));
+        assert!((gone - 174.0).abs() < 3.0, "{gone}");
+        assert!((back - 148.0).abs() < 3.0, "{back}");
+    }
+
     #[test]
     fn what_comes_only_fades_with_reduced_motion() {
         let fades = Look {

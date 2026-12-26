@@ -327,6 +327,65 @@ pub fn fold_height() -> Anim {
     tween(FOLD, EASE_OUT_EXPO).into()
 }
 
+/// How long a message takes to show all of itself, and to go back to one line.
+const EXPAND: f32 = 0.2;
+
+/// How the height of a message changes: at once where only fades are wanted.
+fn expanding() -> Curve {
+    match moves() {
+        true => tween(EXPAND, EASE_OUT_QUAD),
+        false => Curve::Instant,
+    }
+}
+
+/// The text of a message: `line` is what fits in one, and `all` of it is `high`, if that is known
+/// yet. A text that shrinks is whole until it has.
+pub fn expanding_text(line: El, all: El, open: bool, high: f32) -> El {
+    let seen = |e: El, on: bool, late: bool| {
+        let late = if late && moves() { wait(EXPAND) } else { 0.0 };
+        let e = e
+            .opacity(if on { 1.0 } else { 0.0 })
+            .opacity_motion(Anim::from(Curve::Instant).delay(late));
+        if on { e } else { e.inert().a11y_hidden() }
+    };
+    let text = col()
+        .key("text")
+        .w_full()
+        .clip_x()
+        .clip_y()
+        .child(seen(all, open, !open).w_full().shrink_by(0.0))
+        .child(seen(line, !open, !open).w_full().absolute(0.0, 0.0));
+    match (open, high > 0.0) {
+        (true, false) => text,
+        (true, true) => text.animated_height(high, expanding()),
+        (false, _) => text.animated_height(super::body().line_height, expanding()),
+    }
+}
+
+/// What a message shows below its text once it is `open`. It has to be there before.
+pub fn expanding_rows(rows: El, open: bool) -> El {
+    let rows = if open {
+        rows
+    } else {
+        rows.inert().a11y_hidden()
+    };
+    col()
+        .key("more")
+        .w_full()
+        .animated_height_auto(open, expanding())
+        .child(rows)
+}
+
+/// The button that opens a message, which turns over with it.
+pub fn expanding_arrow(e: El, open: bool) -> El {
+    let turn = match moves() {
+        true => tween(EXPAND, EASE_OUT_CUBIC),
+        false => Curve::Instant,
+    };
+    e.rotate(if open { std::f32::consts::PI } else { 0.0 })
+        .rotate_motion(turn)
+}
+
 /// How long a message takes to come into the list, and its [`group_place`] to open.
 const MESSAGE: f32 = 0.1;
 const GROUP: f32 = 0.2;
