@@ -1348,13 +1348,19 @@ pub fn message_control(key: &str, label: &str, icon: &str, enabled: bool) -> El 
     }
 }
 
-/// A round button in a [`message`]'s corner.
-pub fn message_button(key: &str, label: &str, icon: &str) -> El {
-    let button = pressable(col(), key, label)
+/// A [`message_button`] that nothing is drawn of. It has its place, can be pressed, and assistive
+/// technology has it.
+pub fn message_button_unseen(key: &str, label: &str) -> El {
+    pressable(col(), key, label)
         .size(28.0, 28.0)
         .items_center()
         .justify_center()
         .radius(14.0)
+}
+
+/// A round button in a [`message`]'s corner.
+pub fn message_button(key: &str, label: &str, icon: &str) -> El {
+    let button = message_button_unseen(key, label)
         .fill(tint(pick(0.15, 0.26)))
         .hover_fill(tint(pick(0.25, 0.39)))
         .child(symbolic(icon, 16.0, FG));
@@ -1437,6 +1443,22 @@ pub fn message_action(key: &str, label: &str, enabled: bool) -> El {
         true => outlined(button),
         false => button,
     }
+}
+
+/// The last row of a [`banner`]'s message, 11 points from its edges.
+pub fn banner_actions(row: El) -> El {
+    col().w_full().padding(4.0).child(row)
+}
+
+/// A [`message_action`] in the [`banner_actions`], which share their width.
+pub fn banner_action(key: &str, label: &str) -> El {
+    message_action(key, label, true)
+        .h(room(31.0, bold().line_height, 8.0))
+        .grow(1.0)
+        .w(0.0)
+        .px(4.0)
+        .radius(9.0)
+        .justify_center()
 }
 
 /// Floats a [`message`] over windows. Its surface is [`BANNER_MARGIN`] bigger all around.
