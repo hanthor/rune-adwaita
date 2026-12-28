@@ -1,0 +1,7 @@
+welcome language stock -
+keyboard keyboard stock Tab,Return
+privacy privacy stock Tab,Return
+timezone timezone stock Tab,Return
+accounts online_accounts patched -
+assistant ai_assistant patched -
+done summary stock Tab,Return
