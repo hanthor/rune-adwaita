@@ -9,6 +9,7 @@ instead of GTK. Write the interface in Rust, or bring the `.blp` or `.ui` files 
 | `crates/rune-blueprint` | Reads Blueprint and GtkBuilder files; no Rune or GTK in it |
 | `crates/adw-preview` | Shows such files in a window, and says what in them isn't covered |
 | `apps/tuna-settings` | The pilot: a settings app for Tuna Desktop |
+| `apps/tuna-setup` | First-login setup for Tuna Desktop, after GNOME Initial Setup |
 
 ## An app
 
@@ -106,6 +107,12 @@ computer, without Tuna Desktop's own settings, and compares 39 pages at 980×130
 With Tuna Desktop's settings installed, the only other differences are those settings. It covers how
 the pages look when opened, in the light style; dialogs and the pages inside them were compared by
 hand, and Mobile Network only with GNOME Settings' source, as it needs a real modem.
+
+## Tuna Setup
+
+`tuna-setup --existing-user` is GNOME Initial Setup's first-login mode: Welcome and language, Typing, Privacy, Time Zone, Online Accounts, AI Assistant and Done. Every page can be skipped; skipping changes nothing and leaves `org.tuna.shell default-agent` empty. When it ends it writes `gnome-initial-setup-done` and `gnome-initial-setup-ai-assistant-done` in the config folder, so it can take GNOME Initial Setup's place in the same systemd unit. `--page ID` opens a page.
+
+Connecting an account hands off to GNOME Settings, as Tuna Settings does. Nothing here was tried against a real goa-daemon or geoclue yet; their D-Bus calls are checked with imitations.
 
 ## Menus from a panel
 

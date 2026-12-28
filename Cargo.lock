@@ -1621,6 +1621,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuna-setup"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "roxmltree",
+ "rune-adwaita",
+ "serde_json",
+]
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

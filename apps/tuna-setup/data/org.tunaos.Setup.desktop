@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Initial Setup
+Icon=preferences-system
+Exec=tuna-setup
+Type=Application
+StartupNotify=true
+NoDisplay=true
+StartupWMClass=org.tunaos.Setup
