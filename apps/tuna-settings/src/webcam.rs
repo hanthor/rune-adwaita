@@ -758,8 +758,7 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     };
     let reset = ButtonRow::new("webcam-reset", "Reset to Automatic")
         .on_activated(|t: &mut Tuna, ev| reset(t, ev));
-    page.description("Changes apply to every app, and are kept for this camera.")
-        .group(chooser)
+    page.group(chooser)
         .group(PreferencesGroup::new().row(view))
         .group(group)
         .group(PreferencesGroup::new().row(advanced))
