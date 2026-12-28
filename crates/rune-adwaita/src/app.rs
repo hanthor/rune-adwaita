@@ -300,6 +300,21 @@ impl<A: App> Build<'_, A> {
         self.width
     }
 
+    /// Turns a handler of pinches, and of Ctrl with the wheel, into one Rune can call with
+    /// [`rune::El::on_magnify`].
+    pub fn magnify(
+        &self,
+        f: impl Fn(&mut A, rune::MagnifyEvent, &mut Event<'_>) + 'static,
+    ) -> impl Fn(&mut Shell<A>, rune::MagnifyEvent, &mut Tx) -> bool + 'static {
+        let enabled = self.enabled;
+        move |s: &mut Shell<A>, pinch, tx: &mut Tx| {
+            if enabled {
+                s.event(tx, |app, ev| f(app, pinch, ev));
+            }
+            enabled
+        }
+    }
+
     /// Turns an app handler into one Rune can call.
     pub fn press(
         &self,

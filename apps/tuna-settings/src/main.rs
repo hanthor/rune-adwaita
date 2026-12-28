@@ -15,6 +15,7 @@ mod color;
 mod displays;
 mod hardware;
 mod input;
+mod insta360;
 mod ipp;
 mod keys;
 mod mouse;
@@ -34,6 +35,7 @@ mod tuna;
 mod typing;
 mod users;
 mod wallpaper;
+mod webcam;
 mod wellbeing;
 mod words;
 mod wwan;
@@ -75,6 +77,7 @@ pub struct Tuna {
     typing: typing::State,
     users: users::State,
     wallpaper: wallpaper::State,
+    webcam: webcam::State,
     wellbeing: wellbeing::State,
     color: color::State,
     /// The open list to pick from, over any other dialog.
@@ -122,6 +125,7 @@ impl Tuna {
             typing: typing::State::default(),
             users: users::State::default(),
             wallpaper: wallpaper::State::default(),
+            webcam: webcam::State::default(),
             wellbeing: wellbeing::State::default(),
             color: color::State::default(),
             picker: None,
@@ -224,6 +228,7 @@ impl Tuna {
             "keyboard" | "shortcuts" | "shortcut-section" => typing::enter(self),
             "appearance" => wallpaper::enter(self),
             "wellbeing" => wellbeing::enter(self),
+            "webcam" => webcam::enter(self),
             "datetime" => {
                 self.bus.follow(&[TIMEDATE]);
                 system::enter_time(self);
@@ -250,6 +255,7 @@ impl Tuna {
         }
         printers::leave(self);
         sound::leave(self);
+        webcam::leave(self);
     }
 
     /// Changes a setting, and says so if it couldn't.
@@ -489,6 +495,12 @@ impl App for Tuna {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(webcam::WATCH) {
+        return webcam::watch();
+    }
+    if std::env::args().nth(1).as_deref() == Some(webcam::SET) {
+        return webcam::set(std::env::args().skip(2));
+    }
     let first = std::env::args().nth(1).filter(|a| !a.starts_with("--"));
     if let Some(id) = first.as_deref().filter(|id| panels::find(id).is_none()) {
         eprintln!("There is no panel called {id}. These are:");

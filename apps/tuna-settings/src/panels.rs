@@ -114,6 +114,12 @@ pub const SECTIONS: &[&[Panel]] = &[
             crate::sound::menu,
         ),
         page(
+            "webcam",
+            "Webcam",
+            "camera-web-symbolic",
+            crate::webcam::panel,
+        ),
+        page(
             "power",
             "Power",
             "org.gnome.Settings-power-symbolic",
