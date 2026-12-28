@@ -608,6 +608,21 @@ fn windows(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             ),
     )
     .group(
+        group("Logging In").row(
+            SwitchRow::new("reopen-windows", "Reopen Windows After Login")
+                .subtitle("Apps come back with their windows where you left them")
+                .active(s.bool(restore::WINDOWS))
+                .visible(s.has(restore::WINDOWS))
+                .enabled(s.is_writable(restore::WINDOWS))
+                .on_toggle(|t: &mut Tuna, on, ev| {
+                    // Apps that restore themselves, and the windows of the rest.
+                    t.set(ev, |s| {
+                        s.set_bool(restore::APPS, on) && s.set_bool(restore::WINDOWS, on)
+                    })
+                }),
+        ),
+    )
+    .group(
         group("Screen Edges")
             .separate_rows()
             .row(
