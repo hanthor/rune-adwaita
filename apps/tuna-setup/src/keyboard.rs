@@ -228,7 +228,7 @@ mod tests {
 
     fn after_choosing_german() -> adw::testing::Tester<Setup> {
         let mut t = start(Step::Welcome);
-        t.act(|s, ev| crate::language::enter(s, ev));
+        t.act(crate::language::enter);
         t.click("language-de_DE.UTF-8");
         t.click("next");
         t
@@ -257,7 +257,10 @@ mod tests {
         t.click("keyboard-xkb:fr");
         t.click("next");
         let settings = t.app().settings.clone();
-        assert_eq!(settings.pairs(SOURCES), [("xkb".to_owned(), "fr".to_owned())]);
+        assert_eq!(
+            settings.pairs(SOURCES),
+            [("xkb".to_owned(), "fr".to_owned())]
+        );
     }
 
     #[test]

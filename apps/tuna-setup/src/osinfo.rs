@@ -14,7 +14,10 @@ fn name_in(text: &str) -> Option<String> {
 mod tests {
     #[test]
     fn name_is_unquoted() {
-        assert_eq!(super::name_in("ID=tuna\nNAME=\"Tuna OS\"\n").as_deref(), Some("Tuna OS"));
+        assert_eq!(
+            super::name_in("ID=tuna\nNAME=\"Tuna OS\"\n").as_deref(),
+            Some("Tuna OS")
+        );
         assert_eq!(super::name_in("ID=x\n"), None);
     }
 }

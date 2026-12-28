@@ -4,9 +4,9 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gio::glib::Variant;
 
+use crate::Setup;
 use crate::dbus::{self, Call, Side};
 use crate::header::page_header;
-use crate::Setup;
 
 const GOA: &str = "org.gnome.OnlineAccounts";
 const ACCOUNT_INTERFACE: &str = "org.gnome.OnlineAccounts.Account";
@@ -19,13 +19,48 @@ struct Provider {
 }
 
 const PROVIDERS: [Provider; 7] = [
-    Provider { id: "owncloud", title: "Nextcloud", about: "Calendar, contacts, files", icon: "folder-remote-symbolic" },
-    Provider { id: "google", title: "Google", about: "Email, calendar, contacts", icon: "mail-unread-symbolic" },
-    Provider { id: "ms_graph", title: "Microsoft 365", about: "Email, calendar, contacts, files", icon: "mail-unread-symbolic" },
-    Provider { id: "exchange", title: "Microsoft Exchange", about: "Email, calendar, contacts", icon: "mail-unread-symbolic" },
-    Provider { id: "imap_smtp", title: "Email Server", about: "IMAP/SMTP", icon: "mail-send-symbolic" },
-    Provider { id: "webdav", title: "Calendar, Contacts and Files", about: "WebDAV", icon: "x-office-calendar-symbolic" },
-    Provider { id: "kerberos", title: "Enterprise Authentication", about: "Kerberos", icon: "dialog-password-symbolic" },
+    Provider {
+        id: "owncloud",
+        title: "Nextcloud",
+        about: "Calendar, contacts, files",
+        icon: "folder-remote-symbolic",
+    },
+    Provider {
+        id: "google",
+        title: "Google",
+        about: "Email, calendar, contacts",
+        icon: "mail-unread-symbolic",
+    },
+    Provider {
+        id: "ms_graph",
+        title: "Microsoft 365",
+        about: "Email, calendar, contacts, files",
+        icon: "mail-unread-symbolic",
+    },
+    Provider {
+        id: "exchange",
+        title: "Microsoft Exchange",
+        about: "Email, calendar, contacts",
+        icon: "mail-unread-symbolic",
+    },
+    Provider {
+        id: "imap_smtp",
+        title: "Email Server",
+        about: "IMAP/SMTP",
+        icon: "mail-send-symbolic",
+    },
+    Provider {
+        id: "webdav",
+        title: "Calendar, Contacts and Files",
+        about: "WebDAV",
+        icon: "x-office-calendar-symbolic",
+    },
+    Provider {
+        id: "kerberos",
+        title: "Enterprise Authentication",
+        about: "Kerberos",
+        icon: "dialog-password-symbolic",
+    },
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,9 +85,15 @@ pub fn handoff_arguments(provider: &str) -> [&str; 3] {
 }
 
 fn lookup(dictionary: &Variant, key: &str) -> Option<Variant> {
-    let entry = dictionary.iter().find(|e| e.child_value(0).str() == Some(key))?;
+    let entry = dictionary
+        .iter()
+        .find(|e| e.child_value(0).str() == Some(key))?;
     let value = entry.child_value(1);
-    Some(if value.is::<Variant>() { value.as_variant()? } else { value })
+    Some(if value.is::<Variant>() {
+        value.as_variant()?
+    } else {
+        value
+    })
 }
 
 fn string_property(properties: &Variant, name: &str) -> String {
@@ -111,7 +152,10 @@ impl Backend for Fake {
 
     fn add(&self, provider: &str) -> Result<(), String> {
         self.added.lock().unwrap().push(provider.to_owned());
-        if let (Some(account), Some(list)) = (&self.appears_after_add, &mut *self.connected.lock().unwrap()) {
+        if let (Some(account), Some(list)) = (
+            &self.appears_after_add,
+            &mut *self.connected.lock().unwrap(),
+        ) {
             list.push(account.clone());
         }
         Ok(())
@@ -120,7 +164,10 @@ impl Backend for Fake {
 
 #[cfg(test)]
 pub fn fake() -> Arc<dyn Backend> {
-    Arc::new(Fake { connected: std::sync::Mutex::new(Some(Vec::new())), ..Default::default() })
+    Arc::new(Fake {
+        connected: std::sync::Mutex::new(Some(Vec::new())),
+        ..Default::default()
+    })
 }
 
 #[derive(Default)]
@@ -193,7 +240,8 @@ fn connected_rows(state: &State) -> Vec<ActionRow<Setup>> {
         .iter()
         .enumerate()
         .map(|(i, account)| {
-            ActionRow::new(format!("account-{i}"), account.provider.clone()).subtitle(account.identity.clone())
+            ActionRow::new(format!("account-{i}"), account.provider.clone())
+                .subtitle(account.identity.clone())
         })
         .collect()
 }
@@ -217,12 +265,18 @@ pub fn view(app: &Setup) -> Container<Setup> {
         ))
         .child(PreferencesGroup::new().title("Add an Account").rows(provider_rows(state)));
     if !state.accounts.is_empty() {
-        groups = groups.child(PreferencesGroup::new().title("Connected Accounts").rows(connected_rows(state)));
+        groups = groups.child(
+            PreferencesGroup::new()
+                .title("Connected Accounts")
+                .rows(connected_rows(state)),
+        );
     }
     if !state.message.is_empty() {
         groups = groups.child(Label::new(state.message.clone()).dimmed().centered());
     }
-    vbox::<Setup>(0.0).margin(12.0, 24.0).child(Clamp::new(groups).max_width(420.0))
+    vbox::<Setup>(0.0)
+        .margin(12.0, 24.0)
+        .child(Clamp::new(groups).max_width(420.0))
 }
 
 #[cfg(test)]
@@ -236,7 +290,10 @@ mod tests {
     use crate::tests::start;
 
     fn account(provider: &str, identity: &str) -> Account {
-        Account { provider: provider.into(), identity: identity.into() }
+        Account {
+            provider: provider.into(),
+            identity: identity.into(),
+        }
     }
 
     fn page_with(fake: Fake) -> (adw::testing::Tester<Setup>, Arc<Fake>) {
@@ -261,7 +318,10 @@ mod tests {
               '/org/gnome/OnlineAccounts/Manager': {'org.gnome.OnlineAccounts.Manager': {}}}",
         )
         .unwrap();
-        assert_eq!(parse_accounts(&reply), [account("Google", "me@example.org")]);
+        assert_eq!(
+            parse_accounts(&reply),
+            [account("Google", "me@example.org")]
+        );
     }
 
     #[test]
@@ -296,7 +356,10 @@ mod tests {
 
     #[test]
     fn the_hand_off_runs_gnome_control_center_online_accounts_add() {
-        assert_eq!(handoff_arguments("google"), ["online-accounts", "add", "google"]);
+        assert_eq!(
+            handoff_arguments("google"),
+            ["online-accounts", "add", "google"]
+        );
     }
 
     #[test]

@@ -29,12 +29,7 @@ pub fn matching<'a>(items: &'a [Item], search: &str, current: &str) -> Vec<&'a I
         .filter(|i| words.iter().all(|w| text(i).contains(w)))
         .collect();
     let first = words.first().copied().unwrap_or("");
-    found.sort_by_key(|i| {
-        (
-            i.id != current,
-            !i.title.to_lowercase().starts_with(first),
-        )
-    });
+    found.sort_by_key(|i| (i.id != current, !i.title.to_lowercase().starts_with(first)));
     found
 }
 

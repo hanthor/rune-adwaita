@@ -10,9 +10,9 @@ mod done;
 mod header;
 mod items;
 mod keyboard;
+mod language;
 mod omp;
 mod osinfo;
-mod language;
 mod privacy;
 mod stamps;
 mod timezone;
@@ -201,6 +201,9 @@ impl Setup {
 
     fn leave(&mut self, apply: bool) {
         if !apply {
+            if self.step == Step::Assistant {
+                assistant::stop_omp(self);
+            }
             return;
         }
         match self.step {
@@ -267,9 +270,9 @@ impl App for Setup {
         }
         if step != Step::Done {
             page = page
-                .header_end(Button::new("skip", "Skip").on_press(|s: &mut Setup, ev| {
-                    s.advance(false, ev)
-                }))
+                .header_end(
+                    Button::new("skip", "Skip").on_press(|s: &mut Setup, ev| s.advance(false, ev)),
+                )
                 .header_end(
                     Button::new("next", "Next")
                         .style(ButtonStyle::Suggested)

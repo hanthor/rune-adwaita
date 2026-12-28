@@ -69,7 +69,8 @@ fn unicode_locales(listing: &str) -> impl Iterator<Item = &str> {
 
 fn installed_language(locale: &str) -> Item {
     let base = locale.split('.').next().unwrap_or(locale);
-    let names = run("locale", &["-k", "lang_name", "country_name"], Some(locale)).unwrap_or_default();
+    let names =
+        run("locale", &["-k", "lang_name", "country_name"], Some(locale)).unwrap_or_default();
     let name = |key: &str| {
         let line = names
             .lines()
@@ -82,13 +83,11 @@ fn installed_language(locale: &str) -> Item {
 }
 
 fn user_path() -> Result<String, String> {
-    let uid = u32::from_str_radix(
-        run("id", &["-u"], None)
-            .unwrap_or_default()
-            .trim(),
-        10,
-    )
-    .map_err(|e| e.to_string())?;
+    let uid = run("id", &["-u"], None)
+        .unwrap_or_default()
+        .trim()
+        .parse::<u32>()
+        .map_err(|e| e.to_string())?;
     let find = Call {
         side: Side::System,
         name: ACCOUNTS,
@@ -114,7 +113,13 @@ impl Backend for System {
 
     fn current(&self) -> String {
         let from_accounts = user_path().ok().and_then(|path| {
-            dbus::property::<String>(Side::System, ACCOUNTS, &path, "org.freedesktop.Accounts.User", "Language")
+            dbus::property::<String>(
+                Side::System,
+                ACCOUNTS,
+                &path,
+                "org.freedesktop.Accounts.User",
+                "Language",
+            )
         });
         from_accounts
             .filter(|l| !l.is_empty())
@@ -247,7 +252,7 @@ mod tests {
     #[test]
     fn choosing_a_language_and_going_on_sets_it() {
         let mut t = start(Step::Welcome);
-        t.act(|s, ev| enter(s, ev));
+        t.act(enter);
         t.click("language-de_DE.UTF-8");
         assert_eq!(t.app().language.selected(), "de_DE.UTF-8");
         t.click("next");
@@ -257,7 +262,7 @@ mod tests {
     #[test]
     fn skipping_changes_nothing() {
         let mut t = start(Step::Welcome);
-        t.act(|s, ev| enter(s, ev));
+        t.act(enter);
         t.click("language-de_DE.UTF-8");
         t.click("skip");
         assert_eq!(t.app().language.current, "en_US.UTF-8");

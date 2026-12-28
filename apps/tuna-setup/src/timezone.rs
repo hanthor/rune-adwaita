@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
+use adw::rune::{Color, El, Pixels, SurfaceFit, col, el, text};
 use gio::glib::prelude::ToVariant;
 use gio::glib::variant::ObjectPath;
-use adw::rune::{Color, El, Pixels, SurfaceFit, col, el, text};
 
 use crate::dbus::{self, Call, Side};
 use crate::header::page_header;
@@ -69,9 +69,7 @@ fn tab_rows(text: &str) -> impl Iterator<Item = Vec<&str>> {
 fn degrees(part: &str, degree_digits: usize) -> Option<f64> {
     let sign = if part.starts_with('-') { -1.0 } else { 1.0 };
     let digits = part.get(1..)?;
-    let number = |from: usize, to: usize| -> Option<f64> {
-        digits.get(from..to)?.parse().ok()
-    };
+    let number = |from: usize, to: usize| -> Option<f64> { digits.get(from..to)?.parse().ok() };
     let minutes = number(degree_digits, degree_digits + 2)?;
     let seconds = number(degree_digits + 2, degree_digits + 4).unwrap_or(0.0);
     Some(sign * (number(0, degree_digits)? + minutes / 60.0 + seconds / 3600.0))
@@ -110,7 +108,8 @@ pub fn parse_zones(zone_tab: &str, countries: &str) -> Vec<Zone> {
 fn distance(zone: &Zone, latitude: f64, longitude: f64) -> f64 {
     let (a, b) = (zone.latitude.to_radians(), latitude.to_radians());
     let across = (zone.longitude - longitude).to_radians();
-    let haversine = ((b - a) / 2.0).sin().powi(2) + a.cos() * b.cos() * (across / 2.0).sin().powi(2);
+    let haversine =
+        ((b - a) / 2.0).sin().powi(2) + a.cos() * b.cos() * (across / 2.0).sin().powi(2);
     haversine.sqrt().asin()
 }
 
@@ -133,11 +132,23 @@ fn call<'a>(name: &'a str, path: &'a str, interface: &'a str, method: &'a str) -
 fn geoclue_position(client: &str) -> Option<(f64, f64)> {
     let location = (0..LOCATE_ATTEMPTS).find_map(|_| {
         std::thread::sleep(LOCATE_INTERVAL);
-        let path = dbus::property::<ObjectPath>(Side::System, GEOCLUE, client, GEOCLUE_CLIENT, "Location")?;
+        let path = dbus::property::<ObjectPath>(
+            Side::System,
+            GEOCLUE,
+            client,
+            GEOCLUE_CLIENT,
+            "Location",
+        )?;
         (path.as_str() != "/").then(|| path.as_str().to_owned())
     })?;
     let read = |name| {
-        dbus::property::<f64>(Side::System, GEOCLUE, &location, "org.freedesktop.GeoClue2.Location", name)
+        dbus::property::<f64>(
+            Side::System,
+            GEOCLUE,
+            &location,
+            "org.freedesktop.GeoClue2.Location",
+            name,
+        )
     };
     Some((read("Latitude")?, read("Longitude")?))
 }
@@ -160,8 +171,16 @@ fn locate_with_geoclue() -> Result<Option<(f64, f64)>, String> {
         .and_then(|c| c.get::<ObjectPath>())
         .ok_or("no client path")?;
     let client = client.as_str();
-    set_client_property(client, "DesktopId", "gnome-initial-setup".to_variant().to_variant())?;
-    set_client_property(client, "RequestedAccuracyLevel", CITY_ACCURACY.to_variant().to_variant())?;
+    set_client_property(
+        client,
+        "DesktopId",
+        "gnome-initial-setup".to_variant().to_variant(),
+    )?;
+    set_client_property(
+        client,
+        "RequestedAccuracyLevel",
+        CITY_ACCURACY.to_variant().to_variant(),
+    )?;
     dbus::call(&call(GEOCLUE, client, GEOCLUE_CLIENT, "Start"), None)?;
     let position = geoclue_position(client);
     let _ = dbus::call(&call(GEOCLUE, client, GEOCLUE_CLIENT, "Stop"), None);
@@ -294,14 +313,17 @@ const MAP_PICTURES: [(&str, &[u8]); 2] = [
     ("pin", include_bytes!("../data/pictures/pin.png")),
 ];
 
-fn picture(name: &'static str) -> Option<(Pixels, (f32, f32))> {
-    thread_local!(static LOADED: RefCell<HashMap<&'static str, (Pixels, (f32, f32))>> = RefCell::default());
+type Loaded = (Pixels, (f32, f32));
+
+fn picture(name: &'static str) -> Option<Loaded> {
+    thread_local!(static LOADED: RefCell<HashMap<&'static str, Loaded>> = RefCell::default());
     LOADED.with_borrow_mut(|loaded| {
         if let Some(found) = loaded.get(name) {
             return Some(found.clone());
         }
         let (_, png) = MAP_PICTURES.iter().find(|(n, _)| *n == name)?;
-        let (w, h, rgba) = adw::rune::raster_rgba_contain(png, 1000, 1000, Default::default()).ok()?;
+        let (w, h, rgba) =
+            adw::rune::raster_rgba_contain(png, 1000, 1000, Default::default()).ok()?;
         let found = (Pixels::from_rgba(w, h, rgba), (w as f32, h as f32));
         loaded.insert(name, found.clone());
         Some(found)
@@ -314,7 +336,9 @@ pub fn map_point(latitude: f64, longitude: f64) -> (f32, f32) {
     const BOTTOM_LATITUDE: f64 = -59.0;
     const FULL_RANGE: f64 = 4.606_825_086_76;
     let stretched = |latitude: f64| {
-        1.25 * (std::f64::consts::FRAC_PI_4 + 0.4 * latitude.to_radians()).tan().ln()
+        1.25 * (std::f64::consts::FRAC_PI_4 + 0.4 * latitude.to_radians())
+            .tan()
+            .ln()
     };
     let top_offset = FULL_RANGE * TOP_LATITUDE / 180.0;
     let range = (stretched(BOTTOM_LATITUDE) - top_offset).abs();
@@ -344,7 +368,10 @@ impl Widget<Setup> for Map {
         let s = b.style;
         let word = |content: String, bold: bool| {
             let font = if bold { s.heading() } else { s.smaller() };
-            text(content).font(font).color(Color::srgb(0xffffff)).a11y_hidden()
+            text(content)
+                .font(font)
+                .color(Color::srgb(0xffffff))
+                .a11y_hidden()
         };
         let mut frame = el()
             .size(MAP_WIDTH, MAP_HEIGHT)
@@ -355,7 +382,12 @@ impl Widget<Setup> for Map {
         }
         let Some(zone) = self.zone else {
             let hint = bubble(col().child(word("Please search for a nearby city".into(), true)));
-            let layer = col().absolute(0.0, 0.0).w_full().h_full().center().child(hint);
+            let layer = col()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .center()
+                .child(hint);
             return frame.child(layer);
         };
         let (x, y) = map_point(zone.latitude, zone.longitude);
@@ -370,8 +402,7 @@ impl Widget<Setup> for Map {
         frame = frame.child(label);
         match picture("pin") {
             Some((pixels, (w, h))) => frame.child(
-                el()
-                    .size(w, h)
+                el().size(w, h)
                     .absolute(x - PIN_HOT_POINT.0, y - PIN_HOT_POINT.1)
                     .pixels_fit(&pixels, SurfaceFit::Fit)
                     .label(format!("Current timezone: {}", zone.label())),

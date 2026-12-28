@@ -86,7 +86,9 @@ fn request(object: &Value, id: Option<String>) -> Event {
             secret: object.get("secret").and_then(Value::as_bool) == Some(true),
         },
         ("notify", _) => text(object, "message").map_or(Event::Ignored, Event::Notify),
-        ("cancel", _) => text(object, "targetId").map_or(Event::Ignored, |id| Event::Withdrawn { id }),
+        ("cancel", _) => {
+            text(object, "targetId").map_or(Event::Ignored, |id| Event::Withdrawn { id })
+        }
         (method, Some(id)) if DIALOGS_NOT_OFFERED.contains(&method) => Event::Unsupported { id },
         _ => Event::Ignored,
     }
@@ -234,8 +236,16 @@ mod tests {
         assert_eq!(
             providers(&data),
             [
-                Provider { id: "anthropic".into(), name: "Anthropic".into(), signed_in: true },
-                Provider { id: "openai".into(), name: "openai".into(), signed_in: false },
+                Provider {
+                    id: "anthropic".into(),
+                    name: "Anthropic".into(),
+                    signed_in: true
+                },
+                Provider {
+                    id: "openai".into(),
+                    name: "openai".into(),
+                    signed_in: false
+                },
             ]
         );
         assert!(providers(&json!({})).is_empty());
@@ -244,14 +254,18 @@ mod tests {
     #[test]
     fn sign_in_requests_from_omp() {
         assert_eq!(
-            parse(r#"{"type":"extension_ui_request","method":"open_url","url":"https://x.test/auth","instructions":"Sign in"}"#),
+            parse(
+                r#"{"type":"extension_ui_request","method":"open_url","url":"https://x.test/auth","instructions":"Sign in"}"#
+            ),
             Event::OpenUrl {
                 url: "https://x.test/auth".into(),
                 instructions: Some("Sign in".into())
             }
         );
         assert_eq!(
-            parse(r#"{"type":"extension_ui_request","id":"q1","method":"input","title":"Code","secret":true}"#),
+            parse(
+                r#"{"type":"extension_ui_request","id":"q1","method":"input","title":"Code","secret":true}"#
+            ),
             Event::Input {
                 id: "q1".into(),
                 title: "Code".into(),
@@ -279,7 +293,13 @@ mod tests {
 
     #[test]
     fn noise_is_ignored() {
-        for line in ["", "not json", "[]", r#"{"type":"turn_start"}"#, r#"{"type":"response"}"#] {
+        for line in [
+            "",
+            "not json",
+            "[]",
+            r#"{"type":"turn_start"}"#,
+            r#"{"type":"response"}"#,
+        ] {
             assert_eq!(parse(line), Event::Ignored, "{line}");
         }
     }

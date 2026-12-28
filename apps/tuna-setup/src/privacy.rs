@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 
+use crate::Setup;
 use crate::dbus::{self, Side};
 use crate::header::page_header;
-use crate::Setup;
 
 const LOCATION: Key = Key {
     schema: "org.gnome.system.location",
@@ -104,9 +104,15 @@ pub fn view(app: &Setup) -> Container<Setup> {
     );
     let mut page = vbox::<Setup>(12.0)
         .margin(12.0, 24.0)
-        .child(page_header("preferences-system-privacy-symbolic", "Privacy", ""))
+        .child(page_header(
+            "preferences-system-privacy-symbolic",
+            "Privacy",
+            "",
+        ))
         .child(location)
-        .child(caption("Allows apps to determine your geographical location.".into()));
+        .child(caption(
+            "Allows apps to determine your geographical location.".into(),
+        ));
     if state.reporting_available {
         let reporting = PreferencesGroup::new().row(
             SwitchRow::new("reporting", "Automatic Problem Reporting")
@@ -125,7 +131,9 @@ pub fn view(app: &Setup) -> Container<Setup> {
     let footer = Label::new("Privacy controls can be changed at any time from the Settings app.")
         .dimmed()
         .centered();
-    vbox::<Setup>(0.0).child(Clamp::new(page).max_width(420.0)).child(footer)
+    vbox::<Setup>(0.0)
+        .child(Clamp::new(page).max_width(420.0))
+        .child(footer)
 }
 
 #[cfg(test)]
@@ -137,7 +145,7 @@ mod tests {
     #[test]
     fn next_writes_both_switches_and_skip_writes_none() {
         let mut t = start(Step::Privacy);
-        t.act(|s, ev| enter(s, ev));
+        t.act(enter);
         t.click("location");
         let settings = t.app().settings.clone();
         if !settings.has(LOCATION) {
@@ -151,7 +159,7 @@ mod tests {
     #[test]
     fn skipping_leaves_the_settings_alone() {
         let mut t = start(Step::Privacy);
-        t.act(|s, ev| enter(s, ev));
+        t.act(enter);
         t.click("location");
         let settings = t.app().settings.clone();
         let before = settings.bool(LOCATION);

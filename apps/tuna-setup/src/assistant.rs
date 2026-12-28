@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 
+use crate::Setup;
 use crate::header::page_header;
 use crate::omp::{self, Provider, Session};
-use crate::Setup;
 
 const DEFAULT_AGENT: Key = Key::new("org.tuna.shell", "default-agent");
 
@@ -22,11 +22,19 @@ struct Agent {
 }
 
 const fn app(id: &'static str, name: &'static str, app_id: &'static str) -> Agent {
-    Agent { id, name, source: Source::App(app_id) }
+    Agent {
+        id,
+        name,
+        source: Source::App(app_id),
+    }
 }
 
 const fn cli(id: &'static str, name: &'static str, program: &'static str) -> Agent {
-    Agent { id, name, source: Source::Program(program) }
+    Agent {
+        id,
+        name,
+        source: Source::Program(program),
+    }
 }
 
 const APPS: [Agent; 4] = [
@@ -78,7 +86,8 @@ impl Backend for System {
     fn open_uri(&self, uri: &str) {
         let uri = uri.to_owned();
         std::thread::spawn(move || {
-            if let Err(e) = gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE) {
+            if let Err(e) = gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE)
+            {
                 eprintln!("Couldn’t open {uri}: {}", e.message());
             }
         });
@@ -125,7 +134,9 @@ impl Backend for Fake {
     }
 
     fn program_path(&self, program: &str) -> Option<PathBuf> {
-        self.programs.contains(&program).then(|| PathBuf::from("/usr/bin").join(program))
+        self.programs
+            .contains(&program)
+            .then(|| PathBuf::from("/usr/bin").join(program))
     }
 
     fn open_uri(&self, uri: &str) {
@@ -133,7 +144,8 @@ impl Backend for Fake {
     }
 
     fn start_agents_setup(&self) -> Result<(), String> {
-        self.agents_setups.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.agents_setups
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
@@ -159,7 +171,12 @@ fn probe(backend: &dyn Backend) -> Found {
         Source::Program(program) => backend.program_path(program).is_some(),
     };
     Found {
-        installed: APPS.iter().chain(&CLIS).filter(installed).map(|a| a.id).collect(),
+        installed: APPS
+            .iter()
+            .chain(&CLIS)
+            .filter(installed)
+            .map(|a| a.id)
+            .collect(),
         omp: backend.program_path("omp"),
     }
 }
@@ -256,7 +273,10 @@ fn next_request(sign_in: &mut SignIn) -> String {
 }
 
 fn say(sign_in: &mut SignIn, busy: bool, text: impl Into<String>) {
-    sign_in.status = Status { busy, text: text.into() };
+    sign_in.status = Status {
+        busy,
+        text: text.into(),
+    };
 }
 
 fn start_omp(app: &mut Setup) -> bool {
@@ -281,13 +301,17 @@ fn start_omp(app: &mut Setup) -> bool {
         }
         Err(e) => {
             eprintln!("Couldn’t start omp: {e}");
-            say(&mut app.assistant.sign_in, false, "Could not start Oh My Pi.");
+            say(
+                &mut app.assistant.sign_in,
+                false,
+                "Could not start Oh My Pi.",
+            );
             false
         }
     }
 }
 
-fn stop_omp(app: &mut Setup) {
+pub fn stop_omp(app: &mut Setup) {
     let sign_in = &mut app.assistant.sign_in;
     sign_in.generation += 1;
     sign_in.session = None;
@@ -345,7 +369,10 @@ fn start_login(app: &mut Setup) {
     };
     let request = next_request(sign_in);
     say(sign_in, true, format!("Signing in to {}…", provider.name));
-    sign_in.login = Some(Login { request: request.clone(), provider: provider.name });
+    sign_in.login = Some(Login {
+        request: request.clone(),
+        provider: provider.name,
+    });
     if !send(app, omp::login_request(&request, &provider.id)) {
         app.assistant.sign_in.login = None;
     }
@@ -362,7 +389,11 @@ pub fn received(app: &mut Setup, generation: u64, line: Option<String>, _: &mut 
             let waiting = sign_in.login.is_some() || sign_in.listing.is_some();
             stop_omp(app);
             if waiting {
-                say(&mut app.assistant.sign_in, false, "Oh My Pi stopped unexpectedly.");
+                say(
+                    &mut app.assistant.sign_in,
+                    false,
+                    "Oh My Pi stopped unexpectedly.",
+                );
             }
         }
     }
@@ -390,15 +421,27 @@ fn handle(app: &mut Setup, event: omp::Event) {
         }
         OpenUrl { url, instructions } if signing_in => {
             app.services.assistant.open_uri(&url);
-            let text = instructions.unwrap_or_else(|| "Continue signing in in your web browser.".into());
+            let text =
+                instructions.unwrap_or_else(|| "Continue signing in in your web browser.".into());
             say(&mut app.assistant.sign_in, true, text);
         }
-        Input { id, title, placeholder, secret } if signing_in => {
+        Input {
+            id,
+            title,
+            placeholder,
+            secret,
+        } if signing_in => {
             if app.assistant.sign_in.prompt.is_some() {
                 reply_cancelled(app, &id);
             } else {
                 let text = String::new();
-                app.assistant.sign_in.prompt = Some(Prompt { request: id, title, placeholder, secret, text });
+                app.assistant.sign_in.prompt = Some(Prompt {
+                    request: id,
+                    title,
+                    placeholder,
+                    secret,
+                    text,
+                });
             }
         }
         Input { id, .. } | Unsupported { id } => reply_cancelled(app, &id),
@@ -417,11 +460,19 @@ fn providers_received(app: &mut Setup, outcome: Result<serde_json::Value, String
     let sign_in = &mut app.assistant.sign_in;
     sign_in.listing = None;
     let Ok(data) = outcome else {
-        return say(sign_in, false, "Could not list the providers to sign in to.");
+        return say(
+            sign_in,
+            false,
+            "Could not list the providers to sign in to.",
+        );
     };
     sign_in.providers = omp::providers(&data);
     if !sign_in.providers.iter().any(|p| p.id == sign_in.provider) {
-        sign_in.provider = sign_in.providers.first().map(|p| p.id.clone()).unwrap_or_default();
+        sign_in.provider = sign_in
+            .providers
+            .first()
+            .map(|p| p.id.clone())
+            .unwrap_or_default();
     }
     if sign_in.providers.is_empty() {
         say(sign_in, false, "There are no providers to sign in to.");
@@ -439,7 +490,11 @@ fn login_finished(app: &mut Setup, outcome: Result<serde_json::Value, String>) {
             say(sign_in, false, format!("Signed in to {provider}."));
             list_providers(app, false);
         }
-        Err(e) => say(sign_in, false, format!("Could not sign in to {provider}: {e}")),
+        Err(e) => say(
+            sign_in,
+            false,
+            format!("Could not sign in to {provider}: {e}"),
+        ),
     }
 }
 
@@ -456,7 +511,11 @@ fn answer_prompt(app: &mut Setup, accept: bool) {
 
 fn view_in_software(agent: &Agent, app_id: &'static str) -> Button<Setup> {
     Button::new(format!("software-{}", agent.id), "View in Software").on_press(
-        move |s: &mut Setup, _| s.services.assistant.open_uri(&format!("appstream://{app_id}")),
+        move |s: &mut Setup, _| {
+            s.services
+                .assistant
+                .open_uri(&format!("appstream://{app_id}"))
+        },
     )
 }
 
@@ -467,7 +526,9 @@ fn choice_row(state: &State, agent: &Agent, recommended: bool) -> RadioRow<Setup
         (Source::Program(program), ..) => (*program).to_owned(),
         (_, true, true) => "Recommended".into(),
         (_, true, false) => String::new(),
-        (_, false, true) => "Recommended. Not installed: you can get it from Software later.".into(),
+        (_, false, true) => {
+            "Recommended. Not installed: you can get it from Software later.".into()
+        }
         (_, false, false) => "Not installed: you can get it from Software later.".into(),
     };
     let row = RadioRow::new(format!("agent-{id}"), agent.name)
@@ -485,23 +546,36 @@ fn choice_row(state: &State, agent: &Agent, recommended: bool) -> RadioRow<Setup
 }
 
 fn agents_group(state: &State) -> PreferencesGroup<Setup> {
-    let apps = APPS.iter().enumerate().map(|(i, agent)| choice_row(state, agent, i == 0));
+    let apps = APPS
+        .iter()
+        .enumerate()
+        .map(|(i, agent)| choice_row(state, agent, i == 0));
     let none = RadioRow::new("agent-none", "None")
         .subtitle("No agent features")
         .active(state.chosen.is_none())
         .on_activated(|s: &mut Setup, _| choose(s, None));
-    apps.fold(PreferencesGroup::new().title("Assistant"), |g, row| g.row(row)).row(none)
+    apps.fold(PreferencesGroup::new().title("Assistant"), |g, row| {
+        g.row(row)
+    })
+    .row(none)
 }
 
 fn command_line_group(state: &State) -> Option<PreferencesGroup<Setup>> {
-    let found: Vec<_> = CLIS.iter().filter(|a| state.found.installed.contains(&a.id)).collect();
+    let found: Vec<_> = CLIS
+        .iter()
+        .filter(|a| state.found.installed.contains(&a.id))
+        .collect();
     if found.is_empty() {
         return None;
     }
     let group = PreferencesGroup::new()
         .title("Command-Line Agents")
         .description("Found on this computer. They open in a terminal.");
-    Some(found.into_iter().fold(group, |g, agent| g.row(choice_row(state, agent, false))))
+    Some(
+        found
+            .into_iter()
+            .fold(group, |g, agent| g.row(choice_row(state, agent, false))),
+    )
 }
 
 fn agents_setup_group() -> PreferencesGroup<Setup> {
@@ -519,7 +593,11 @@ fn agents_setup_group() -> PreferencesGroup<Setup> {
 
 fn status_line(status: &Status) -> Container<Setup> {
     let line = hbox::<Setup>(8.0).centered();
-    let line = if status.busy { line.child(Spinner::new(16.0)) } else { line };
+    let line = if status.busy {
+        line.child(Spinner::new(16.0))
+    } else {
+        line
+    };
     line.child(Label::new(status.text.clone()).dimmed())
 }
 
@@ -536,7 +614,10 @@ fn prompt_view(prompt: &Prompt) -> Container<Setup> {
     }
     let answers = hbox::<Setup>(12.0)
         .centered()
-        .child(Button::new("prompt-cancel", "Cancel").on_press(|s: &mut Setup, _| answer_prompt(s, false)))
+        .child(
+            Button::new("prompt-cancel", "Cancel")
+                .on_press(|s: &mut Setup, _| answer_prompt(s, false)),
+        )
         .child(
             Button::new("prompt-continue", "Continue")
                 .style(ButtonStyle::Suggested)
@@ -551,19 +632,32 @@ fn prompt_view(prompt: &Prompt) -> Container<Setup> {
 fn sign_in_view(sign_in: &SignIn) -> Container<Setup> {
     let signing_in = sign_in.login.is_some();
     let choices = sign_in.providers.iter().map(|p| {
-        let label = if p.signed_in { format!("{} (signed in)", p.name) } else { p.name.clone() };
+        let label = if p.signed_in {
+            format!("{} (signed in)", p.name)
+        } else {
+            p.name.clone()
+        };
         adw::Choice::new(p.id.clone(), label)
     });
     let providers = ComboRow::new("provider", "Provider", choices)
         .selected(sign_in.provider.clone())
         .enabled(!signing_in && !sign_in.providers.is_empty())
         .on_select(|s: &mut Setup, id, _| s.assistant.sign_in.provider = id);
-    let button = ButtonRow::new("sign-in", if signing_in { "Cancel Sign-In" } else { "Sign In" })
-        .enabled(signing_in || !sign_in.providers.is_empty())
-        .on_activated(|s: &mut Setup, _| start_login(s));
+    let button = ButtonRow::new(
+        "sign-in",
+        if signing_in {
+            "Cancel Sign-In"
+        } else {
+            "Sign In"
+        },
+    )
+    .enabled(signing_in || !sign_in.providers.is_empty())
+    .on_activated(|s: &mut Setup, _| start_login(s));
     let group = PreferencesGroup::new()
         .title("Sign In")
-        .description("Optionally sign in to a model provider now. Your sign-in is kept in your home folder.")
+        .description(
+            "Optionally sign in to a model provider now. Your sign-in is kept in your home folder.",
+        )
         .row(providers)
         .row(button);
     let mut view = vbox::<Setup>(12.0).child(group);
@@ -610,7 +704,11 @@ mod tests {
     use crate::{Services, Step};
 
     fn fake_with(apps: &[&'static str], programs: &[&'static str]) -> Arc<Fake> {
-        Arc::new(Fake { apps: apps.to_vec(), programs: programs.to_vec(), ..Default::default() })
+        Arc::new(Fake {
+            apps: apps.to_vec(),
+            programs: programs.to_vec(),
+            ..Default::default()
+        })
     }
 
     fn assistant_page(fake: &Arc<Fake>) -> Tester<Setup> {
@@ -632,12 +730,19 @@ mod tests {
 
     fn sent(fake: &Fake) -> Vec<serde_json::Value> {
         let lines = fake.sent.lock().unwrap();
-        lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect()
+        lines
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
     }
 
     fn default_agent_written(t: &Tester<Setup>) -> Option<Option<String>> {
         let settings = &t.app().settings;
-        settings.has(DEFAULT_AGENT).then(|| settings.is_set(DEFAULT_AGENT).then(|| settings.string(DEFAULT_AGENT)))
+        settings.has(DEFAULT_AGENT).then(|| {
+            settings
+                .is_set(DEFAULT_AGENT)
+                .then(|| settings.string(DEFAULT_AGENT))
+        })
     }
 
     #[test]
@@ -678,7 +783,10 @@ mod tests {
         t.click("agent-agents");
         assert_eq!(t.app().assistant.chosen, None);
         t.click("software-agents");
-        assert_eq!(*fake.opened.lock().unwrap(), ["appstream://org.tunaos.Agents"]);
+        assert_eq!(
+            *fake.opened.lock().unwrap(),
+            ["appstream://org.tunaos.Agents"]
+        );
         assert!(t.has("agent-claude"));
         assert!(!t.has("agent-gemini"));
         t.click("agent-claude");
@@ -714,22 +822,37 @@ mod tests {
         let fake = fake_with(&[], &["omp"]);
         let mut t = assistant_page(&fake);
         t.click("agent-omp");
-        assert!(sent(&fake).is_empty(), "nothing is written before omp is ready");
+        assert!(
+            sent(&fake).is_empty(),
+            "nothing is written before omp is ready"
+        );
 
         feed(&mut t, r#"{"type":"ready"}"#);
-        assert_eq!(sent(&fake), [serde_json::json!({"id": "gis-1", "type": "get_login_providers"})]);
+        assert_eq!(
+            sent(&fake),
+            [serde_json::json!({"id": "gis-1", "type": "get_login_providers"})]
+        );
 
-        feed(&mut t, r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"anthropic","name":"Anthropic","available":true}]}}"#);
+        feed(
+            &mut t,
+            r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"anthropic","name":"Anthropic","available":true}]}}"#,
+        );
         t.click("sign-in");
         assert_eq!(
             sent(&fake)[1],
             serde_json::json!({"id": "gis-2", "type": "login", "providerId": "anthropic"})
         );
 
-        feed(&mut t, r#"{"type":"extension_ui_request","method":"open_url","url":"https://auth.test/x"}"#);
+        feed(
+            &mut t,
+            r#"{"type":"extension_ui_request","method":"open_url","url":"https://auth.test/x"}"#,
+        );
         assert_eq!(*fake.opened.lock().unwrap(), ["https://auth.test/x"]);
 
-        feed(&mut t, r#"{"type":"extension_ui_request","id":"q1","method":"input","title":"Paste the code"}"#);
+        feed(
+            &mut t,
+            r#"{"type":"extension_ui_request","id":"q1","method":"input","title":"Paste the code"}"#,
+        );
         t.click("prompt-continue");
         assert_eq!(
             sent(&fake)[2],
@@ -737,7 +860,10 @@ mod tests {
         );
 
         feed(&mut t, r#"{"type":"response","id":"gis-2","success":true}"#);
-        assert_eq!(t.app().assistant.sign_in.status.text, "Signed in to Anthropic.");
+        assert_eq!(
+            t.app().assistant.sign_in.status.text,
+            "Signed in to Anthropic."
+        );
         assert_eq!(sent(&fake)[3]["type"], "get_login_providers");
     }
 
@@ -747,17 +873,29 @@ mod tests {
         let mut t = assistant_page(&fake);
         t.click("agent-omp");
         feed(&mut t, r#"{"type":"ready"}"#);
-        feed(&mut t, r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"openai","name":"OpenAI","available":true}]}}"#);
+        feed(
+            &mut t,
+            r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"openai","name":"OpenAI","available":true}]}}"#,
+        );
         t.click("sign-in");
 
-        feed(&mut t, r#"{"type":"extension_ui_request","id":"c1","method":"confirm"}"#);
+        feed(
+            &mut t,
+            r#"{"type":"extension_ui_request","id":"c1","method":"confirm"}"#,
+        );
         assert_eq!(
             sent(&fake)[2],
             serde_json::json!({"id": "c1", "type": "extension_ui_response", "cancelled": true})
         );
 
-        feed(&mut t, r#"{"type":"response","id":"gis-2","success":false,"error":"denied"}"#);
-        assert_eq!(t.app().assistant.sign_in.status.text, "Could not sign in to OpenAI: denied");
+        feed(
+            &mut t,
+            r#"{"type":"response","id":"gis-2","success":false,"error":"denied"}"#,
+        );
+        assert_eq!(
+            t.app().assistant.sign_in.status.text,
+            "Could not sign in to OpenAI: denied"
+        );
     }
 
     #[test]
@@ -767,7 +905,10 @@ mod tests {
         t.click("agent-omp");
         let stale = t.app().assistant.sign_in.generation;
         feed(&mut t, r#"{"type":"ready"}"#);
-        feed(&mut t, r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"openai","name":"OpenAI","available":true}]}}"#);
+        feed(
+            &mut t,
+            r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"openai","name":"OpenAI","available":true}]}}"#,
+        );
         t.click("sign-in");
         t.click("sign-in");
         assert!(t.app().assistant.sign_in.session.is_none());
