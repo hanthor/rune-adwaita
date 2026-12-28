@@ -114,6 +114,8 @@ hand, and Mobile Network only with GNOME Settings' source, as it needs a real mo
 
 Connecting an account hands off to GNOME Settings, as Tuna Settings does. Nothing here was tried against a real goa-daemon or geoclue yet; their D-Bus calls are checked with imitations.
 
+`scripts/compare-setup.sh` opens GNOME Initial Setup 51.1 and Tuna Setup in the same headless sway, run from a podman image, at 980×1300, 2x, and compares 7 pages. A vendor.conf skip list mounted in a user namespace makes GIS show one page at a time, and wtype gets it past its welcome page. Online Accounts and AI Assistant are compared with Ohio's patched GIS in `--existing-user` mode, since stock 51.1 has no such pages.
+
 ## Menus from a panel
 
 Rune can't yet open real popups (`xdg_popup`) from a layer-shell surface, such as a desktop's top

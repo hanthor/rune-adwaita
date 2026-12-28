@@ -1,0 +1,4 @@
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y --setopt=install_weak_deps=False install sway grim wtype && dnf clean all
+# Rootless podman cannot exec a binary with file capabilities, and Fedora gives sway cap_sys_nice.
+RUN setcap -r /usr/bin/sway
