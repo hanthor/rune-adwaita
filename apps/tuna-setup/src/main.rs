@@ -10,6 +10,7 @@ mod done;
 mod header;
 mod items;
 mod keyboard;
+mod omp;
 mod osinfo;
 mod language;
 mod privacy;
