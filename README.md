@@ -135,6 +135,7 @@ menus of a real panel need it. To use it, apply it to a checkout of Rune:
 git apply path/to/rune-layer-popups.patch
 git apply path/to/rune-overlay-a11y.patch
 git apply path/to/rune-popup-blur.patch
+git apply path/to/rune-popup-scroll.patch
 git apply path/to/rune-svg-round.patch
 git apply path/to/rune-touch.patch
 cargo run -p rune --example panel_menu
@@ -143,10 +144,12 @@ cargo run -p rune --example panel_menu
 The second patch tells assistive technology which layer-shell surface has the keyboard. Without
 it, a screen reader says nothing of what is on one. The third one has the compositor blur what is
 behind a menu with a `system_material`, as Rune asks for on layer-shell surfaces already. The fourth
-one keeps circles and rounded corners round when a small SVG, such as a logo, is drawn big.
-The fifth one gives a layer-shell surface a finger's touches as touches, where Rune makes a mouse of
-them: then it can swipe, and rest for a menu. With it a press of the mouse no longer lets go of
-the modifiers that are held.
+one lets a menu's lists scroll as a window's do: a notch of the wheel glides, a touchpad's fling
+coasts on after the fingers lift, and a menu that moves draws at the display's rate, without the
+bar under it drawing too. The fifth one keeps circles and rounded corners round when
+a small SVG, such as a logo, is drawn big. The sixth one gives a layer-shell surface a finger's
+touches as touches, where Rune makes a mouse of them: then it can swipe, and rest for a menu. With
+it a press of the mouse no longer lets go of the modifiers that are held.
 
 `adw::shell::Glass` says which parts of the shell are translucent, and in which colour. Without one
 nothing is.

@@ -1,0 +1,171 @@
+diff --git a/crates/rune/src/popup/host_input_tests.rs b/crates/rune/src/popup/host_input_tests.rs
+--- a/crates/rune/src/popup/host_input_tests.rs
++++ b/crates/rune/src/popup/host_input_tests.rs
+@@ -245,7 +245,7 @@
+ 
+ #[test]
+ fn scroll_wheel_discrete_and_continuous_scrolls_popup_list_without_idle_loop() {
+-    let (mut host, shared) = host_with_mock();
++    let (mut host, shared, clock) = host_with_mock_and_clock();
+     let popup = host
+         .open_with(&PopupSpec::new(sample_placement()), |rect, _| {
+             let mut list = col().w_full();
+@@ -311,13 +311,17 @@
+         },
+     );
+     let _ = host.poll_events();
++    for _ in 0..30 {
++        clock.set(clock.get() + std::time::Duration::from_millis(16));
++        let _ = host.poll_events();
++    }
+     let after_discrete = host
+         .content_scroll_offset_f64(popup.id(), "menu-scroll")
+         .expect("scroll offset")
+         .1;
+     assert!(
+         after_discrete > 0.0,
+-        "discrete wheel scroll down must advance scroll offset immediately, got {after_discrete}"
++        "discrete wheel scroll down must advance scroll offset, got {after_discrete}"
+     );
+ 
+     // Continuous touchpad wheel delta advances further in the same viewport.
+diff --git a/crates/rune/src/popup/popup_tests.rs b/crates/rune/src/popup/popup_tests.rs
+--- a/crates/rune/src/popup/popup_tests.rs
++++ b/crates/rune/src/popup/popup_tests.rs
+@@ -855,3 +855,102 @@
+ 
+ #[path = "host_motion_tests.rs"]
+ mod host_motion_tests;
++
++fn scrolling_popup() -> (PopupHost, Rc<RefCell<MockShared>>, Rc<std::cell::Cell<std::time::Instant>>, PopupId) {
++    use crate::{ScrollSpec, col, el};
++
++    let (mut host, shared, clock) = host_with_mock_and_clock();
++    let popup = host
++        .open_interactive(&PopupSpec::new(sample_placement()), |_| {
++            let rows = (0..60).map(|i| el().key(format!("row-{i}")).size(180.0, 40.0));
++            col().key("list").size(180.0, 120.0).scroll(ScrollSpec::default()).children(rows)
++        })
++        .into_handle()
++        .expect("open_interactive");
++    let id = popup.id();
++    map_popup(&mut host, &shared, id, PopupAnchorRect::new(0.0, 0.0, 180.0, 120.0), 1);
++    shared.borrow_mut().pending_events.push_back(BackendEvent::PointerEnter { id, x: 20.0, y: 20.0 });
++    let _ = host.poll_events();
++    (host, shared, clock, id)
++}
++
++fn wheel(dy: f32, notch: bool, phase: crate::GesturePhase) -> crate::input::host_events::WheelInput {
++    use crate::input::host_events::{CompactOptF32, WheelInput, WheelSourceKind};
++
++    WheelInput {
++        dx: 0.0,
++        dy,
++        ticks: if notch { CompactOptF32::some(dy / 120.0) } else { CompactOptF32::NONE },
++        ticks_x: if notch { CompactOptF32::some(0.0) } else { CompactOptF32::NONE },
++        unrouted_dy: None,
++        page: false,
++        mods: crate::Mods::default(),
++        phase,
++        cancelled: false,
++        precise: !notch,
++        notch,
++        pinch: true,
++        source: if notch { WheelSourceKind::HiResWheel } else { WheelSourceKind::Known },
++    }
++}
++
++fn scrolled_frames(
++    host: &mut PopupHost,
++    clock: &std::cell::Cell<std::time::Instant>,
++    id: PopupId,
++    frames: usize,
++) -> Vec<f64> {
++    (0..frames)
++        .map(|_| {
++            clock.set(clock.get() + std::time::Duration::from_millis(16));
++            let _ = host.poll_events();
++            host.content_scroll_offset_f64(id, "list").expect("list").1
++        })
++        .collect()
++}
++
++#[test]
++fn popup_wheel_notch_glides_over_frames() {
++    let (mut host, shared, clock, id) = scrolling_popup();
++    shared.borrow_mut().pending_events.push_back(BackendEvent::PointerWheel {
++        id,
++        x: 20.0,
++        y: 20.0,
++        wheel: wheel(-120.0, true, crate::GesturePhase::Moved),
++    });
++    let _ = host.poll_events();
++    let offsets = scrolled_frames(&mut host, &clock, id, 30);
++    let end = *offsets.last().unwrap();
++    assert!(end > 0.0, "{offsets:?}");
++    let between = offsets.iter().filter(|&&y| y > 0.0 && y < end).count();
++    assert!(between >= 3, "a notch lands in one frame: {offsets:?}");
++}
++
++#[test]
++fn popup_trackpad_fling_coasts_after_release() {
++    let (mut host, shared, clock, id) = scrolling_popup();
++    let phases = [crate::GesturePhase::Began]
++        .into_iter()
++        .chain([crate::GesturePhase::Moved; 5]);
++    for phase in phases {
++        shared.borrow_mut().pending_events.push_back(BackendEvent::PointerWheel {
++            id,
++            x: 20.0,
++            y: 20.0,
++            wheel: wheel(-30.0, false, phase),
++        });
++        clock.set(clock.get() + std::time::Duration::from_millis(8));
++        let _ = host.poll_events();
++    }
++    shared.borrow_mut().pending_events.push_back(BackendEvent::PointerWheel {
++        id,
++        x: 20.0,
++        y: 20.0,
++        wheel: wheel(0.0, false, crate::GesturePhase::Ended),
++    });
++    let _ = host.poll_events();
++    let released = host.content_scroll_offset_f64(id, "list").expect("list").1;
++    let offsets = scrolled_frames(&mut host, &clock, id, 20);
++    assert!(released > 0.0);
++    assert!(offsets.last().unwrap() - released > 20.0, "no coast after {released}: {offsets:?}");
++}
+diff --git a/crates/rune-shell/src/popup/host/runtime.rs b/crates/rune-shell/src/popup/host/runtime.rs
+--- a/crates/rune-shell/src/popup/host/runtime.rs
++++ b/crates/rune-shell/src/popup/host/runtime.rs
+@@ -70,8 +70,7 @@
+     let mut rt = Runtime::with_text_hosted(state, view, size, Env::new(system_dark, scale), text);
+     rt.set_srgb_blend(srgb_blend);
+     rt.set_renderer_kind(crate::RendererKind::Gpu);
+-    // Apply discrete wheel notches immediately during `poll_events()` without an idle timer.
+-    rt.set_wheel_glide(false);
++    rt.core_mut().set_trackpad_momentum(crate::runtime::NATIVE_TRACKPAD_MOMENTUM);
+     rt.core_mut().transparent = true;
+     #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+     rt.core_mut()
+diff --git a/crates/rune-shell/src/popup/host.rs b/crates/rune-shell/src/popup/host.rs
+--- a/crates/rune-shell/src/popup/host.rs
++++ b/crates/rune-shell/src/popup/host.rs
+@@ -329,8 +329,15 @@
+         {
+             let slot = std::sync::Arc::clone(&parent.shared.core.layer_popup);
+             let overlay = parent.clone();
+-            // A wake alone doesn't poll; an update does, even one that changes nothing.
+-            let wake = Rc::new(move || overlay.update(|_, _| {}));
++            // A wake alone doesn't poll, and an update draws the overlay again, which then waits
++            // for its own frame callback before the popup's next frame: a menu animates at half
++            // the rate. A poll that is due now does neither.
++            let wake = Rc::new(move || {
++                overlay.update_if(|_, tx| {
++                    tx.wake_after(std::time::Duration::ZERO);
++                    false
++                })
++            });
+             self.backend.as_mut().attach_overlay(slot, wake);
+             self.last_observed_wire_serial = self.backend.as_ref().peek_input_serial(None);
+         }
