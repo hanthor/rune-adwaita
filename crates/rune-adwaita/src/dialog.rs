@@ -220,7 +220,10 @@ impl<A: App> Dialog<A> {
             let bar = Box::new(bar).build(b);
             let content = self.content.build(b).w_full();
             let scroll = col().key("dialog-content").w_full().shrink().min_h(0.0);
-            let scroll = scroll.scroll(rune::ScrollSpec::default()).child(content);
+            let scroll = scroll
+                .scroll(rune::ScrollSpec::default())
+                .overscroll_behavior(rune::OverscrollBehavior::None)
+                .child(content);
             col().w_full().shrink().min_h(0.0).child(bar).child(scroll)
         };
         let radius = POPOVER_RADIUS;

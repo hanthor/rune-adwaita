@@ -261,6 +261,10 @@ pub(crate) fn popup<A: App>(
 ) -> El {
     let s = b.style;
     let toggle = key.to_owned();
+    // The scrolling list doesn't widen its popover, so the longest choice has to: about 9
+    // points a letter, with room for the padding and the check mark.
+    let longest = choices.iter().map(|c| c.label.chars().count()).max();
+    let widest = (longest.unwrap_or(0) as f32 * 9.0 + 72.0).clamp(140.0, 360.0);
     let select = Select::new(key)
         .label(label)
         .options(
@@ -275,7 +279,7 @@ pub(crate) fn popup<A: App>(
         .trigger(trigger)
         .placement(Placement::BottomEnd)
         .gap(2.0)
-        .surface(s.popover(col().min_w(140.0).max_h(400.0)))
+        .surface(s.popover(col().min_w(widest).max_h(400.0)))
         .rows_container(col().px(6.0).py(6.0).gap(0.0))
         .render_option(move |o| {
             let check = if o.selected { s.fg } else { Color::TRANSPARENT };
@@ -316,6 +320,7 @@ pub(crate) fn popup<A: App>(
             .min_h(0.0)
             .shrink()
             .scroll(rune::ScrollSpec::default())
+            .overscroll_behavior(rune::OverscrollBehavior::None)
             .child(rows)
     })
 }

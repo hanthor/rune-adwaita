@@ -381,7 +381,8 @@ impl<A: App> Page<A> {
             .grow(1.0)
             .shrink()
             .min_h(0.0)
-            .scroll(rune::ScrollSpec::default());
+            .scroll(rune::ScrollSpec::default())
+            .overscroll_behavior(rune::OverscrollBehavior::None);
         let bottom = self.bottom.map(|w| w.build(b));
         let page = page.child(match self.body {
             Body::Content(content) => scroll.child(content.build(b)),
