@@ -1464,7 +1464,7 @@ impl Painting {
                 } else {
                     16.0
                 };
-                symbolic(&self.string(n, "icon-name"), size, self.color(n, &s))
+                crate::icon::any(&self.string(n, "icon-name"), size, self.color(n, &s))
             }
             "AdwSpinner" | "GtkSpinner" => {
                 let asked =
