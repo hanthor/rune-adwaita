@@ -56,6 +56,17 @@ pub fn tr(message: &str) -> String {
     found.to_str().unwrap_or(message).to_owned()
 }
 
+/// [`tr`] for a message the catalog files under a context.
+pub fn trc(context: &str, message: &str) -> String {
+    let id = format!("{context}\u{4}{message}");
+    let found = tr(&id);
+    if found == id {
+        message.to_owned()
+    } else {
+        found
+    }
+}
+
 /// [`tr`] for a message with one `%s`.
 pub fn trf(message: &str, argument: &str) -> String {
     tr(message).replacen("%s", argument, 1)
@@ -70,6 +81,11 @@ mod tests {
         assert!(!use_language("xx_XX.UTF-8"));
         assert_eq!(tr("_Next"), "_Next");
         assert_eq!(tr(""), "");
+    }
+
+    #[test]
+    fn a_context_is_not_shown() {
+        assert_eq!(trc("Wireless access point", "Other…"), "Other…");
     }
 
     #[test]
