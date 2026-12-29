@@ -368,7 +368,11 @@ mod tests {
             connected: Mutex::new(Some(Vec::new())),
             ..Default::default()
         });
-        t.click("skip");
+        t.click("setup_skip");
         assert!(fake.added.lock().unwrap().is_empty());
     }
+}
+
+pub fn signal(_: &mut Setup, _: &adw::ui::Signal, _: &mut adw::Event<'_>) -> bool {
+    false
 }

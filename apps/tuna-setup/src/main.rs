@@ -7,6 +7,7 @@ mod accounts;
 mod assistant;
 mod dbus;
 mod done;
+mod gis;
 mod greeting;
 mod header;
 mod items;
@@ -21,6 +22,7 @@ mod timezone;
 use std::sync::Arc;
 
 use adw::prelude::*;
+use adw::ui::{Signal, Ui, UiApp};
 
 pub use items::Item;
 
@@ -122,6 +124,7 @@ impl Services {
 }
 
 pub struct Setup {
+    pub ui: Ui,
     pub settings: Settings,
     pub services: Services,
     handle: Option<Handle<Setup>>,
@@ -133,11 +136,13 @@ pub struct Setup {
     pub accounts: accounts::State,
     pub assistant: assistant::State,
     finished: bool,
+    config_home: std::path::PathBuf,
 }
 
 impl Setup {
     fn new(settings: Settings, services: Services, handle: Option<Handle<Setup>>) -> Self {
-        Self {
+        let mut setup = Self {
+            ui: gis::load().painter("CcTimezoneMap", timezone::paint_map),
             settings,
             services,
             handle,
@@ -149,7 +154,11 @@ impl Setup {
             accounts: Default::default(),
             assistant: Default::default(),
             finished: false,
-        }
+            config_home: stamps::config_home(),
+        };
+        done::wire(&mut setup.ui);
+        setup.show_step();
+        setup
     }
 
     pub fn step(&self) -> Step {
@@ -185,7 +194,28 @@ impl Setup {
 
     fn go(&mut self, step: Step, ev: &mut Event<'_>) {
         self.step = step;
+        self.show_step();
         self.enter(ev);
+    }
+
+    fn open(&mut self, step: Step) {
+        self.step = step;
+        self.show_step();
+    }
+
+    fn show_step(&mut self) {
+        let step = self.step;
+        self.ui.set("setup_pages", "visible-child-name", step.id());
+        self.ui.set("setup_title", "label", step.title());
+        self.ui.set("setup_back", "visible", step.previous().is_some() && step != Step::Done);
+        self.ui.set("setup_skip", "visible", step != Step::Done);
+        self.ui.set("setup_forward", "visible", step != Step::Done);
+        self.refresh_forward();
+    }
+
+    pub fn refresh_forward(&mut self) {
+        let can = self.can_continue();
+        self.ui.set("setup_forward", "sensitive", can);
     }
 
     fn enter(&mut self, ev: &mut Event<'_>) {
@@ -232,7 +262,7 @@ impl Setup {
     }
 
     pub fn finish(&mut self, ev: &mut Event<'_>) {
-        stamps::write_all();
+        stamps::write_all_in(&self.config_home);
         self.finished = true;
         ev.close();
     }
@@ -246,47 +276,44 @@ impl Setup {
             _ => true,
         }
     }
+}
 
-    fn body(&self) -> Container<Setup> {
-        match self.step {
-            Step::Welcome => language::view(self),
-            Step::Keyboard => keyboard::view(self),
-            Step::Privacy => privacy::view(self),
-            Step::Timezone => timezone::view(self),
-            Step::Accounts => accounts::view(self),
-            Step::Assistant => assistant::view(self),
-            Step::Done => done::view(self),
+impl UiApp for Setup {
+    fn ui(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+
+    fn signal(&mut self, signal: &Signal, ev: &mut Event<'_>) {
+        match signal.handler.as_str() {
+            "next" => self.advance(true, ev),
+            "skip" => self.advance(false, ev),
+            "previous" => self.back(ev),
+            _ => {
+                let handled = match self.step {
+                    Step::Welcome => language::signal(self, signal, ev),
+                    Step::Keyboard => keyboard::signal(self, signal, ev),
+                    Step::Privacy => privacy::signal(self, signal, ev),
+                    Step::Timezone => timezone::signal(self, signal, ev),
+                    Step::Accounts => accounts::signal(self, signal, ev),
+                    Step::Assistant => assistant::signal(self, signal, ev),
+                    Step::Done => done::signal(self, signal, ev),
+                };
+                if handled {
+                    self.refresh_forward();
+                }
+            }
         }
     }
 }
 
 impl App for Setup {
     fn view(&self, _: &ViewCx) -> Window<Self> {
-        let step = self.step;
-        let mut page = Page::content(step.title(), self.body()).without_window_buttons();
-        if step.previous().is_some() && step != Step::Done {
-            page = page.header_start(
-                Button::new("back", "Previous").on_press(|s: &mut Setup, ev| s.back(ev)),
-            );
-        }
-        if step != Step::Done {
-            page = page
-                .header_end(
-                    Button::new("skip", "Skip").on_press(|s: &mut Setup, ev| s.advance(false, ev)),
-                )
-                .header_end(
-                    Button::new("next", "Next")
-                        .style(ButtonStyle::Suggested)
-                        .enabled(self.can_continue())
-                        .on_press(|s: &mut Setup, ev| s.advance(true, ev)),
-                );
-        }
-        Window::new(page)
+        self.ui.window("window")
     }
 
     fn closing(&mut self) {
         if !self.finished {
-            stamps::write_all();
+            stamps::write_all_in(&self.config_home);
         }
     }
 }
@@ -300,9 +327,8 @@ fn main() {
         .size(800.0, 600.0)
         .run(move |handle| {
             adw::icon::add(ICONS.iter().copied());
-            let mut setup =
-                Setup::new(Settings::system(), Services::system(), Some(handle.clone()));
-            setup.step = first.unwrap_or(Step::Welcome);
+            let mut setup = Setup::new(Settings::system(), Services::system(), Some(handle.clone()));
+            setup.open(first.unwrap_or(Step::Welcome));
             handle.update(Setup::enter);
             setup
         });
@@ -318,15 +344,18 @@ mod tests {
 
     pub fn start(step: Step) -> Tester<Setup> {
         let mut setup = Setup::new(Settings::memory(), Services::fake(), None);
-        setup.step = step;
-        Tester::new(setup, (800.0, 700.0))
+        setup.config_home = std::env::temp_dir().join(format!("tuna-setup-test-{}", std::process::id()));
+        setup.open(step);
+        let mut t = Tester::new(setup, (800.0, 700.0));
+        t.act(|s, ev| s.enter(ev));
+        t
     }
 
     #[test]
     fn every_page_but_the_last_is_skippable() {
         for step in Step::ALL {
             let t = start(step);
-            assert_eq!(t.has("skip"), step != Step::Done, "{}", step.id());
+            assert_eq!(t.has("setup_skip"), step != Step::Done, "{}", step.id());
         }
     }
 
@@ -334,8 +363,8 @@ mod tests {
     fn next_walks_the_pages_in_order() {
         let mut t = start(Step::Welcome);
         let mut seen = vec![t.app().step()];
-        while t.has("next") {
-            t.click("next");
+        while t.has("setup_forward") {
+            t.click("setup_forward");
             seen.push(t.app().step());
         }
         assert_eq!(seen, Step::ALL);
@@ -343,8 +372,8 @@ mod tests {
 
     #[test]
     fn the_last_page_cannot_go_back() {
-        assert!(!start(Step::Done).has("back"));
-        assert!(!start(Step::Welcome).has("back"));
-        assert!(start(Step::Keyboard).has("back"));
+        assert!(!start(Step::Done).has("setup_back"));
+        assert!(!start(Step::Welcome).has("setup_back"));
+        assert!(start(Step::Keyboard).has("setup_back"));
     }
 }

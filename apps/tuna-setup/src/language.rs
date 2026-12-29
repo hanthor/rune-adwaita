@@ -305,7 +305,7 @@ mod tests {
         t.act(enter);
         t.click("language-de_DE.UTF-8");
         assert_eq!(t.app().language.selected(), "de_DE.UTF-8");
-        t.click("next");
+        t.click("setup_forward");
         assert_eq!(t.app().step(), Step::Keyboard);
     }
 
@@ -314,7 +314,7 @@ mod tests {
         let mut t = start(Step::Welcome);
         t.act(enter);
         t.click("language-de_DE.UTF-8");
-        t.click("skip");
+        t.click("setup_skip");
         assert_eq!(t.app().language.current, "en_US.UTF-8");
     }
 
@@ -338,4 +338,8 @@ mod tests {
             ["en_US.utf8", "fr_FR.UTF-8"]
         );
     }
+}
+
+pub fn signal(_: &mut Setup, _: &adw::ui::Signal, _: &mut adw::Event<'_>) -> bool {
+    false
 }

@@ -518,7 +518,7 @@ mod tests {
         t.click("timezone-search-entry");
         t.type_text("tokyo");
         t.click("zone-Asia/Tokyo");
-        t.click("next");
+        t.click("setup_forward");
         assert_eq!(*backend.set.lock().unwrap(), ["Asia/Tokyo"]);
     }
 
@@ -528,7 +528,7 @@ mod tests {
         t.click("timezone-search-entry");
         t.type_text("tokyo");
         t.click("zone-Asia/Tokyo");
-        t.click("skip");
+        t.click("setup_skip");
         assert!(backend.set.lock().unwrap().is_empty());
     }
 
@@ -536,7 +536,7 @@ mod tests {
     fn the_found_location_fills_in_the_nearest_zone() {
         let (mut t, backend) = open(Some((48.9, 2.3)));
         assert_eq!(t.app().timezone.selected.as_deref(), Some("Europe/Berlin"));
-        t.click("next");
+        t.click("setup_forward");
         assert_eq!(*backend.set.lock().unwrap(), ["Europe/Berlin"]);
     }
 
@@ -580,4 +580,12 @@ mod tests {
         assert!(y > MAP_HEIGHT * 0.5 && y < MAP_HEIGHT);
         assert!(map_point(60.0, 10.0).1 < map_point(-30.0, 10.0).1);
     }
+}
+
+pub fn signal(_: &mut Setup, _: &adw::ui::Signal, _: &mut adw::Event<'_>) -> bool {
+    false
+}
+
+pub fn paint_map(_: &adw::ui::Painted<'_>) -> adw::rune::El {
+    adw::rune::el()
 }

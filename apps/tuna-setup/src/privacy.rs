@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use adw::prelude::*;
+use adw::ui::Signal;
 
 use crate::Setup;
 use crate::dbus::{self, Side};
-use crate::header::page_header;
 
 const LOCATION: Key = Key {
     schema: "org.gnome.system.location",
@@ -57,83 +57,53 @@ pub fn fake() -> Arc<dyn Backend> {
     Arc::new(Fake)
 }
 
+#[derive(Default)]
 pub struct State {
-    location: bool,
-    reporting: bool,
-    reporting_available: bool,
-    os_name: String,
+    shown: bool,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            location: true,
-            reporting: true,
-            reporting_available: false,
-            os_name: String::new(),
-        }
-    }
-}
+const LOCATION_SWITCH: &str = "privacy/location_switch";
+const REPORTING_SWITCH: &str = "privacy/reporting_switch";
 
 pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
+    if !app.privacy.shown {
+        app.privacy.shown = true;
+        app.ui.set(LOCATION_SWITCH, "active", true);
+        app.ui.set(REPORTING_SWITCH, "active", true);
+        app.ui.set(
+            "privacy/location_privacy_label",
+            "label",
+            "Allows apps to determine your geographical location.",
+        );
+    }
     let backend = app.services.privacy.clone();
     app.background(
         ev,
         move || (backend.problem_reporting_available(), backend.os_name()),
-        |s, (available, name), _| {
-            s.privacy.reporting_available = available;
-            s.privacy.os_name = name;
-        },
+        |s, (available, name), _| show_reporting(s, available && !name.is_empty(), &name),
+    );
+}
+
+fn show_reporting(app: &mut Setup, available: bool, os_name: &str) {
+    app.ui.set("privacy/reporting_group", "visible", available);
+    app.ui.set(
+        "privacy/reporting_label",
+        "label",
+        format!(
+            "Sends technical reports that do not contain personal information. Data is collected by {os_name}."
+        ),
     );
 }
 
 pub fn apply(app: &mut Setup) {
-    let state = &app.privacy;
-    app.settings.set_bool(LOCATION, state.location);
-    let reporting = state.reporting_available && state.reporting;
+    let reporting_shown = app.ui.bool("privacy/reporting_group", "visible");
+    let reporting = reporting_shown && app.ui.bool(REPORTING_SWITCH, "active");
+    app.settings.set_bool(LOCATION, app.ui.bool(LOCATION_SWITCH, "active"));
     app.settings.set_bool(REPORTING, reporting);
 }
 
-pub fn view(app: &Setup) -> Container<Setup> {
-    let state = &app.privacy;
-    let caption = |text: String| Label::new(text).style(LabelStyle::Caption);
-    let location = PreferencesGroup::new().row(
-        SwitchRow::new("location", "Location Services")
-            .active(state.location)
-            .on_toggle(|s: &mut Setup, on, _| s.privacy.location = on),
-    );
-    let mut page = vbox::<Setup>(12.0)
-        .margin(12.0, 24.0)
-        .child(page_header(
-            "preferences-system-privacy-symbolic",
-            "Privacy",
-            "",
-        ))
-        .child(location)
-        .child(caption(
-            "Allows apps to determine your geographical location.".into(),
-        ));
-    if state.reporting_available {
-        let reporting = PreferencesGroup::new().row(
-            SwitchRow::new("reporting", "Automatic Problem Reporting")
-                .active(state.reporting)
-                .on_toggle(|s: &mut Setup, on, _| s.privacy.reporting = on),
-        );
-        let who = if state.os_name.is_empty() {
-            String::new()
-        } else {
-            format!(" Data is collected by {}.", state.os_name)
-        };
-        page = page.child(reporting).child(caption(format!(
-            "Sends technical reports that do not contain personal information.{who}"
-        )));
-    }
-    let footer = Label::new("Privacy controls can be changed at any time from the Settings app.")
-        .dimmed()
-        .centered();
-    vbox::<Setup>(0.0)
-        .child(Clamp::new(page).max_width(420.0))
-        .child(footer)
+pub fn signal(_: &mut Setup, _: &Signal, _: &mut adw::Event<'_>) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -146,12 +116,12 @@ mod tests {
     fn next_writes_both_switches_and_skip_writes_none() {
         let mut t = start(Step::Privacy);
         t.act(enter);
-        t.click("location");
+        t.click("location_switch");
         let settings = t.app().settings.clone();
         if !settings.has(LOCATION) {
             return println!("not checked: the settings aren't installed");
         }
-        t.click("next");
+        t.click("setup_forward");
         assert!(!settings.bool(LOCATION));
         assert!(settings.bool(REPORTING));
     }
@@ -160,10 +130,10 @@ mod tests {
     fn skipping_leaves_the_settings_alone() {
         let mut t = start(Step::Privacy);
         t.act(enter);
-        t.click("location");
+        t.click("location_switch");
         let settings = t.app().settings.clone();
         let before = settings.bool(LOCATION);
-        t.click("skip");
+        t.click("setup_skip");
         assert_eq!(settings.bool(LOCATION), before);
     }
 }

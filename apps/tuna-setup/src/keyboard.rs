@@ -245,7 +245,7 @@ mod tests {
         let mut t = start(Step::Welcome);
         t.act(crate::language::enter);
         t.click("language-de_DE.UTF-8");
-        t.click("next");
+        t.click("setup_forward");
         t
     }
 
@@ -265,12 +265,12 @@ mod tests {
             return println!("not checked: the settings aren't installed");
         }
         let before = settings.pairs(SOURCES);
-        t.click("skip");
+        t.click("setup_skip");
         assert_eq!(settings.pairs(SOURCES), before);
 
         let mut t = after_choosing_german();
         t.click("keyboard-xkb:fr");
-        t.click("next");
+        t.click("setup_forward");
         let settings = t.app().settings.clone();
         assert_eq!(
             settings.pairs(SOURCES),
@@ -321,4 +321,8 @@ mod tests {
         let names: Vec<_> = all.keys().map(|(k, id)| format!("{k}:{id}")).collect();
         assert_eq!(names, ["ibus:libpinyin", "xkb:de", "xkb:de+nodeadkeys"]);
     }
+}
+
+pub fn signal(_: &mut Setup, _: &adw::ui::Signal, _: &mut adw::Event<'_>) -> bool {
+    false
 }

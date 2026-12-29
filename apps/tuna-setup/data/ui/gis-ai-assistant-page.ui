@@ -1,0 +1,110 @@
+<?xml version="1.0"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <template class="GisAiAssistantPage" parent="GisPage">
+
+    <child>
+      <object class="AdwPreferencesPage">
+
+        <child>
+          <object class="AdwPreferencesGroup">
+            <property name="accessible-role">group</property>
+            <child>
+              <object class="GisPageHeader" id="header">
+                <property name="margin_top">24</property>
+                <property name="title" translatable="yes">AI Assistant</property>
+                <property name="subtitle" translatable="yes">Choose an assistant to help with tasks on this computer. Agent features stay off unless you choose one.</property>
+                <property name="icon_name">chat-message-new-symbolic</property>
+                <property name="show_icon" bind-source="GisAiAssistantPage" bind-property="small-screen" bind-flags="invert-boolean|sync-create"/>
+              </object>
+            </child>
+          </object>
+        </child>
+
+        <child>
+          <object class="AdwPreferencesGroup" id="apps_group">
+            <property name="title" translatable="yes">Assistant</property>
+          </object>
+        </child>
+
+        <child>
+          <object class="AdwPreferencesGroup" id="cli_group">
+            <property name="title" translatable="yes">Command-Line Agents</property>
+            <property name="description" translatable="yes">Found on this computer. They open in a terminal.</property>
+            <property name="visible">False</property>
+          </object>
+        </child>
+
+        <child>
+          <object class="AdwPreferencesGroup" id="signin_group">
+            <property name="title" translatable="yes">Sign In</property>
+            <property name="description" translatable="yes">Optionally sign in to a model provider now. Your sign-in is kept in your home folder.</property>
+            <property name="visible">False</property>
+            <child>
+              <object class="AdwComboRow" id="provider_row">
+                <property name="title" translatable="yes">_Provider</property>
+                <property name="use-underline">True</property>
+                <property name="sensitive">False</property>
+              </object>
+            </child>
+            <child>
+              <object class="AdwButtonRow" id="sign_in_row">
+                <property name="title" translatable="yes">_Sign In</property>
+                <property name="use-underline">True</property>
+                <property name="sensitive">False</property>
+                <signal name="activated" handler="sign_in_row_activated_cb" object="GisAiAssistantPage" swapped="yes"/>
+              </object>
+            </child>
+            <child>
+              <object class="GtkBox">
+                <property name="margin-top">12</property>
+                <property name="spacing">6</property>
+                <child>
+                  <object class="AdwSpinner" id="signin_spinner">
+                    <property name="visible">False</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkLabel" id="signin_status_label">
+                    <property name="hexpand">True</property>
+                    <property name="wrap">True</property>
+                    <property name="wrap-mode">word-char</property>
+                    <property name="xalign">0.0</property>
+                    <property name="selectable">True</property>
+                    <accessibility>
+                      <property name="label" translatable="yes">Sign-in status</property>
+                    </accessibility>
+                    <style>
+                      <class name="caption"/>
+                    </style>
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </child>
+
+        <child>
+          <object class="AdwPreferencesGroup">
+            <child>
+              <object class="GtkLabel" id="footer_label">
+                <property name="valign">end</property>
+                <property name="vexpand">True</property>
+                <property name="label" translatable="yes">Apps that are not installed can be installed later from Software. Nothing is installed now.</property>
+                <property name="xalign">0.5</property>
+                <property name="justify">center</property>
+                <property name="wrap">True</property>
+                <property name="margin_bottom">18</property>
+                <style>
+                  <class name="dim-label"/>
+                </style>
+              </object>
+            </child>
+          </object>
+        </child>
+
+      </object>
+    </child>
+
+  </template>
+</interface>

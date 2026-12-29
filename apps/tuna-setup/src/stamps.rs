@@ -3,7 +3,7 @@ use std::path::PathBuf;
 pub const DONE: &str = "gnome-initial-setup-done";
 pub const AI_DONE: &str = "gnome-initial-setup-ai-assistant-done";
 
-fn config_home() -> PathBuf {
+pub fn config_home() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -11,11 +11,7 @@ fn config_home() -> PathBuf {
         .unwrap_or_default()
 }
 
-pub fn write_all() {
-    write_all_in(&config_home());
-}
-
-fn write_all_in(folder: &std::path::Path) {
+pub fn write_all_in(folder: &std::path::Path) {
     let _ = std::fs::create_dir_all(folder);
     for name in [DONE, AI_DONE] {
         if let Err(e) = std::fs::write(folder.join(name), "yes") {

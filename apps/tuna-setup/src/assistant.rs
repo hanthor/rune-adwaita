@@ -749,7 +749,7 @@ mod tests {
     fn none_is_the_default_and_next_writes_nothing() {
         let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &[]));
         assert_eq!(t.app().assistant.chosen, None);
-        t.click("next");
+        t.click("setup_forward");
         assert_eq!(t.app().step(), Step::Done);
         if let Some(written) = default_agent_written(&t) {
             assert_eq!(written, None);
@@ -760,7 +760,7 @@ mod tests {
     fn choosing_agents_then_next_writes_the_default_agent() {
         let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &[]));
         t.click("agent-agents");
-        t.click("next");
+        t.click("setup_forward");
         if let Some(written) = default_agent_written(&t) {
             assert_eq!(written.as_deref(), Some("agents"));
         }
@@ -770,7 +770,7 @@ mod tests {
     fn skipping_writes_nothing() {
         let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &[]));
         t.click("agent-agents");
-        t.click("skip");
+        t.click("setup_skip");
         if let Some(written) = default_agent_written(&t) {
             assert_eq!(written, None);
         }
@@ -917,4 +917,8 @@ mod tests {
         t.act(|s, ev| received(s, stale, None, ev));
         assert_eq!(t.app().assistant.sign_in.status.text, "Sign-in cancelled.");
     }
+}
+
+pub fn signal(_: &mut Setup, _: &adw::ui::Signal, _: &mut adw::Event<'_>) -> bool {
+    false
 }

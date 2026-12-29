@@ -1,0 +1,85 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ApplicationWindow window {
+  default-width: 800;
+  default-height: 600;
+
+  content: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      title-widget: Label setup_title {
+        styles [
+          "heading",
+        ]
+      };
+
+      [start]
+      Button setup_back {
+        label: _("_Previous");
+        use-underline: true;
+        clicked => $previous();
+      }
+
+      [end]
+      Button setup_forward {
+        label: _("_Next");
+        use-underline: true;
+        clicked => $next();
+
+        styles [
+          "suggested-action",
+        ]
+      }
+
+      [end]
+      Button setup_skip {
+        label: _("_Skip");
+        use-underline: true;
+        clicked => $skip();
+      }
+    }
+
+    content: Stack setup_pages {
+      transition-type: slide_left_right;
+
+      StackPage {
+        name: "welcome";
+        child: $GisLanguagePage welcome {};
+      }
+
+      StackPage {
+        name: "keyboard";
+        child: $GisKeyboardPage keyboard {};
+      }
+
+      StackPage {
+        name: "privacy";
+        child: $GisPrivacyPage privacy {};
+      }
+
+      StackPage {
+        name: "timezone";
+        child: $GisTimezonePage timezone {};
+      }
+
+      StackPage {
+        name: "accounts";
+        child: $GisOnlineAccountsPage accounts {};
+      }
+
+      StackPage {
+        name: "assistant";
+        child: $GisAiAssistantPage assistant {};
+      }
+
+      StackPage {
+        name: "done";
+        child: $GisSummaryPage done {};
+      }
+    };
+  };
+}
