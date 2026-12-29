@@ -18,7 +18,8 @@ pub fn page_header(icon: &str, title: &str, subtitle: &str) -> Container<Setup> 
 }
 
 pub fn welcome_header(greeting: &str) -> Container<Setup> {
-    let heading = vbox::<Setup>(6.0).child(Label::new(greeting).style(LabelStyle::Title1).centered());
+    let heading =
+        vbox::<Setup>(6.0).child(Label::new(greeting).style(LabelStyle::Title1).centered());
     let header = vbox::<Setup>(18.0).centered();
     match osinfo::logo() {
         Some(_) => header.child(Logo),
@@ -35,7 +36,8 @@ fn raster_logo() -> Option<Pixels> {
         loaded
             .get_or_insert_with(|| {
                 let bytes = std::fs::read(osinfo::logo()?).ok()?;
-                let (w, h, rgba) = svg_rgba_with_options(&bytes, &SvgRasterOptions::new(256)).ok()?;
+                let (w, h, rgba) =
+                    svg_rgba_with_options(&bytes, &SvgRasterOptions::new(256)).ok()?;
                 Some(Pixels::from_rgba(w, h, rgba))
             })
             .clone()

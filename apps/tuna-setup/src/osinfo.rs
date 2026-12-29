@@ -27,7 +27,11 @@ fn name_in(text: &str) -> Option<String> {
 
 fn data_dirs() -> Vec<PathBuf> {
     let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let dirs = if dirs.is_empty() { "/usr/local/share:/usr/share".into() } else { dirs };
+    let dirs = if dirs.is_empty() {
+        "/usr/local/share:/usr/share".into()
+    } else {
+        dirs
+    };
     std::env::split_paths(&dirs).collect()
 }
 

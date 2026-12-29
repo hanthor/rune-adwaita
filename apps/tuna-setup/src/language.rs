@@ -4,8 +4,8 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gio::glib::prelude::ToVariant;
 
-use crate::greeting;
 use crate::dbus::{self, Call, Side};
+use crate::greeting;
 use crate::header::welcome_header;
 use crate::items::matching;
 use crate::{Item, Setup};
@@ -111,7 +111,13 @@ fn in_parallel(locales: &[&str]) -> Vec<Item> {
     std::thread::scope(|scope| {
         let jobs: Vec<_> = locales
             .chunks(size)
-            .map(|part| scope.spawn(|| part.iter().map(|l| installed_language(l)).collect::<Vec<_>>()))
+            .map(|part| {
+                scope.spawn(|| {
+                    part.iter()
+                        .map(|l| installed_language(l))
+                        .collect::<Vec<_>>()
+                })
+            })
             .collect();
         jobs.into_iter()
             .flat_map(|job| job.join().unwrap_or_default())
@@ -144,7 +150,13 @@ impl Backend for System {
         let listing = run("locale", &["-a"], None).unwrap_or_default();
         let locales: Vec<&str> = unicode_locales(&listing).collect();
         let mut found = in_parallel(&locales);
-        found.sort_by_key(|i| (!is_common(&i.id), i.title.to_lowercase(), i.subtitle.clone()));
+        found.sort_by_key(|i| {
+            (
+                !is_common(&i.id),
+                i.title.to_lowercase(),
+                i.subtitle.clone(),
+            )
+        });
         found.dedup();
         found
     }
