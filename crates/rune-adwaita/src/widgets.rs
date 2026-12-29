@@ -1,9 +1,14 @@
 //! Widgets for free-form layouts, outside groups of rows.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use rune::{
-    Align, Color, El, HasPopup, Icon, LoopSpec, Side, col, el, icon, row, text, text_input,
+    Align, Color, El, HasPopup, Icon, LoopSpec, Pixels, Side, SurfaceFit, col, el, icon, row, text,
+    text_input,
 };
 
 use crate::app::{Action, App, Build, Callback, Event, Shell};
@@ -320,6 +325,7 @@ const AVATARS: [(u32, u32, u32); 14] = [
 pub struct Avatar {
     size: f32,
     name: String,
+    image: Option<PathBuf>,
 }
 
 impl Avatar {
@@ -328,7 +334,39 @@ impl Avatar {
         Self {
             size,
             name: name.into(),
+            image: None,
         }
+    }
+
+    /// Shows the picture in a file instead of the initials, when it can be read
+    /// (`custom-image`).
+    pub fn image(mut self, file: impl Into<PathBuf>) -> Self {
+        self.image = Some(file.into());
+        self
+    }
+
+    /// The picture in a file. It is read again when the file changes.
+    fn photo(file: &Path, size: f32) -> Option<Pixels> {
+        type Known = HashMap<(PathBuf, u32), (SystemTime, Option<Pixels>)>;
+        thread_local!(static KNOWN: RefCell<Known> = RefCell::default());
+        let changed = std::fs::metadata(file).ok()?.modified().ok()?;
+        let px = size as u32 * 2;
+        let read = || {
+            let bytes = std::fs::read(file).ok()?;
+            let rgba = rune::raster_rgba_cover(&bytes, px, Default::default()).ok()?;
+            Some(Pixels::from_rgba(px, px, rgba))
+        };
+        KNOWN.with_borrow_mut(|known| {
+            let key = (file.to_owned(), px);
+            match known.get(&key) {
+                Some((when, picture)) if *when == changed => picture.clone(),
+                _ => {
+                    let picture = read();
+                    known.insert(key, (changed, picture.clone()));
+                    picture
+                }
+            }
+        })
     }
 
     /// `g_str_hash`, so a name gets the colour it has in GTK apps.
@@ -351,6 +389,16 @@ impl Avatar {
 
 impl<A: App> Widget<A> for Avatar {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        let photo = self.image.as_deref();
+        if let Some(photo) = photo.and_then(|file| Self::photo(file, self.size)) {
+            return el()
+                .size(self.size, self.size)
+                .min_w(self.size)
+                .min_h(self.size)
+                .radius(self.size / 2.0)
+                .pixels_fit(&photo, SurfaceFit::Fill)
+                .a11y_hidden();
+        }
         let (fg, top, bottom) = Self::color(&self.name);
         let e = row()
             .size(self.size, self.size)
@@ -686,7 +734,9 @@ pub struct Entry<A> {
     text: String,
     placeholder: String,
     icon: Option<String>,
+    end_icon: Option<(String, String)>,
     secret: bool,
+    error: bool,
     enabled: bool,
     on_change: Option<Callback<A, String>>,
     on_apply: Callback<A, String>,
@@ -702,7 +752,9 @@ impl<A: App> Entry<A> {
             text: text.into(),
             placeholder: String::new(),
             icon: None,
+            end_icon: None,
             secret: false,
+            error: false,
             enabled: true,
             on_change: None,
             on_apply: Rc::new(|_, _, _| {}),
@@ -719,6 +771,18 @@ impl<A: App> Entry<A> {
     /// A symbolic icon before the text.
     pub fn icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    /// A symbolic icon after the text, with a tooltip, such as a warning about it.
+    pub fn end_icon(mut self, icon: impl Into<String>, tooltip: impl Into<String>) -> Self {
+        self.end_icon = Some((icon.into(), tooltip.into()));
+        self
+    }
+
+    /// Shows that what is typed is wrong (the `error` style class).
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
         self
     }
 
@@ -765,7 +829,13 @@ impl<A: App> Widget<A> for Entry<A> {
                 self.on_change,
                 move |app, t, ev| f(app, t, ev),
                 self.on_activate,
+                None,
             );
+            let field = if self.error {
+                field.color(s.destructive)
+            } else {
+                field
+            };
             field
                 .label(self.label)
                 .placeholder(self.placeholder, s.dimmed())
@@ -783,7 +853,15 @@ impl<A: App> Widget<A> for Entry<A> {
         if let Some(icon) = &self.icon {
             e = e.child(symbolic(icon, 16.0, s.dimmed()));
         }
-        let e = e.child(field.grow(1.0).shrink().min_w(0.0));
+        let mut e = e.child(field.grow(1.0).shrink().min_w(0.0));
+        if let Some((icon, tooltip)) = self.end_icon {
+            let icon = symbolic(&icon, 16.0, s.fg);
+            e = e.child(if tooltip.is_empty() {
+                icon
+            } else {
+                row().label(tooltip.clone()).help(tooltip).child(icon)
+            });
+        }
         let e = s.field_ring(e, &format!("{}-entry", self.key));
         if self.enabled { e } else { e.opacity(0.5) }
     }
@@ -1602,6 +1680,7 @@ impl<A: App> Widget<A> for SpinButton<A> {
                         typed(app, i64::from(to.clamp(low, high)), ev);
                     }
                 },
+                None,
                 None,
             )
             .label(self.label.clone())

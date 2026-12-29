@@ -127,9 +127,10 @@ impl Setup {
     ) -> Self {
         let step = pages.first().copied().unwrap_or(Step::Done);
         let mut setup = Self {
-            ui: gis::load()
+            ui: account::style(gis::load())
                 .painter("CcTimezoneMap", timezone::paint_map)
-                .painter("GisBubbleWidget", timezone::paint_bubble),
+                .painter("GisBubbleWidget", timezone::paint_bubble)
+                .painter("GtkLevelBar", password::paint_strength),
             settings,
             services,
             handle,
@@ -350,11 +351,13 @@ impl Setup {
         if self.applying || !self.complete() {
             return;
         }
-        if !self.apply(ev) {
-            self.applying = true;
-            return self.refresh();
+        // Set first: what goes on later may be done before `apply` returns.
+        self.applying = true;
+        if self.apply(ev) {
+            self.apply_done(ev, true);
+        } else {
+            self.refresh();
         }
-        self.leave_forward(ev);
     }
 
     fn skip(&mut self, ev: &mut Event<'_>) {

@@ -11,3 +11,5 @@ adw = { package = "rune-adwaita", path = "../../crates/rune-adwaita" }
 gio = "0.21"
 roxmltree = "0.21"
 serde_json = "1"
+# The version Tuna Settings hashes passwords with.
+sha-crypt = "0.5"

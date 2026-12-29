@@ -32,7 +32,6 @@ pub fn use_language(locale: &str) -> bool {
         if new.is_null() {
             return false;
         }
-        bind_textdomain_codeset(DOMAIN.as_ptr(), c"UTF-8".as_ptr());
         uselocale(new);
         let old = CHOSEN.replace(new);
         if !old.is_null() {
@@ -44,6 +43,18 @@ pub fn use_language(locale: &str) -> bool {
 
 /// `message` in the chosen language, or as it is where the catalog doesn't have it.
 pub fn tr(message: &str) -> String {
+    tr_from(DOMAIN, message)
+}
+
+/// [`tr`] for a message the catalog files under a context, as `C_` does.
+pub fn trc(context: &str, message: &str) -> String {
+    let id = format!("{context}\u{4}{message}");
+    let found = tr(&id);
+    if found == id { message.into() } else { found }
+}
+
+/// [`tr`] from another program's catalog.
+pub fn tr_from(domain: &CStr, message: &str) -> String {
     let Ok(id) = CString::new(message) else {
         return message.to_owned();
     };
@@ -51,8 +62,11 @@ pub fn tr(message: &str) -> String {
         // The catalog's header is filed under the empty message.
         return String::new();
     }
-    // SAFETY: both strings end in NUL, and the answer is copied before anything else runs.
-    let found = unsafe { CStr::from_ptr(dgettext(DOMAIN.as_ptr(), id.as_ptr())) };
+    // SAFETY: the strings end in NUL, and the answer is copied before anything else runs.
+    let found = unsafe {
+        bind_textdomain_codeset(domain.as_ptr(), c"UTF-8".as_ptr());
+        CStr::from_ptr(dgettext(domain.as_ptr(), id.as_ptr()))
+    };
     found.to_str().unwrap_or(message).to_owned()
 }
 
@@ -70,6 +84,11 @@ mod tests {
         assert!(!use_language("xx_XX.UTF-8"));
         assert_eq!(tr("_Next"), "_Next");
         assert_eq!(tr(""), "");
+    }
+
+    #[test]
+    fn a_context_never_shows() {
+        assert_eq!(trc("Password hint", "Hello"), "Hello");
     }
 
     #[test]

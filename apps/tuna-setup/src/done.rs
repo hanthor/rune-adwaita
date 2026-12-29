@@ -58,8 +58,13 @@ fn save(app: &mut Setup, ev: &mut adw::Event<'_>) {
 
 fn failed(app: &mut Setup, message: &str) {
     eprintln!("Setup failed: {message}");
+    // GDBus puts the name of a service's error before its message.
+    let remote = message
+        .strip_prefix("GDBus.Error:")
+        .and_then(|rest| rest.split_once(": "));
+    let (kind, message) = remote.unwrap_or(("local", message));
     let body = tr("Error Type: %s\nMessage: %s")
-        .replacen("%s", "local", 1)
+        .replacen("%s", kind, 1)
         .replacen("%s", message, 1);
     app.ui.set("setup_failed", "heading", tr("Setup Failed"));
     app.ui.set("setup_failed", "body", body);

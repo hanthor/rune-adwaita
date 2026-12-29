@@ -210,7 +210,7 @@ impl<A: App> Dialog<A> {
                 .shrink()
                 .min_h(0.0)
                 .child(content)
-                .child(x.pin(Some(6.0), Some(6.0), None, None))
+                .child(x.pin(None, Some(6.0), Some(6.0), None))
         } else {
             let bar = HeaderBar::new(self.title.clone());
             let bar = match self.answers {

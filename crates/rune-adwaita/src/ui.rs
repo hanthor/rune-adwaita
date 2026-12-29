@@ -134,6 +134,7 @@ type Templates = Rc<HashMap<String, Rc<Object>>>;
 type Properties = HashMap<(NodeId, String), Value>;
 type Closure = Rc<dyn Fn(&[Value]) -> Value>;
 type Painter = Rc<dyn Fn(&Painted<'_>) -> El>;
+type StyleClass = Rc<dyn Fn(&Style, El) -> El>;
 
 /// What a [`Ui::painter`] draws from: the look of the frame and the object's properties.
 pub struct Painted<'a> {
@@ -174,6 +175,7 @@ pub struct Ui {
     changed: Rc<Properties>,
     closures: HashMap<String, Closure>,
     painters: HashMap<String, Painter>,
+    css: HashMap<String, StyleClass>,
     /// The dialogs showing, oldest first.
     open: Vec<NodeId>,
     translator: Option<Translator>,
@@ -266,6 +268,13 @@ impl Ui {
         self
     }
 
+    /// Draws a style class of the app's own on the widgets that have it, for what its
+    /// stylesheet used to do.
+    pub fn css_class(mut self, class: &str, f: impl Fn(&Style, El) -> El + 'static) -> Self {
+        self.css.insert(class.into(), Rc::new(f));
+        self
+    }
+
     /// The object with this id, or the first of this class. `id/inner` finds `inner` in the
     /// template that `id` is an instance of.
     fn find(&self, name: &str) -> Option<NodeId> {
@@ -325,6 +334,36 @@ impl Ui {
             name: signal.into(),
             handler: handler.into(),
         });
+    }
+
+    /// Gives an object a style class (`gtk_widget_add_css_class`).
+    pub fn add_css_class(&mut self, object: &str, class: &str) {
+        self.remove_css_class(object, class);
+        if let Some(node) = self.find(object) {
+            let styles = &mut Rc::make_mut(&mut self.tree).nodes[node].styles;
+            styles.push(class.into());
+        }
+    }
+
+    /// Takes a style class from an object (`gtk_widget_remove_css_class`).
+    pub fn remove_css_class(&mut self, object: &str, class: &str) {
+        let has = |n: &NodeId| self.tree.nodes[*n].styles.iter().any(|s| s == class);
+        if let Some(node) = self.find(object).filter(has) {
+            let styles = &mut Rc::make_mut(&mut self.tree).nodes[node].styles;
+            styles.retain(|s| s != class);
+        }
+    }
+
+    /// Whether an object has a style class.
+    pub fn has_css_class(&self, object: &str, class: &str) -> bool {
+        self.find(object)
+            .is_some_and(|n| self.tree.nodes[n].styles.iter().any(|s| s == class))
+    }
+
+    /// The key of the object's element, which is its id unless another object has the same one.
+    /// Text fields take the focus at this key with `-entry` added.
+    pub fn key(&self, object: &str) -> Option<String> {
+        Some(self.tree.nodes[self.find(object)?].key.clone())
     }
 
     /// Takes an object out of its parent.
@@ -884,6 +923,7 @@ const SUPPORTED: &[&str] = &[
     "GtkButton",
     "GtkCenterBox",
     "GtkCheckButton",
+    "GtkComboBox",
     "GtkComboBoxText",
     "GtkDialog",
     "GtkDropDown",
@@ -949,6 +989,7 @@ const INVISIBLE: &[&str] = &[
     "GtkGestureDrag",
     "GtkGestureLongPress",
     "GtkGestureSwipe",
+    "GtkListStore",
     "GtkShortcut",
     "GtkShortcutController",
     "GtkSizeGroup",
@@ -1447,6 +1488,9 @@ impl Painting {
         }
         let e = self.draw_class(n, b);
         let s = &b.style;
+        let own = self.node(n).styles.iter();
+        let own = own.filter_map(|class| self.0.ui.css.get(class));
+        let e = own.fold(e, |e, style| style(s, e));
         let class = self.node(n).base();
         if self.has_style(n, "card") && !matches!(class, "GtkButton" | "GtkListBox") {
             return s.card(e);
@@ -1480,8 +1524,24 @@ impl Painting {
                     e = e.child(self.fill(c, b));
                 }
                 for c in self.children(n, Some("overlay")) {
+                    if self.node(c).base() == "AdwBin" && self.inner(c).is_none() {
+                        continue;
+                    }
+                    // One in a corner keeps its own size.
+                    let edge = |property: &str| match self.string(c, property).as_str() {
+                        "start" => Some((Some(0.0), None)),
+                        "end" => Some((None, Some(0.0))),
+                        _ => None,
+                    };
+                    if let (Some((left, right)), Some((top, bottom))) =
+                        (edge("halign"), edge("valign"))
+                    {
+                        let corner = self.draw(c, b);
+                        e = e.child(self.margins(c, corner).pin(left, top, right, bottom));
+                        continue;
+                    }
                     let layer = col().absolute(0.0, 0.0).w_full().h_full();
-                    let layer = match self.string(n, "valign").as_str() {
+                    let layer = match self.string(c, "valign").as_str() {
                         "start" => layer,
                         "end" => layer.justify_end(),
                         _ => layer.justify_center(),
@@ -1539,10 +1599,13 @@ impl Painting {
                 } else {
                     String::new()
                 };
-                Widget::<A>::build(
-                    Box::new(Avatar::new(self.num(n, "size", 48.0) as f32, name)),
-                    b,
-                )
+                let avatar = Avatar::new(self.num(n, "size", 48.0) as f32, name);
+                // A `GdkTexture` in GTK; the file of one here.
+                let avatar = match self.string(n, "custom-image") {
+                    file if file.is_empty() => avatar,
+                    file => avatar.image(file),
+                };
+                Widget::<A>::build(Box::new(avatar), b).key(self.key(n))
             }
             "AdwShortcutLabel" | "GtkShortcutLabel" => {
                 ShortcutLabel::new(self.string(n, "accelerator")).draw(&s)
@@ -1596,6 +1659,8 @@ impl Painting {
                 let e = self.combo_row(n).build(b);
                 e.min_h(34.0).px(9.0).radius(9.0).fill(s.tint(0.1))
             }
+            "GtkComboBox" => self.combo_box(n, b),
+            "GtkDialog" => self.old_dialog(n, b),
             "AdwToggleGroup" => self.toggle_group(n, b),
             "GtkStack" | "AdwViewStack" | "AdwTabView" => match self.stack_page(n) {
                 Some(page) => {
@@ -1612,7 +1677,11 @@ impl Painting {
                         self.node(page).base(),
                         "GtkStackPage" | "AdwViewStackPage" | "AdwTabPage" | "AdwLayout"
                     );
-                    col().child(self.fill(if whole { content } else { page }, b))
+                    let shown = if whole { content } else { page };
+                    match self.string(shown, "halign").as_str() {
+                        "" | "fill" => col().child(self.fill(shown, b)),
+                        _ => col().child(self.child(shown, Flow::Down, b)),
+                    }
                 }
                 None => el(),
             },
@@ -2008,6 +2077,16 @@ impl Painting {
             e = e.flex_wrap();
         }
         let homogeneous = self.flag(n, "homogeneous", false);
+        let across = self.num(n, "max-children-per-line", 0.0) as usize;
+        if class == "GtkFlowBox" && homogeneous && across > 0 {
+            let children = self.children(n, None);
+            let columns = vec![GridTrack::fr(1.0); across.min(children.len()).max(1)];
+            let grid = el().grid_columns(&columns).gap(gap);
+            return children.into_iter().enumerate().fold(grid, |e, (i, c)| {
+                let c = self.child(c, Flow::Down, b);
+                e.child(c.grid_place(i % across, 1, i / across, 1))
+            });
+        }
         for (kind, c) in self.node(n).children.clone() {
             if kind.is_some() || !self.visible(c) {
                 continue;
@@ -2079,7 +2158,7 @@ impl Painting {
     }
 
     fn grid<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
-        let children = self.children(n, None);
+        let mut children = self.children(n, None);
         let at = |c: NodeId, name: &str, default: f64| {
             let layout = &self.node(c).layout;
             let v = layout
@@ -2088,6 +2167,8 @@ impl Painting {
                 .and_then(|(_, v)| number(v));
             v.unwrap_or(default).clamp(0.0, 200.0) as usize
         };
+        // Tab goes by where they are, not by their order in the file.
+        children.sort_by_key(|c| (at(*c, "row", 0.0), at(*c, "column", 0.0)));
         let columns = children
             .iter()
             .map(|c| at(*c, "column", 0.0) + at(*c, "column-span", 1.0).max(1));
@@ -2117,10 +2198,15 @@ impl Painting {
             .fold(el().grid_columns(&tracks).gap(gap as f32), |e, c| {
                 let place = (at(c, "column", 0.0), at(c, "column-span", 1.0).max(1));
                 let (row, rows) = (at(c, "row", 0.0), at(c, "row-span", 1.0).max(1));
-                e.child(
-                    self.child(c, Flow::Down, b)
-                        .grid_place(place.0, place.1, row, rows),
-                )
+                let cell = self.child(c, Flow::Down, b);
+                // A label is in the middle of its cell, beside a taller field.
+                let label = self.node(c).base() == "GtkLabel";
+                let cell = if label && self.string(c, "valign").is_empty() {
+                    col().justify_center().child(cell)
+                } else {
+                    cell
+                };
+                e.child(cell.grid_place(place.0, place.1, row, rows))
             })
     }
 
@@ -2222,7 +2308,18 @@ impl Painting {
                 icon
             };
             let name = Some(self.name(n)).filter(|t| !t.is_empty());
-            MenuButton::icon(key, icon, name.unwrap_or_else(|| "Menu".into()), menu)
+            let button = MenuButton::icon(key, icon, name.unwrap_or_else(|| "Menu".into()), menu);
+            let mut up = self.node(n).parent;
+            let mut in_bar = false;
+            while let Some(p) = up.filter(|_| !in_bar) {
+                in_bar = self.node(p).base().ends_with("HeaderBar");
+                up = self.node(p).parent;
+            }
+            if in_bar || self.has_style(n, "flat") {
+                button
+            } else {
+                button.raised()
+            }
         };
         let popover = self.slot(n, "popover").filter(|_| model.is_none());
         let button = match popover.and_then(|p| self.inner(p)) {
@@ -2232,7 +2329,12 @@ impl Painting {
             }),
             None => button,
         };
-        Box::new(button).build(b)
+        let e = Box::new(button).build(b);
+        if self.has_style(n, "circular") {
+            e.radius(999.0)
+        } else {
+            e
+        }
     }
 
     fn menu<A: UiApp>(&self, n: NodeId, menu: Menu<A>, top: bool) -> Menu<A> {
@@ -2314,9 +2416,17 @@ impl Painting {
             _ if !self.flag(n, "visibility", true) => entry.secret(),
             _ => entry,
         };
+        let entry = entry.error(self.has_style(n, "error"));
+        let entry = match self.string(n, "secondary-icon-name") {
+            icon if icon.is_empty() => entry,
+            icon => entry.end_icon(icon, self.string(n, "secondary-icon-tooltip-text")),
+        };
         let typing = self.clone();
         let entry = entry.on_change(move |app: &mut A, typed, ev| {
             if typed != typing.string(n, "text") {
+                if typing.node(n).base() == "GtkComboBox" {
+                    app.ui().set_node(n, "active", Value::Number(-1.0));
+                }
                 typing.change(app, ev, n, "text", typed);
                 typing.emit(app, ev, n, "changed", None);
                 typing.emit(app, ev, n, "search-changed", None);
@@ -2334,6 +2444,48 @@ impl Painting {
             activated.emit(app, ev, n, "activate", None);
         });
         Box::new(entry).build(b)
+    }
+
+    /// A field with the strings of the model in a menu beside it (`has-entry`). Its `text` is
+    /// what is typed or picked, and `active` the string picked, or -1.
+    fn combo_box<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
+        let entry = self.entry(n, "GtkEntry", b).grow(1.0).shrink();
+        let choices = self.choices(n);
+        if choices.is_empty() {
+            return entry;
+        }
+        let pick = |menu: Menu<A>, (i, choice): (usize, Choice)| {
+            let (paint, text) = (self.clone(), choice.label.clone());
+            menu.item(choice.label, move |app: &mut A, ev| {
+                app.ui().set_node(n, "active", Value::Number(i as f64));
+                app.ui().set_node(n, "text", Value::String(text.clone()));
+                paint.emit(app, ev, n, "changed", None);
+            })
+        };
+        let menu = choices.into_iter().enumerate().fold(Menu::new(), pick);
+        let key = format!("{}-menu", self.key(n));
+        let button = MenuButton::icon(key, "pan-down-symbolic", self.name(n), menu);
+        let button = Box::new(button.raised()).build(b);
+        row().gap(3.0).items_center().child(entry).child(button)
+    }
+
+    /// A `GtkDialog`: its title, its content and its buttons in a row.
+    fn old_dialog<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
+        let mut bar = HeaderBar::new(self.text(n, "title"));
+        bar.buttons = false;
+        let mut e = col().child(Box::new(bar).build(b));
+        let mut buttons = row().gap(6.0).justify_end().px(18.0).pb(18.0);
+        for (kind, c) in self.node(n).children.clone() {
+            if !self.visible(c) {
+                continue;
+            }
+            if kind.as_deref() == Some("action") {
+                buttons = buttons.child(self.child(c, Flow::Across, b));
+            } else {
+                e = e.child(self.child(c, Flow::Down, b));
+            }
+        }
+        e.child(buttons)
     }
 
     /// The strings of a drop-down.
@@ -2648,12 +2800,16 @@ impl Painting {
     }
 
     fn preferences_page<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
-        let mut content = col()
-            .w(clamped(b.pane))
-            .self_center()
-            .gap(24.0)
-            .px(12.0)
-            .py(24.0);
+        let mut content = col().gap(24.0).px(12.0).py(24.0);
+        let mut up = self.node(n).parent;
+        let mut nested = false;
+        while let Some(p) = up.filter(|_| !nested) {
+            nested = self.node(p).base() == "AdwPreferencesPage";
+            up = self.node(p).parent;
+        }
+        if !nested {
+            content = content.w(clamped(b.pane)).self_center();
+        }
         let description = self.text(n, "description");
         if !description.is_empty() {
             content = content.child(
@@ -2665,6 +2821,10 @@ impl Painting {
         }
         for c in self.children(n, None) {
             content = content.child(self.child(c, Flow::Down, b));
+        }
+        if nested {
+            // The page around it scrolls.
+            return content.w_full();
         }
         let scroll = col().key(format!("{}-scroll", self.key(n))).min_h(0.0);
         let scroll = scroll
@@ -2854,16 +3014,20 @@ impl Painting {
             return dialog.build(b);
         }
         let size = |name: &str, default| self.num(n, name, default).max(default) as f32;
+        let old = self.node(n).base() == "GtkDialog";
         let mut dialog = Dialog::new(
             self.text(n, "title"),
-            UiChild {
+            UiBelow(UiChild {
                 paint: self.clone(),
                 node: n,
-            },
+            }),
         );
         // These draw their own header bar.
         dialog.bare = self.node(n).base() != "AdwShortcutsDialog";
-        let dialog = dialog.size(size("content-width", 360.0), size("content-height", 0.0));
+        let dialog = dialog.size(
+            size("content-width", if old { 480.0 } else { 360.0 }),
+            size("content-height", 0.0),
+        );
         let dialog = dialog.on_close(move |app: &mut A, ev| {
             app.ui().open.retain(|o| *o != n);
             paint.emit(app, ev, n, "closed", None);
@@ -2963,6 +3127,29 @@ impl<A: UiApp> Row<A> for UiRow {
                         let paint = p.clone();
                         row.suffix(UiChild { paint, node })
                     });
+                let row = row
+                    .error(p.has_style(n, "error"))
+                    .max_length(p.num(n, "max-length", 0.0) as usize);
+                let hears = |name: &str| p.node(n).signals.iter().any(|s| s.name == name);
+                // Whoever listens for the text hears every keystroke, and `apply` no more.
+                let row = if hears("notify::text") || hears("changed") {
+                    let typing = paint.clone();
+                    row.on_change(move |app: &mut A, typed, ev| {
+                        if typed != typing.string(n, "text") {
+                            typing.change(app, ev, n, "text", typed);
+                            typing.emit(app, ev, n, "changed", None);
+                        }
+                    })
+                } else {
+                    row
+                };
+                let (entered, left) = (paint.clone(), paint.clone());
+                let row = row
+                    .on_activate(move |app: &mut A, ev| {
+                        entered.emit(app, ev, n, "entry-activated", None);
+                    })
+                    // What a `GtkEventControllerFocus` on the row says.
+                    .on_leave(move |app: &mut A, ev| left.emit(app, ev, n, "leave", None));
                 finish!(row.on_apply(move |app: &mut A, typed, ev| {
                     paint.change(app, ev, n, "text", typed);
                     paint.emit(app, ev, n, "changed", None);
@@ -3303,6 +3490,106 @@ mod tests {
         t.click("name-entry");
         t.press(rune::edit::Key::Enter);
         assert_eq!(t.app().heard, ["other other clicked", "go name activate"]);
+    }
+
+    fn panel(content: &str) -> crate::testing::Tester<Panel> {
+        let file =
+            format!("using Gtk 4.0; using Adw 1; template $Panel: Adw.Bin {{ child: {content}; }}");
+        let ui = Ui::parse([file.as_str()]).unwrap();
+        assert!(ui.unsupported().is_empty(), "{:?}", ui.unsupported());
+        let heard = Vec::new();
+        crate::testing::Tester::new(Panel { ui, heard }, (400.0, 600.0))
+    }
+
+    #[test]
+    fn entry_rows_tell_of_typing_enter_and_leaving() {
+        let mut t = panel(
+            r#"Adw.PreferencesPage { Adw.PreferencesGroup {
+              Adw.EntryRow name {
+                title: "Name"; max-length: 3;
+                notify::text => $typed(); entry-activated => $go(); leave => $left();
+              }
+              Adw.EntryRow other { title: "Other"; }
+            } }"#,
+        );
+        t.click("name-entry");
+        t.type_text("A");
+        t.press(rune::edit::Key::Enter);
+        assert_eq!(
+            t.app().heard,
+            ["typed name notify::text", "go name entry-activated"]
+        );
+        t.type_text("dam");
+        assert_eq!(
+            t.app().ui.string("name", "text"),
+            "Ada",
+            "the focus stays, and three letters fit"
+        );
+        t.click("other-entry");
+        assert_eq!(t.app().heard.last().unwrap(), "left name leave");
+    }
+
+    #[test]
+    fn a_page_within_a_page_leaves_the_scrolling_to_it() {
+        let mut t = panel(
+            r#"Adw.PreferencesPage { Adw.PreferencesGroup { Box { orientation: vertical;
+              Adw.PreferencesPage { Adw.PreferencesGroup { Adw.SwitchRow sw { title: "On"; } } }
+            } } }"#,
+        );
+        t.click("sw");
+        assert!(t.app().ui.bool("sw", "active"));
+    }
+
+    #[test]
+    fn a_combo_box_with_an_entry_is_typed_in_or_picked_from() {
+        let mut t = panel("ComboBox domain { has-entry: true; changed => $changed(); }");
+        assert!(!t.has("domain-menu"), "there is nothing to pick yet");
+        t.act(|p, _| p.ui.set_strings("domain", ["a.example", "b.example"]));
+        t.click("domain-menu");
+        t.click("domain-menu-b.example");
+        assert_eq!(t.app().ui.string("domain", "text"), "b.example");
+        assert_eq!(t.app().ui.number("domain", "active"), 1.0);
+        t.click("domain-entry");
+        t.type_text("x");
+        assert_eq!(t.app().ui.number("domain", "active"), -1.0);
+        assert_eq!(t.app().heard, ["changed domain changed"; 2]);
+    }
+
+    #[test]
+    fn style_classes_come_and_go_and_can_be_the_apps_own() {
+        let ui = Ui::parse(["using Gtk 4.0; Box root { Entry name {} }"]).unwrap();
+        let mut ui = ui.css_class("wide", |_, e| e.min_w(300.0));
+        ui.add_css_class("name", "error");
+        ui.add_css_class("name", "error");
+        assert!(ui.has_css_class("name", "error"));
+        ui.remove_css_class("name", "error");
+        assert!(!ui.has_css_class("name", "error"), "it was there once");
+        assert_eq!(ui.key("name").as_deref(), Some("name"));
+        assert_eq!(ui.key("nothing"), None);
+    }
+
+    #[test]
+    fn an_old_dialog_shows_its_title_content_and_buttons() {
+        let mut t = panel(r#"Button { label: "Back"; }"#);
+        t.act(|p, _| {
+            p.ui = Ui::parse([
+                "using Gtk 4.0; using Adw 1; template $Panel: Adw.Bin {}",
+                r#"<interface><object class="GtkDialog" id="join">
+                  <property name="title">Join</property>
+                  <child internal-child="content_area"><object class="GtkBox">
+                    <child><object class="GtkLabel"><property name="label">Who?</property></object></child>
+                  </object></child>
+                  <child type="action"><object class="GtkButton" id="ok">
+                    <property name="label">OK</property></object></child>
+                </object></interface>"#,
+            ])
+            .unwrap();
+            p.ui.connect("ok", "clicked", "on_ok");
+            p.ui.present("join");
+        });
+        assert!(t.reads("Join") && t.reads("Who?"));
+        t.click("ok");
+        assert_eq!(t.app().heard, ["on_ok ok clicked"]);
     }
 
     #[test]
