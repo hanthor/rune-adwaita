@@ -480,6 +480,9 @@ impl App for Setup {
             "n" if shown(self, "setup_forward") => self.advance(ev),
             "s" if shown(self, "setup_skip") => self.skip(ev),
             "p" if shown(self, "setup_back") => self.back(ev),
+            "c" if matches!(self.step, Step::Password | Step::ParentPassword) => {
+                password::focus_confirm(self, ev);
+            }
             _ => return false,
         }
         true

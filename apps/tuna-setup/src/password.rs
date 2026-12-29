@@ -118,6 +118,14 @@ pub fn paint_strength(p: &Painted<'_>) -> El {
         .child(bar(1.0 - share))
 }
 
+/// Alt+C, the mnemonic of GNOME Initial Setup's Confirm Password.
+pub fn focus_confirm(app: &mut Setup, ev: &mut adw::Event<'_>) {
+    let page = Page::shown(app);
+    if let Some(key) = app.ui.key(&page.of("confirm_entry")) {
+        ev.tx.focus(format!("{key}-entry"), true);
+    }
+}
+
 pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>, parent: bool) {
     let page = if parent { Page::Parent } else { Page::Own };
     show_header(app, page);
@@ -279,6 +287,19 @@ mod tests {
 
     fn next(t: &Tester<Setup>) -> bool {
         t.app().ui.bool("setup_forward", "sensitive")
+    }
+
+    #[test]
+    fn alt_c_moves_to_the_confirm_field() {
+        let mut t = start_in(Mode::NewUser, Step::Password);
+        t.act(|s, ev| {
+            focus_confirm(s, ev);
+        });
+        t.type_text("abc");
+        assert_eq!(
+            t.app().ui.string("own_password/confirm_entry", "text"),
+            "abc"
+        );
     }
 
     #[test]
