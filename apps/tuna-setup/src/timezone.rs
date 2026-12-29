@@ -323,7 +323,7 @@ pub fn signal(app: &mut Setup, signal: &Signal, _: &mut adw::Event<'_>) -> bool 
             choose_from_search(app, &id);
         }
         (MAP_CLASS, "pressed") => {
-            let (x, y) = (app.ui.number(MAP, "pressed-x") as f32, app.ui.number(MAP, "pressed-y") as f32);
+            let (x, y) = pressed_on_picture(app);
             let Some(id) = nearest_to_point(&app.timezone.zones, x, y).map(|z| z.id.clone()) else {
                 return false;
             };
@@ -428,6 +428,15 @@ pub fn map_point(latitude: f64, longitude: f64) -> (f32, f32) {
     )
 }
 
+fn pressed_on_picture(app: &Setup) -> (f32, f32) {
+    let number = |property| app.ui.number(MAP, property) as f32;
+    let margin = |size: f32, picture: f32| (size - picture).max(0.0) / 2.0;
+    (
+        number("pressed-x") - margin(number("width"), MAP_WIDTH),
+        number("pressed-y") - margin(number("height"), MAP_HEIGHT),
+    )
+}
+
 fn nearest_to_point(zones: &[Zone], x: f32, y: f32) -> Option<&Zone> {
     let squared_distance = |zone: &Zone| {
         let (zone_x, zone_y) = map_point(zone.latitude, zone.longitude);
@@ -461,13 +470,6 @@ pub fn paint_bubble(bubble: &Painted<'_>) -> El {
 
 pub fn paint_map(map: &Painted<'_>) -> El {
     let s = map.style;
-    let word = |content: String, bold: bool| {
-        let font = if bold { s.heading() } else { s.smaller() };
-        text(content)
-            .font(font)
-            .color(Color::srgb(0xffffff))
-            .a11y_hidden()
-    };
     let mut frame = el()
         .size(MAP_WIDTH, MAP_HEIGHT)
         .radius(6.0)
@@ -475,9 +477,21 @@ pub fn paint_map(map: &Painted<'_>) -> El {
     if let Some((pixels, _)) = picture("map") {
         frame = frame.pixels_fit(&pixels, SurfaceFit::Fit);
     }
-    if !map.bool("selected", false) {
-        return frame;
+    if map.bool("selected", false) {
+        frame = pin_zone(map, frame);
     }
+    col().w_full().h_full().center().child(frame)
+}
+
+fn pin_zone(map: &Painted<'_>, frame: El) -> El {
+    let s = map.style;
+    let word = |content: String, bold: bool| {
+        let font = if bold { s.heading() } else { s.smaller() };
+        text(content)
+            .font(font)
+            .color(Color::srgb(0xffffff))
+            .a11y_hidden()
+    };
     let (x, y) = map_point(map.number("latitude", 0.0), map.number("longitude", 0.0));
     let label = map.string("label");
     let words = col()
@@ -637,9 +651,11 @@ mod tests {
     fn pressing_the_map_picks_the_nearest_zone_and_clears_the_search() {
         let (mut t, _) = open(None);
         search_for(&mut t, "tokyo");
-        let (x, y) = map_point(36.0, 140.0);
+        let (x, y) = map_point(40.7, -74.0);
         t.act(move |s, ev| {
-            s.ui.set(MAP, "pressed-x", f64::from(x));
+            s.ui.set(MAP, "width", f64::from(MAP_WIDTH) + 200.0);
+            s.ui.set(MAP, "height", f64::from(MAP_HEIGHT));
+            s.ui.set(MAP, "pressed-x", f64::from(x) + 100.0);
             s.ui.set(MAP, "pressed-y", f64::from(y));
             let pressed = Signal {
                 handler: MAP_CLASS.into(),
@@ -649,7 +665,7 @@ mod tests {
             };
             assert!(signal(s, &pressed, ev));
         });
-        assert_eq!(t.app().timezone.selected.as_deref(), Some("Asia/Tokyo"));
+        assert_eq!(t.app().timezone.selected.as_deref(), Some("America/New_York"));
         assert_eq!(t.app().ui.string(SEARCH, "text"), "");
     }
 
