@@ -175,6 +175,7 @@ impl<A: App> Sidebar<A> {
                 .shrink()
                 .min_h(0.0)
                 .scroll(scroll)
+                .overscroll_behavior(rune::OverscrollBehavior::None)
                 .child(items),
         )
     }

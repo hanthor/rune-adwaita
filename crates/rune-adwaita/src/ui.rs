@@ -1510,7 +1510,10 @@ impl Painting {
                     page = page.child(self.child(c, Flow::Down, b));
                 }
                 let scroll = col().key(format!("{}-scroll", self.key(n))).min_h(0.0);
-                scroll.scroll(rune::ScrollSpec::default()).child(page)
+                scroll
+                    .scroll(rune::ScrollSpec::default())
+                    .overscroll_behavior(rune::OverscrollBehavior::None)
+                    .child(page)
             }
             "AdwBanner" => {
                 if !self.flag(n, "revealed", false) {
@@ -1615,7 +1618,9 @@ impl Painting {
                 } else {
                     scroll
                 };
-                let scroll = scroll.scroll(rune::ScrollSpec::default());
+                let scroll = scroll
+                    .scroll(rune::ScrollSpec::default())
+                    .overscroll_behavior(rune::OverscrollBehavior::None);
                 match self.inner(n) {
                     // GTK scrolls these itself, and so do they here.
                     Some(c) if self.node(c).base() == "AdwPreferencesPage" => {
@@ -2523,7 +2528,10 @@ impl Painting {
             content = content.child(self.child(c, Flow::Down, b));
         }
         let scroll = col().key(format!("{}-scroll", self.key(n))).min_h(0.0);
-        let scroll = scroll.scroll(rune::ScrollSpec::default()).child(content);
+        let scroll = scroll
+            .scroll(rune::ScrollSpec::default())
+            .overscroll_behavior(rune::OverscrollBehavior::None)
+            .child(content);
         match self.slot(n, "banner").filter(|c| self.visible(*c)) {
             Some(banner) => {
                 let banner = self.child(banner, Flow::Down, b);
