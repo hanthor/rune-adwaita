@@ -9,7 +9,6 @@ mod dbus;
 mod done;
 mod gis;
 mod greeting;
-mod header;
 mod items;
 mod keyboard;
 mod language;
@@ -142,7 +141,9 @@ pub struct Setup {
 impl Setup {
     fn new(settings: Settings, services: Services, handle: Option<Handle<Setup>>) -> Self {
         let mut setup = Self {
-            ui: gis::load().painter("CcTimezoneMap", timezone::paint_map),
+            ui: gis::load()
+                .painter("CcTimezoneMap", timezone::paint_map)
+                .painter("GisBubbleWidget", timezone::paint_bubble),
             settings,
             services,
             handle,
@@ -209,7 +210,11 @@ impl Setup {
         let step = self.step;
         self.ui.set("setup_pages", "visible-child-name", step.id());
         self.ui.set("setup_title", "label", step.title());
-        self.ui.set("setup_back", "visible", step.previous().is_some() && step != Step::Done);
+        self.ui.set(
+            "setup_back",
+            "visible",
+            step.previous().is_some() && step != Step::Done,
+        );
         self.ui.set("setup_skip", "visible", step != Step::Done);
         self.ui.set("setup_forward", "visible", step != Step::Done);
         self.refresh_forward();
@@ -329,7 +334,8 @@ fn main() {
         .size(800.0, 600.0)
         .run(move |handle| {
             adw::icon::add(ICONS.iter().copied());
-            let mut setup = Setup::new(Settings::system(), Services::system(), Some(handle.clone()));
+            let mut setup =
+                Setup::new(Settings::system(), Services::system(), Some(handle.clone()));
             setup.open(first.unwrap_or(Step::Welcome));
             handle.update(Setup::enter);
             setup
@@ -346,7 +352,8 @@ mod tests {
 
     pub fn start(step: Step) -> Tester<Setup> {
         let mut setup = Setup::new(Settings::memory(), Services::fake(), None);
-        setup.config_home = std::env::temp_dir().join(format!("tuna-setup-test-{}", std::process::id()));
+        setup.config_home =
+            std::env::temp_dir().join(format!("tuna-setup-test-{}", std::process::id()));
         setup.open(step);
         let mut t = Tester::new(setup, (800.0, 700.0));
         t.act(|s, ev| s.enter(ev));

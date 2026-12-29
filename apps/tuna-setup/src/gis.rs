@@ -32,7 +32,11 @@ fn fill_page_headers(ui: &mut Ui) {
         let show_icon = !icon.is_empty() && ui.get(&header, "show-icon") != Some(false.into());
         ui.set(&format!("{header}/title"), "label", title);
         ui.set(&format!("{header}/subtitle"), "label", subtitle.clone());
-        ui.set(&format!("{header}/subtitle"), "visible", !subtitle.is_empty());
+        ui.set(
+            &format!("{header}/subtitle"),
+            "visible",
+            !subtitle.is_empty(),
+        );
         ui.set(&format!("{header}/icon"), "icon-name", icon);
         ui.set(&format!("{header}/icon"), "visible", show_icon);
     }
@@ -42,7 +46,9 @@ fn fill_page_headers(ui: &mut Ui) {
 mod tests {
     #[test]
     fn every_class_is_drawn() {
-        let ui = super::load().painter("CcTimezoneMap", |_| adw::rune::el());
+        let ui = super::load()
+            .painter("CcTimezoneMap", |_| adw::rune::el())
+            .painter("GisBubbleWidget", |_| adw::rune::el());
         assert!(ui.unsupported().is_empty(), "{:?}", ui.unsupported());
     }
 

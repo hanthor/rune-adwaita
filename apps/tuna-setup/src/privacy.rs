@@ -98,7 +98,8 @@ fn show_reporting(app: &mut Setup, available: bool, os_name: &str) {
 pub fn apply(app: &mut Setup) {
     let reporting_shown = app.ui.bool("privacy/reporting_group", "visible");
     let reporting = reporting_shown && app.ui.bool(REPORTING_SWITCH, "active");
-    app.settings.set_bool(LOCATION, app.ui.bool(LOCATION_SWITCH, "active"));
+    app.settings
+        .set_bool(LOCATION, app.ui.bool(LOCATION_SWITCH, "active"));
     app.settings.set_bool(REPORTING, reporting);
 }
 

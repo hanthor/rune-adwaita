@@ -257,7 +257,10 @@ fn refresh(app: &mut Setup) {
         .iter()
         .map(|item| (*item).clone())
         .collect();
-    let mut rows: Vec<String> = shown.iter().map(|item| format!("{ROW}{}", item.id)).collect();
+    let mut rows: Vec<String> = shown
+        .iter()
+        .map(|item| format!("{ROW}{}", item.id))
+        .collect();
     if found.is_empty() {
         rows.push(NO_RESULTS_ROW.into());
     }
@@ -316,7 +319,11 @@ pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool
             refresh(app);
         }
         "language_chosen" => {
-            let locale = signal.object.strip_prefix(ROW).unwrap_or_default().to_owned();
+            let locale = signal
+                .object
+                .strip_prefix(ROW)
+                .unwrap_or_default()
+                .to_owned();
             if locale == app.language.selected {
                 app.advance(true, ev);
             } else {

@@ -316,7 +316,10 @@ pub fn signal(app: &mut Setup, signal: &Signal, _: &mut adw::Event<'_>) -> bool 
             list_matches(app);
         }
         ("city_chosen", _) => {
-            let index = signal.object.strip_prefix("city_").and_then(|i| i.parse::<usize>().ok());
+            let index = signal
+                .object
+                .strip_prefix("city_")
+                .and_then(|i| i.parse::<usize>().ok());
             let Some(id) = index.and_then(|i| app.timezone.shown.get(i).cloned()) else {
                 return false;
             };
@@ -464,8 +467,16 @@ pub fn paint_bubble(bubble: &Painted<'_>) -> El {
         .gap(12.0)
         .radius(18.0)
         .fill(Color::srgb(0x000000).alpha(0.6))
-        .child(adw::icon::symbolic(&bubble.string("icon-name"), 64.0, white))
-        .child(text(bubble.string("label")).font(bubble.style.heading()).color(white))
+        .child(adw::icon::symbolic(
+            &bubble.string("icon-name"),
+            64.0,
+            white,
+        ))
+        .child(
+            text(bubble.string("label"))
+                .font(bubble.style.heading())
+                .color(white),
+        )
 }
 
 pub fn paint_map(map: &Painted<'_>) -> El {
@@ -665,7 +676,10 @@ mod tests {
             };
             assert!(signal(s, &pressed, ev));
         });
-        assert_eq!(t.app().timezone.selected.as_deref(), Some("America/New_York"));
+        assert_eq!(
+            t.app().timezone.selected.as_deref(),
+            Some("America/New_York")
+        );
         assert_eq!(t.app().ui.string(SEARCH, "text"), "");
     }
 

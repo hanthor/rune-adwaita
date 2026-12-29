@@ -8,8 +8,13 @@ fn os_name() -> String {
 
 pub fn enter(app: &mut Setup, _: &mut adw::Event<'_>) {
     let name = os_name();
-    app.ui.set("done/status_page", "description", format!("{name} is ready to be used."));
-    app.ui.set("done/start_button", "label", format!("_Start Using {name}"));
+    app.ui.set(
+        "done/status_page",
+        "description",
+        format!("{name} is ready to be used."),
+    );
+    app.ui
+        .set("done/start_button", "label", format!("_Start Using {name}"));
     app.ui.set("done/start_button", "sensitive", true);
 }
 

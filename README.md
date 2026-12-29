@@ -112,6 +112,8 @@ hand, and Mobile Network only with GNOME Settings' source, as it needs a real mo
 
 `tuna-setup --existing-user` is GNOME Initial Setup's first-login mode: Welcome and language, Typing, Privacy, Time Zone, Online Accounts, AI Assistant and Done. Every page can be skipped; skipping changes nothing and leaves `org.tuna.shell default-agent` empty. When it ends it writes `gnome-initial-setup-done` and `gnome-initial-setup-ai-assistant-done` in the config folder, so it can take GNOME Initial Setup's place in the same systemd unit. `--page ID` opens a page.
 
+The pages are GNOME Initial Setup's own `.ui` files in `apps/tuna-setup/data/ui`, read with `Ui::parse`. What its C code draws (the time zone map and bubble) is a `Ui::painter`, what it connects is `Ui::connect`, and the rows it builds are templates in `shims.blp`.
+
 Connecting an account hands off to GNOME Settings, as Tuna Settings does. Nothing here was tried against a real goa-daemon or geoclue yet; their D-Bus calls are checked with imitations.
 
 `scripts/compare-setup.sh` opens GNOME Initial Setup 51.1 and Tuna Setup in the same headless sway, run from a podman image, at 980×1300, 2x, and compares 7 pages. A vendor.conf skip list mounted in a user namespace makes GIS show one page at a time, and wtype gets it past its welcome page. Online Accounts and AI Assistant are compared with Ohio's patched GIS in `--existing-user` mode, since stock 51.1 has no such pages.

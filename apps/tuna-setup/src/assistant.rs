@@ -567,13 +567,16 @@ fn add_software_button(app: &mut Setup, row: &str, agent_id: &str) {
     app.ui.set(&button, "label", "_View in Software");
     app.ui.set(&button, "use-underline", true);
     app.ui.set(&button, "valign", "center");
-    app.ui.connect(&button, "clicked", &format!("software:{agent_id}"));
+    app.ui
+        .connect(&button, "clicked", &format!("software:{agent_id}"));
 }
 
 fn add_app_choice(app: &mut Setup, agent: &Agent, recommended: bool, first: &mut Option<String>) {
     let installed = app.assistant.found.installed.contains(&agent.id);
     let subtitle = choice_subtitle(agent, installed, recommended);
-    let row = add_choice(app, APPS_GROUP, agent.id, agent.name, subtitle, installed, first);
+    let row = add_choice(
+        app, APPS_GROUP, agent.id, agent.name, subtitle, installed, first,
+    );
     if !installed {
         add_software_button(app, &row, agent.id);
     }
@@ -598,20 +601,36 @@ fn show_choices(app: &mut Setup) {
     for (i, agent) in APPS.iter().enumerate() {
         add_app_choice(app, agent, i == 0, &mut first);
     }
-    add_choice(app, APPS_GROUP, NONE_ID, "None", Some("No agent features"), true, &mut first);
-    app.ui.append(APPS_GROUP, "AgentsSetupRow", AGENTS_SETUP_ROW);
+    add_choice(
+        app,
+        APPS_GROUP,
+        NONE_ID,
+        "None",
+        Some("No agent features"),
+        true,
+        &mut first,
+    );
+    app.ui
+        .append(APPS_GROUP, "AgentsSetupRow", AGENTS_SETUP_ROW);
     let mut any_cli = false;
     for agent in CLIS.iter().filter(|a| found.installed.contains(&a.id)) {
         let subtitle = choice_subtitle(agent, true, false);
-        add_choice(app, CLI_GROUP, agent.id, agent.name, subtitle, true, &mut first);
+        add_choice(
+            app, CLI_GROUP, agent.id, agent.name, subtitle, true, &mut first,
+        );
         any_cli = true;
     }
     app.ui.set(CLI_GROUP, "visible", any_cli);
-    if app.assistant.chosen.is_some_and(|id| !found.installed.contains(&id)) {
+    if app
+        .assistant
+        .chosen
+        .is_some_and(|id| !found.installed.contains(&id))
+    {
         app.assistant.chosen = None;
     }
     let chosen = app.assistant.chosen.unwrap_or(NONE_ID);
-    app.ui.set(&format!("{}/check", row_id(chosen)), "active", true);
+    app.ui
+        .set(&format!("{}/check", row_id(chosen)), "active", true);
     app.assistant.rows_for = Some(found);
 }
 
@@ -631,7 +650,8 @@ fn show_providers(app: &mut Setup, keep: Option<String>) {
     });
     app.ui.set_strings(PROVIDER_ROW, names);
     let selected = providers.iter().position(|p| Some(&p.id) == keep.as_ref());
-    app.ui.set(PROVIDER_ROW, "selected", selected.unwrap_or(0) as f64);
+    app.ui
+        .set(PROVIDER_ROW, "selected", selected.unwrap_or(0) as f64);
 }
 
 fn sync_prompt(app: &mut Setup) {
@@ -639,7 +659,8 @@ fn sync_prompt(app: &mut Setup) {
     match &app.assistant.sign_in.prompt {
         Some(prompt) if !shown => {
             app.ui.set(PROMPT_TITLE, "label", prompt.title.clone());
-            app.ui.set(PROMPT_ENTRY, "placeholder-text", prompt.placeholder.clone());
+            app.ui
+                .set(PROMPT_ENTRY, "placeholder-text", prompt.placeholder.clone());
             app.ui.set(PROMPT_ENTRY, "visibility", !prompt.secret);
             app.ui.set(PROMPT_ENTRY, "text", "");
             app.ui.present(INPUT_DIALOG);
@@ -661,13 +682,19 @@ fn sync(app: &mut Setup) {
     let (busy, text) = (sign_in.status.busy, sign_in.status.text.clone());
     let offers = state.offers_sign_in();
     let agents_chosen = state.chosen == Some("agents");
-    let title = if signing_in { "_Cancel Sign-In" } else { "_Sign In" };
+    let title = if signing_in {
+        "_Cancel Sign-In"
+    } else {
+        "_Sign In"
+    };
     app.ui.set(SIGNIN_GROUP, "visible", offers);
     app.ui.set(SIGNIN_SPINNER, "visible", busy);
     app.ui.set(SIGNIN_STATUS, "label", text);
     app.ui.set(SIGN_IN_ROW, "title", title);
-    app.ui.set(SIGN_IN_ROW, "sensitive", signing_in || have_providers);
-    app.ui.set(PROVIDER_ROW, "sensitive", !signing_in && have_providers);
+    app.ui
+        .set(SIGN_IN_ROW, "sensitive", signing_in || have_providers);
+    app.ui
+        .set(PROVIDER_ROW, "sensitive", !signing_in && have_providers);
     app.ui.set(AGENTS_SETUP_ROW, "visible", agents_chosen);
     sync_prompt(app);
 }
@@ -686,7 +713,9 @@ fn choose_from_toggle(app: &mut Setup, id: &str) {
 
 fn open_in_software(app: &mut Setup, id: &str) {
     if let Some(Source::App(app_id)) = agent_named(id).map(|a| &a.source) {
-        app.services.assistant.open_uri(&format!("appstream://{app_id}"));
+        app.services
+            .assistant
+            .open_uri(&format!("appstream://{app_id}"));
     }
 }
 

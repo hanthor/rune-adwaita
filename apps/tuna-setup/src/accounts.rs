@@ -100,7 +100,8 @@ impl Backend for Fake {
         if self.cannot_open {
             return Err("not installed".into());
         }
-        self.opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.opened
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let (Some(account), Some(list)) = (
             &self.appears_after_open,
             &mut *self.connected.lock().unwrap(),
@@ -138,7 +139,9 @@ fn status_with_accounts(text: &str, accounts: &[Account]) -> String {
         .iter()
         .map(|a| format!("{} ({})", a.provider, a.identity))
         .collect();
-    format!("Connected: {}. {text}", connected.join(", ")).trim_end().to_owned()
+    format!("Connected: {}. {text}", connected.join(", "))
+        .trim_end()
+        .to_owned()
 }
 
 fn show_status(app: &mut Setup, text: &str, accounts: Option<Vec<Account>>) {
