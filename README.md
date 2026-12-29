@@ -136,8 +136,8 @@ geoclue; their D-Bus calls are checked with imitations. `libpwquality` judges pa
 is installed.
 
 `scripts/compare-setup.sh` opens GNOME Initial Setup 51 and Tuna Setup in the same headless
-sway on Fedora 45, one page at a time through `vendor.conf`, and CI keeps the pictures of both
-and of where they differ.
+sway on Fedora 45, one page at a time through `vendor.conf`. CI keeps the pictures of both and
+of where they differ, and fails when more than 15% of a page differs.
 
 ## Menus from a panel
 

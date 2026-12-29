@@ -49,15 +49,9 @@ jobs:
         run: |
           chmod +x bin/tuna-setup
           docker run --rm --privileged -v "$PWD:/src" -w /src registry.fedoraproject.org/fedora:45 \
-            sh -c 'scripts/compare-setup-deps.sh && OURS=bin/tuna-setup scripts/compare-setup.sh target/compare-setup'
+            sh -c 'scripts/compare-setup-deps.sh && OURS=bin/tuna-setup MAX=15 scripts/compare-setup.sh target/compare-setup'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: setup-comparison
           path: target/compare-setup
-      - name: Debug sheet (temporary)
-        if: always()
-        run: |
-          sudo apt-get install -y -q python3-pil >/dev/null
-          python3 -c 'from PIL import Image; im=Image.open("target/compare-setup/sheet.png").convert("RGB"); im.resize((1200, im.height//2)).save("/tmp/s.jpg", quality=60)'
-          echo BEGIN-SHEET; base64 -w 4000 /tmp/s.jpg; echo END-SHEET
