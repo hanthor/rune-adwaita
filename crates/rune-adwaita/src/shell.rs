@@ -1562,7 +1562,11 @@ pub fn app_tile(key: &str, name: &str, picture: Option<&Pixels>, icon: f32, sele
                     .dir_by_paragraph(),
             ),
         );
-    if selected { outlined(tile) } else { tile }
+    if selected {
+        outlined(tile.a11y_selected(true))
+    } else {
+        tile
+    }
 }
 
 /// The dash's icons, and the room each has.

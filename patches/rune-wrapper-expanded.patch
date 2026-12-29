@@ -1,0 +1,84 @@
+--- a/crates/rune-a11y/src/linux/adapter_subtree_tests.rs
++++ b/crates/rune-a11y/src/linux/adapter_subtree_tests.rs
+@@ -535,3 +535,34 @@
+     assert_eq!(adapter.platform_root().role(), AtspiRole::Application);
+     assert_eq!(AtspiRole::Application as u32, 75);
+ }
++
++#[test]
++fn an_expandable_control_says_whether_it_is_expanded() {
++    use crate::A11yTree;
++
++    use super::super::wrapper::NodeWrapper;
++
++    let (mut open, mut shut) = (Node::new(Role::Button), Node::new(Role::Button));
++    open.set_expanded(true);
++    shut.set_expanded(false);
++    let tree = A11yTree::new(
++        TreeUpdate {
++            nodes: vec![
++                (NodeId(0), with_children(Role::Window, &[NodeId(1), NodeId(2), NodeId(3)])),
++                (NodeId(1), open),
++                (NodeId(2), shut),
++                (NodeId(3), Node::new(Role::Button)),
++            ],
++            tree: Some(TreeInfo::new(NodeId(0))),
++            tree_id: TreeId::ROOT,
++            focus: NodeId(0),
++            kind: UpdateKind::Full,
++        },
++        false,
++    );
++    let state = |raw| NodeWrapper(&tree.node_by_id(NodeId(raw)).unwrap()).state(true);
++    for (raw, expandable, expanded) in [(1, true, true), (2, true, false), (3, false, false)] {
++        assert_eq!(state(raw).contains(State::Expandable), expandable, "node {raw}");
++        assert_eq!(state(raw).contains(State::Expanded), expanded, "node {raw}");
++    }
++}
+--- a/crates/rune-a11y/src/linux/wire.rs
++++ b/crates/rune-a11y/src/linux/wire.rs
+@@ -435,7 +435,8 @@
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+ #[repr(u8)]
+ pub(crate) enum State {
+-    Active = 1, Busy = 3, Checked = 4, Defunct = 6, Editable = 7, Enabled = 8, Focusable = 11,
++    Active = 1, Busy = 3, Checked = 4, Defunct = 6, Editable = 7, Enabled = 8, Expandable = 9,
++    Expanded = 10, Focusable = 11,
+     Focused = 12, Horizontal = 14, Modal = 16, MultiLine = 17, Multiselectable = 18, Pressed = 20,
+     Selectable = 22, Selected = 23, Sensitive = 24, Showing = 25, SingleLine = 26, Vertical = 29,
+     Visible = 30, Indeterminate = 32, Required = 33, SelectableText = 38, Checkable = 41,
+@@ -443,8 +444,9 @@
+ }
+ 
+ impl State {
+-    const ALL: [Self; 25] = [
++    const ALL: [Self; 27] = [
+         Self::Active, Self::Busy, Self::Checked, Self::Defunct, Self::Editable, Self::Enabled,
++        Self::Expandable, Self::Expanded,
+         Self::Focusable, Self::Focused, Self::Horizontal, Self::Modal, Self::MultiLine,
+         Self::Multiselectable, Self::Pressed, Self::Selectable, Self::Selected, Self::Sensitive,
+         Self::Showing, Self::SingleLine, Self::Vertical, Self::Visible, Self::Indeterminate,
+@@ -461,6 +463,8 @@
+             Self::Defunct => "defunct",
+             Self::Editable => "editable",
+             Self::Enabled => "enabled",
++            Self::Expandable => "expandable",
++            Self::Expanded => "expanded",
+             Self::Focusable => "focusable",
+             Self::Focused => "focused",
+             Self::Horizontal => "horizontal",
+--- a/crates/rune-a11y/src/linux/wrapper.rs
++++ b/crates/rune-a11y/src/linux/wrapper.rs
+@@ -223,6 +223,12 @@
+         if state.is_busy() {
+             atspi_state.insert(State::Busy);
+         }
++        if let Some(expanded) = state.data().is_expanded() {
++            atspi_state.insert(State::Expandable);
++            if expanded {
++                atspi_state.insert(State::Expanded);
++            }
++        }
+         if state.is_modal() {
+             atspi_state.insert(State::Modal);
+         }
