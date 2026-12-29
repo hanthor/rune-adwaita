@@ -66,12 +66,13 @@ fn unicode_locales(listing: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-const COMMON: [&str; 10] = [
-    "de_DE", "en_US", "es_ES", "fr_FR", "ru_RU", "ar_EG", "ja_JP", "zh_CN", "pt_BR", "it_IT",
+/// The languages GNOME Initial Setup lists before "more", with the one in use.
+const COMMON: [&str; 8] = [
+    "en_US", "de_DE", "fr_FR", "es_ES", "zh_CN", "ja_JP", "ru_RU", "ar_EG",
 ];
 
 fn is_common(locale: &str) -> bool {
-    COMMON.iter().any(|c| locale.starts_with(c))
+    COMMON.contains(&locale.split('.').next().unwrap_or(locale))
 }
 
 fn in_parallel(locales: &[&str]) -> Vec<Item> {
@@ -260,15 +261,23 @@ fn refresh(app: &mut Setup) {
     let searching = !search.trim().is_empty();
     let state = &app.language;
     let found = matching(&state.languages, &search, &state.current);
-    let hidden = if state.expanded || searching {
-        0
-    } else {
-        found.len().saturating_sub(SHOWN)
-    };
-    let shown: Vec<Item> = found[..found.len() - hidden]
+    let initial = |item: &&Item| is_common(&item.id) || item.id == state.current;
+    // Where none of the common ones is installed, the first few stand in for them.
+    let any_initial = found.iter().any(initial);
+    let all = state.expanded || searching;
+    let shown: Vec<Item> = found
         .iter()
-        .map(|item| (*item).clone())
+        .enumerate()
+        .filter(|(i, item)| {
+            all || if any_initial {
+                initial(item)
+            } else {
+                *i < SHOWN
+            }
+        })
+        .map(|(_, item)| (*item).clone())
         .collect();
+    let hidden = found.len() - shown.len();
     let mut rows: Vec<String> = shown
         .iter()
         .map(|item| format!("{ROW}{}", item.id))

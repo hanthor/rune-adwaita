@@ -8,6 +8,10 @@ pub fn name() -> Option<String> {
     field(&os_release()?, "NAME")
 }
 
+pub fn pretty_name() -> Option<String> {
+    field(&os_release()?, "PRETTY_NAME")
+}
+
 pub fn logo_name() -> Option<String> {
     field(&os_release()?, "LOGO")
 }

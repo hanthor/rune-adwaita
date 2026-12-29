@@ -56,18 +56,24 @@ vendor_conf() { # SHOWN,SHOWN
   printf '[pages]\nskip=%s\n' "$skip"
 }
 
-press() { # RUNTIME KEY
-  case $2 in
-    wait) sleep 2 ;;
-    type:*) XDG_RUNTIME_DIR=$1 WAYLAND_DISPLAY=wayland-1 wtype -d 30 "${2#type:}" ;;
-    alt:*) XDG_RUNTIME_DIR=$1 WAYLAND_DISPLAY=wayland-1 wtype -M alt -k "${2#alt:}" -m alt ;;
-    *) XDG_RUNTIME_DIR=$1 WAYLAND_DISPLAY=wayland-1 wtype -k "$2" ;;
-  esac
-  sleep 1
+# One wtype run for all of a page's keys: each new run is a new virtual keyboard, which loses its
+# first key while the app loads the keymap. wtype's Alt reaches GTK but not Rune, so the pages are
+# walked without mnemonics.
+press() { # RUNTIME KEY,KEY
+  local key args=(-k Shift_L -s 1000)
+  for key in ${2//,/ }; do
+    case $key in
+      wait) args+=(-s 2000) ;;
+      type:*) args+=(-d 30 "${key#type:}") ;;
+      *) args+=(-k "$key") ;;
+    esac
+    args+=(-s 1000)
+  done
+  XDG_RUNTIME_DIR=$1 WAYLAND_DISPLAY=wayland-1 wtype "${args[@]}"
 }
 
 shot() { # real|ours ID SHOWN KEYS BUILD
-  local which=$1 id=$2 shown=$3 keys=$4 run sway mock binary=$STOCK key mode=()
+  local which=$1 id=$2 shown=$3 keys=$4 run sway mock binary=$STOCK mode=()
   if [ "$5" = patched ]; then
     binary=$PATCHED
     mode=(--existing-user)
@@ -84,7 +90,11 @@ shot() { # real|ours ID SHOWN KEYS BUILD
     mkdir -p "$dir/gnome-initial-setup"
     vendor_conf "$shown" >"$dir/gnome-initial-setup/vendor.conf"
   done
-  printf 'output HEADLESS-1 mode 1960x2600 scale 2\ndefault_border none\noutput * bg #ffffff solid_color\nseat * hide_cursor 100\n' >"$run/sway.conf"
+  # GNOME Initial Setup's window floats, at 1024x768 cut to the output; give both that window.
+  printf '%s\n' 'output HEADLESS-1 mode 1960x2600 scale 2' 'default_border none' \
+    'default_floating_border none' 'output * bg #ffffff solid_color' 'seat * hide_cursor 100' \
+    'for_window [app_id=".*"] floating enable, resize set width 980 px height 768 px, move position center' \
+    >"$run/sway.conf"
   XDG_RUNTIME_DIR=$run WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
     sway -c "$run/sway.conf" >"$out/$which/$id.sway.log" 2>&1 &
   sway=$!
@@ -94,9 +104,7 @@ shot() { # real|ours ID SHOWN KEYS BUILD
   mock=$!
   sleep "$SETTLE"
   if [ "$keys" != - ]; then
-    # A new virtual keyboard loses its first key while the app loads the keymap.
-    press "$run" Shift_L
-    for key in ${keys//,/ }; do press "$run" "$key"; done
+    press "$run" "$keys" 2>>"$out/$which/$id.log"
     sleep 3
   fi
   XDG_RUNTIME_DIR=$run WAYLAND_DISPLAY=wayland-1 grim "$out/$which/$id.png" 2>>"$out/$which/$id.log" ||

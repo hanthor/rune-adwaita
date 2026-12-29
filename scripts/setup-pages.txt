@@ -1,4 +1,4 @@
-# page          vendor.conf pages shown             keys (Tab, Return, alt:x, type:text, wait)     build
+# page          vendor.conf pages shown             keys (a key name, type:text, wait)     build
 welcome         welcome                             -
 language        language,summary                    -
 keyboard        keyboard,summary                    Tab,Return
@@ -7,7 +7,7 @@ privacy         privacy,summary                     Tab,Return
 timezone        timezone,summary                    Tab,Return
 software        software,summary                    Tab,Return
 account         account,summary                     Tab,Return
-password        account,password,summary            Tab,Return,wait,type:Ada,wait,alt:n
+password        account,password,summary            Tab,Return,wait,type:Ada,wait,Return
 done            summary                             Tab,Return
 accounts        online_accounts,summary             -                                              patched
 assistant       ai_assistant,summary                -                                              patched

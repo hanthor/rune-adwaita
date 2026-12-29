@@ -1564,7 +1564,12 @@ impl Painting {
                 } else {
                     16.0
                 };
-                crate::icon::any(&self.string(n, "icon-name"), size, self.color(n, &s))
+                let name = self.string(n, "icon-name");
+                if class == "GtkPicture" {
+                    crate::icon::picture(&name, size, self.color(n, &s))
+                } else {
+                    crate::icon::any(&name, size, self.color(n, &s))
+                }
             }
             "AdwSpinner" | "GtkSpinner" => {
                 let asked =
@@ -2729,7 +2734,15 @@ impl Painting {
     fn carousel<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
         let paint = self.clone();
         let at = self.num(n, "position", 0.0).max(0.0) as usize;
-        let carousel = Carousel::new(at).on_change(move |app: &mut A, i, ev| {
+        // GtkBuilder's carousel has no dots of its own: an indicator widget beside it does.
+        let indicated = self.0.ui.tree.nodes.iter().any(|node| {
+            matches!(
+                node.base(),
+                "AdwCarouselIndicatorDots" | "AdwCarouselIndicatorLines"
+            )
+        });
+        let carousel = Carousel::new(at).dots(indicated);
+        let carousel = carousel.on_change(move |app: &mut A, i, ev| {
             paint.change(app, ev, n, "position", i as f64);
             paint.emit(app, ev, n, "page-changed", None);
         });

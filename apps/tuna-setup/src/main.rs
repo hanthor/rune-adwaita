@@ -134,7 +134,7 @@ impl Setup {
     ) -> Self {
         let step = pages.first().copied().unwrap_or(Step::Done);
         let mut setup = Self {
-            ui: account::style(gis::load())
+            ui: intro::style(account::style(gis::load()))
                 .painter("CcTimezoneMap", timezone::paint_map)
                 .painter("GisBubbleWidget", timezone::paint_bubble)
                 .painter("GtkLevelBar", password::paint_strength),
@@ -292,11 +292,8 @@ impl Setup {
     /// Brings the header bar up to date, as GNOME Initial Setup's assistant does when a page
     /// changes its mind.
     pub fn refresh(&mut self) {
-        let title = match self.step.title() {
-            "" => String::new(),
-            title => i18n::tr(title),
-        };
-        self.ui.set("setup_title", "label", title);
+        self.ui
+            .set("setup_title", "label", i18n::tr(self.step.title()));
         // The last page and the welcome page have no buttons of the header's own.
         let own = matches!(self.step, Step::Done | Step::Intro);
         let complete = self.complete();
@@ -480,6 +477,8 @@ impl App for Setup {
         match text.to_lowercase().as_str() {
             "n" if shown(self, "setup_forward") => self.advance(ev),
             "s" if shown(self, "setup_skip") => self.skip(ev),
+            // The welcome page's "_Start Setup".
+            "s" if self.step == Step::Intro => self.leave_forward(ev),
             "p" if shown(self, "setup_back") => self.back(ev),
             "c" if matches!(self.step, Step::Password | Step::ParentPassword) => {
                 password::focus_confirm(self, ev);

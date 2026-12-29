@@ -1407,6 +1407,7 @@ impl<A: App> Widget<A> for TabBar<A> {
 pub struct Carousel<A> {
     pages: Vec<Box<dyn Widget<A>>>,
     position: usize,
+    dots: bool,
     on_change: Callback<A, usize>,
 }
 
@@ -1416,6 +1417,7 @@ impl<A: App> Carousel<A> {
         Self {
             pages: Vec::new(),
             position,
+            dots: true,
             on_change: Rc::new(|_, _, _| {}),
         }
     }
@@ -1423,6 +1425,12 @@ impl<A: App> Carousel<A> {
     /// Adds a page.
     pub fn page(mut self, page: impl Widget<A> + 'static) -> Self {
         self.pages.push(Box::new(page));
+        self
+    }
+
+    /// Whether the dots that pick a page show, as they do unless told otherwise.
+    pub fn dots(mut self, dots: bool) -> Self {
+        self.dots = dots;
         self
     }
 
@@ -1444,6 +1452,9 @@ impl<A: App> Widget<A> for Carousel<A> {
         let at = self.position.min(count - 1);
         let page = self.pages.swap_remove(at).build(b);
         e = e.child(col().w_full().grow(1.0).shrink().min_h(0.0).child(page));
+        if !self.dots {
+            return e;
+        }
         let mut dots = row()
             .justify_center()
             .items_center()

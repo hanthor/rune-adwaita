@@ -84,7 +84,7 @@ impl Step {
     /// The title in the header bar, before translation.
     pub fn title(self) -> &'static str {
         match self {
-            Step::Intro => "",
+            Step::Intro => "Setup",
             Step::Welcome => "Welcome",
             Step::Keyboard => "Typing",
             Step::Network => "Network",
