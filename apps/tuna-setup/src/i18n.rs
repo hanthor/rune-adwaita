@@ -46,13 +46,6 @@ pub fn tr(message: &str) -> String {
     tr_from(DOMAIN, message)
 }
 
-/// [`tr`] for a message the catalog files under a context, as `C_` does.
-pub fn trc(context: &str, message: &str) -> String {
-    let id = format!("{context}\u{4}{message}");
-    let found = tr(&id);
-    if found == id { message.into() } else { found }
-}
-
 /// [`tr`] from another program's catalog.
 pub fn tr_from(domain: &CStr, message: &str) -> String {
     let Ok(id) = CString::new(message) else {
@@ -68,6 +61,17 @@ pub fn tr_from(domain: &CStr, message: &str) -> String {
         CStr::from_ptr(dgettext(domain.as_ptr(), id.as_ptr()))
     };
     found.to_str().unwrap_or(message).to_owned()
+}
+
+/// [`tr`] for a message the catalog files under a context.
+pub fn trc(context: &str, message: &str) -> String {
+    let id = format!("{context}\u{4}{message}");
+    let found = tr(&id);
+    if found == id {
+        message.to_owned()
+    } else {
+        found
+    }
 }
 
 /// [`tr`] for a message with one `%s`.
@@ -87,8 +91,8 @@ mod tests {
     }
 
     #[test]
-    fn a_context_never_shows() {
-        assert_eq!(trc("Password hint", "Hello"), "Hello");
+    fn a_context_is_not_shown() {
+        assert_eq!(trc("Wireless access point", "Other…"), "Other…");
     }
 
     #[test]

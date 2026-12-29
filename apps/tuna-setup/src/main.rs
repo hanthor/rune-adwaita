@@ -190,9 +190,8 @@ impl Setup {
 
     /// Looks at what decides which pages show.
     pub fn start(&mut self, ev: &mut Event<'_>) {
-        if self.pages.contains(&Step::Network) {
-            network::probe(self, ev);
-        }
+        // Also without its page, for the offline notice.
+        network::probe(self, ev);
         if self.pages.contains(&Step::Software) {
             software::probe(self);
         }
@@ -309,6 +308,7 @@ impl Setup {
         self.ui.set("setup_forward", "visible", !own && !skip);
         self.ui
             .set("setup_forward", "sensitive", complete && !applying);
+        network::show_offline(self);
     }
 
     fn enter(&mut self, ev: &mut Event<'_>) {
@@ -449,8 +449,13 @@ impl App for Setup {
         self.ui.window("window")
     }
 
-    /// GNOME Initial Setup's mnemonics: Alt+N Next, Alt+S Skip and Alt+P Previous.
+    /// GNOME Initial Setup's mnemonics: Alt+N Next, Alt+S Skip and Alt+P Previous. On its network
+    /// page Enter goes on too, once connected.
     fn key(&mut self, key: &adw::rune::edit::KeyEvent, ev: &mut Event<'_>) -> bool {
+        if key.key == adw::rune::edit::Key::Enter && self.step == Step::Network && self.complete() {
+            self.advance(ev);
+            return true;
+        }
         let adw::rune::edit::Key::Text(text) = &key.key else {
             return false;
         };
