@@ -7,6 +7,7 @@ mod accounts;
 mod assistant;
 mod dbus;
 mod done;
+mod greeting;
 mod header;
 mod items;
 mod keyboard;
@@ -299,8 +300,9 @@ fn main() {
         .size(800.0, 600.0)
         .run(move |handle| {
             adw::icon::add(ICONS.iter().copied());
-            let mut setup = Setup::new(Settings::system(), Services::system(), Some(handle));
+            let mut setup = Setup::new(Settings::system(), Services::system(), Some(handle.clone()));
             setup.step = first.unwrap_or(Step::Welcome);
+            handle.update(Setup::enter);
             setup
         });
 }

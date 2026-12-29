@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use adw::prelude::*;
@@ -27,13 +28,27 @@ pub fn system() -> Arc<dyn Backend> {
 
 impl Backend for System {
     fn inputs(&self) -> Vec<Item> {
+        read_inputs(&RULES, Path::new("/usr/share/ibus/component"))
+    }
+}
+
+const RULES: [&str; 2] = [
+    "/usr/share/X11/xkb/rules",
+    "/usr/share/xkeyboard-config-2/rules",
+];
+
+fn read_inputs(rules: &[&str], ibus: &Path) -> Vec<Item> {
+    {
         let mut all = BTreeMap::new();
         for file in ["evdev.xml", "evdev.extras.xml"] {
-            if let Ok(text) = std::fs::read_to_string(format!("/usr/share/X11/xkb/rules/{file}")) {
+            let found = rules
+                .iter()
+                .find_map(|dir| std::fs::read_to_string(Path::new(dir).join(file)).ok());
+            if let Some(text) = found {
                 layouts(&text, &mut all);
             }
         }
-        let components = std::fs::read_dir("/usr/share/ibus/component");
+        let components = std::fs::read_dir(ibus);
         for entry in components.into_iter().flatten().flatten() {
             if let Ok(text) = std::fs::read_to_string(entry.path()) {
                 methods(&text, &mut all);
@@ -270,6 +285,22 @@ mod tests {
         assert_eq!(default_input("fr_CA.UTF-8", &items), "xkb:fr");
         assert_eq!(default_input("ja_JP.UTF-8", &items), "xkb:us");
         assert_eq!(default_input("", &items), "xkb:us");
+    }
+
+    #[test]
+    fn the_installed_layouts_are_listed() {
+        let dir = std::env::temp_dir().join(format!("setup-xkb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("evdev.xml"),
+            "<!DOCTYPE xkbConfigRegistry SYSTEM \"xkb.dtd\"><xkbConfigRegistry><layoutList>\
+             <layout><configItem><name>us</name><description>English (US)</description>\
+             </configItem></layout></layoutList></xkbConfigRegistry>",
+        )
+        .unwrap();
+        let found = read_inputs(&[dir.to_str().unwrap()], Path::new("/nonexistent"));
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(found, [Item::new("xkb:us", "English (US)")]);
     }
 
     #[test]
