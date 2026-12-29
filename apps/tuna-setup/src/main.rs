@@ -405,7 +405,12 @@ impl Setup {
         }
     }
 
-    fn write_stamps(&self) {
+    /// Setup is over, though the window may stay.
+    pub fn set_finished(&mut self) {
+        self.finished = true;
+    }
+
+    pub fn write_stamps(&self) {
         stamps::write_in(&self.config_home, self.mode);
     }
 

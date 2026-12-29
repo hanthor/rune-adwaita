@@ -90,15 +90,20 @@ fn start_using(app: &mut Setup, ev: &mut adw::Event<'_>) {
     };
     app.ui.set("done/start_button", "sensitive", false);
     let login = app.services.login.clone();
+    // Written first: GDM may end this session as soon as it has the account's.
+    app.write_stamps();
     app.background(
         ev,
         move || login.log_in(&created),
-        |s, result, ev| {
-            if let Err(e) = result {
-                eprintln!("Couldn’t log the new account in: {e}");
-            }
+        |s, result, ev| match result {
+            // Like GNOME Initial Setup, stay until GDM ends this session: a window that
+            // closed now would take the session down before the new one starts.
+            Ok(()) => s.set_finished(),
             // GDM shows its login screen when the login didn't happen.
-            s.finish(ev);
+            Err(e) => {
+                eprintln!("Couldn’t log the new account in: {e}");
+                s.finish(ev);
+            }
         },
     );
 }
