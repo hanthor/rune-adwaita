@@ -383,6 +383,36 @@ keys! {
         KEY "tls-key"
     }
     tuna_shell "org.tuna.shell" { AGENT "default-agent" }
+    speech "org.tuna.speech" {
+        PROVIDER "provider"
+        VOICE "voice"
+        RATE "rate"
+        PITCH "pitch"
+        HIGHLIGHT "highlight-words"
+        SHORTCUTS "shortcuts-enabled"
+        NOTIFICATIONS "read-notifications"
+        CLIPBOARD "read-clipboard"
+        TOGGLE "quick-settings-toggle"
+    }
+    read_aloud_keys "org.tuna.shell.keybindings" {
+        SELECTION "speak-selection"
+        WINDOW "read-window"
+    }
+    spiel "org.monotonous.libspiel" {
+        DEFAULT_VOICE "default-voice"
+        LANGUAGE_VOICES "language-voice-mapping"
+    }
+    orca_speech "org.gnome.Orca.Speech" at "/org/gnome/orca/default/speech/" {
+        SERVER "speech-server-factory"
+        SYNTHESIZER "synthesizer"
+    }
+    orca_voice "org.gnome.Orca.Voice" at "/org/gnome/orca/default/voice-sets/default/default/" {
+        NAME "family-name"
+        LANGUAGE "family-lang"
+        RATE "rate"
+        PITCH "pitch"
+        ESTABLISHED "established"
+    }
     dictation "org.tuna.dictation" {
         SERVER "endpoint"
         MODEL "model"

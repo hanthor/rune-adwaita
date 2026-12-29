@@ -26,6 +26,7 @@ mod picker;
 mod printers;
 mod privacy;
 mod proxy;
+mod read_aloud;
 mod remote;
 mod sharing;
 mod sound;
@@ -70,6 +71,7 @@ pub struct Tuna {
     sound: sound::State,
     system: system::State,
     tuna: tuna::State,
+    read_aloud: read_aloud::State,
     hardware: hardware::State,
     remote: remote::State,
     tablet: tablet::State,
@@ -118,6 +120,7 @@ impl Tuna {
             sound: sound::State::default(),
             system: system::State::default(),
             tuna: tuna::State::default(),
+            read_aloud: read_aloud::State::default(),
             hardware: hardware::State::default(),
             remote: remote::State::default(),
             tablet: tablet::State::default(),
@@ -190,6 +193,7 @@ impl Tuna {
             "applications" | "default-apps" | "app-details" | "notifications"
             | "search-locations" | "app-notifications" | "search" => apps::enter(self),
             "extensions" => tuna::enter(self),
+            "read-aloud" => read_aloud::enter(self),
             "wwan" => self.bus.follow(&[MODEMS, NETWORK, RFKILL]),
             "thunderbolt" => self.bus.follow(&[BOLT]),
             "device-security" => {
@@ -255,6 +259,7 @@ impl Tuna {
         }
         printers::leave(self);
         sound::leave(self);
+        read_aloud::leave(self);
         webcam::leave(self);
     }
 
@@ -555,6 +560,7 @@ mod tests {
             mouse: true,
             ..tuna.input
         };
+        read_aloud::sample(&mut tuna);
         Tester::new(tuna, (980.0, 1400.0))
     }
 
@@ -619,6 +625,24 @@ mod tests {
             panels::id(wm_preferences::WORKSPACES)
         ));
         assert!(!s.is_set(wm_preferences::WORKSPACES));
+    }
+
+    #[test]
+    fn read_aloud_is_reached_from_seeing() {
+        let mut t = start("seeing");
+        let s = t.app().settings.clone();
+        if !s.has(keys::speech::VOICE) {
+            return;
+        }
+        t.click("open-read-aloud");
+        assert_eq!(t.app().panel.id, "read-aloud");
+        for row in ["voice", "speed", "pitch", "test", "shortcuts"] {
+            assert!(t.has(&format!("read-aloud-{row}")), "{row}");
+        }
+        t.click(&panels::id(keys::speech::NOTIFICATIONS));
+        assert!(s.bool(keys::speech::NOTIFICATIONS));
+        t.click(&panels::id(keys::speech::SHORTCUTS));
+        assert!(!s.bool(keys::speech::SHORTCUTS));
     }
 
     #[test]
