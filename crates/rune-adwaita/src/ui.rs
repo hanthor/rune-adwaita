@@ -57,7 +57,7 @@ pub use rune_blueprint::{ParseError, Value};
 
 use rune::{Align, El, GridTrack, col, el, row, text};
 
-use crate::app::{App, Build, Event};
+use crate::app::{App, Build, Event, Shell};
 use crate::button::{Button, ButtonStyle};
 use crate::controls::{Choice, ToggleGroup};
 use crate::dialog::{AlertDialog, Dialog, ResponseStyle};
@@ -133,7 +133,37 @@ struct Tree {
 type Templates = Rc<HashMap<String, Rc<Object>>>;
 type Properties = HashMap<(NodeId, String), Value>;
 type Closure = Rc<dyn Fn(&[Value]) -> Value>;
-type Painter = Rc<dyn Fn(&Style) -> El>;
+type Painter = Rc<dyn Fn(&Painted<'_>) -> El>;
+
+/// What a [`Ui::painter`] draws from: the look of the frame and the object's properties.
+pub struct Painted<'a> {
+    /// The look of this frame.
+    pub style: Style,
+    painting: &'a Painting,
+    node: NodeId,
+}
+
+impl Painted<'_> {
+    /// A property of the object, as the file or the app last set it.
+    pub fn get(&self, property: &str) -> Option<Value> {
+        self.painting.get(self.node, property)
+    }
+
+    /// A text property, or empty.
+    pub fn string(&self, property: &str) -> String {
+        self.painting.string(self.node, property)
+    }
+
+    /// A number property, or `default`.
+    pub fn number(&self, property: &str, default: f64) -> f64 {
+        self.painting.num(self.node, property, default)
+    }
+
+    /// A true-or-false property, or `default`.
+    pub fn bool(&self, property: &str, default: bool) -> bool {
+        self.painting.flag(self.node, property, default)
+    }
+}
 
 /// A widget tree read from Blueprint or GtkBuilder files.
 #[derive(Clone, Default)]
@@ -195,7 +225,9 @@ impl Ui {
     }
 
     /// Draws a widget class of the app's own, for what its C, Python or Vala code used to draw.
-    pub fn painter(mut self, class: &str, f: impl Fn(&Style) -> El + 'static) -> Self {
+    /// A press on it reaches [`UiApp::signal`] as `pressed`, with the class as the handler and
+    /// where it was, from the object's top left, in its `pressed-x` and `pressed-y`.
+    pub fn painter(mut self, class: &str, f: impl Fn(&Painted<'_>) -> El + 'static) -> Self {
         self.painters.insert(class.into(), Rc::new(f));
         self
     }
@@ -1074,6 +1106,29 @@ impl Painting {
         }
     }
 
+    fn pressed<A: UiApp>(
+        &self,
+        app: &mut A,
+        ev: &mut Event<'_>,
+        n: NodeId,
+        class: &str,
+        x: f32,
+        y: f32,
+    ) {
+        app.ui()
+            .set_node(n, "pressed-x", Value::Number(f64::from(x)));
+        app.ui()
+            .set_node(n, "pressed-y", Value::Number(f64::from(y)));
+        let node = self.node(n);
+        let signal = Signal {
+            handler: class.into(),
+            object: node.id.clone().unwrap_or_else(|| node.classes[0].clone()),
+            name: "pressed".into(),
+            detail: None,
+        };
+        app.signal(&signal, ev);
+    }
+
     /// Changes a property for the user, and tells the app.
     fn change<A: UiApp>(
         &self,
@@ -1314,7 +1369,25 @@ impl Painting {
     fn draw<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
         for class in &self.node(n).classes {
             if let Some(paint) = self.0.ui.painters.get(class) {
-                return paint(&b.style);
+                let painted = Painted {
+                    style: b.style,
+                    painting: self,
+                    node: n,
+                };
+                let paint_frame = self.clone();
+                let class = class.clone();
+                return paint(&painted).key(self.key(n)).on_any_press(
+                    move |shell: &mut Shell<A>,
+                          button,
+                          at: rune::PointerEvent,
+                          tx: &mut rune::Tx| {
+                        if button == rune::PointerButton::Primary {
+                            let (x, y) = (at.x, at.y);
+                            shell
+                                .event(tx, |app, ev| paint_frame.pressed(app, ev, n, &class, x, y));
+                        }
+                    },
+                );
             }
         }
         let e = self.draw_class(n, b);
@@ -3035,6 +3108,36 @@ mod tests {
         fn view(&self, _: &crate::ViewCx) -> Window<Self> {
             self.ui.window("Panel")
         }
+    }
+
+    #[test]
+    fn painted_objects_read_properties_and_hear_presses() {
+        let ui = Ui::parse([r#"
+            using Gtk 4.0; using Adw 1;
+            template $Panel: Adw.Bin { child: Box { margin-start: 40; margin-top: 20; $Map map { place: "Lisbon"; } }; }"#])
+        .unwrap()
+        .painter("Map", |p| {
+            rune::text(format!("Pin at {}", p.string("place"))).size(200.0, 100.0)
+        });
+        let mut t = crate::testing::Tester::new(
+            Panel {
+                ui,
+                heard: Vec::new(),
+            },
+            (400.0, 300.0),
+        );
+        assert!(t.reads("Pin at Lisbon"));
+        t.act(|p, _| p.ui.set("map", "place", "Oslo"));
+        assert!(t.reads("Pin at Oslo"));
+        let (cx, cy) = t.runtime().find("map").expect("the map");
+        t.click("map");
+        assert_eq!(t.app().heard, ["Map map pressed"]);
+        let x = t.app().ui.number("map", "pressed-x") as f32;
+        let y = t.app().ui.number("map", "pressed-y") as f32;
+        assert!(
+            (x - (cx - 40.0)).abs() < 1.0 && (y - (cy - 20.0)).abs() < 1.0,
+            "{x} {y}"
+        );
     }
 
     #[test]
