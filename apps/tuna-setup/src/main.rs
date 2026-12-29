@@ -156,6 +156,8 @@ impl Setup {
             finished: false,
             config_home: stamps::config_home(),
         };
+        language::wire(&mut setup.ui);
+        keyboard::wire(&mut setup.ui);
         done::wire(&mut setup.ui);
         setup.show_step();
         setup

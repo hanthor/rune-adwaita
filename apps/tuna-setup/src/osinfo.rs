@@ -10,6 +10,10 @@ pub fn name() -> Option<String> {
     name_in(&os_release()?)
 }
 
+pub fn logo_name() -> Option<String> {
+    field(&os_release()?, "LOGO")
+}
+
 pub fn logo() -> Option<PathBuf> {
     let name = field(&os_release()?, "LOGO")?;
     logo_file(&name, &data_dirs())

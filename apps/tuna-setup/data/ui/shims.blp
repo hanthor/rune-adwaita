@@ -3,7 +3,122 @@ using Adw 1;
 
 template $GisPage: Adw.Bin {}
 
-template $GisLocationEntry: Gtk.SearchEntry {}
+template $GisLocationEntry: Gtk.Box {
+  orientation: vertical;
+  spacing: 6;
+  width-request: 420;
+
+  Gtk.SearchEntry location_search {
+    placeholder-text: _("Search cities");
+    search-changed => $search_changed();
+  }
+
+  Gtk.ListBox location_results {
+    visible: false;
+    selection-mode: none;
+
+    styles [
+      "boxed-list",
+    ]
+  }
+}
+
+template $TimezoneCityRow: Adw.ActionRow {
+  activatable: true;
+  activated => $city_chosen();
+}
+
+template $LanguageRow: Adw.ActionRow {
+  title: bind template.name;
+  activatable: true;
+  activated => $language_chosen();
+
+  Label {
+    label: bind template.country;
+    max-width-chars: 30;
+    ellipsize: end;
+
+    styles [
+      "dim-label",
+    ]
+  }
+
+  Image {
+    icon-name: "object-select-symbolic";
+    opacity: bind template.checked;
+  }
+}
+
+template $LanguageMoreRow: Adw.ActionRow {
+  activatable: true;
+  tooltip-text: _("More…");
+  activated => $language_more();
+
+  Image {
+    icon-name: "view-more-symbolic";
+    hexpand: true;
+    halign: center;
+
+    styles [
+      "dim-label",
+    ]
+  }
+}
+
+template $LanguageNoResultsRow: Adw.ActionRow {
+  title: _("No languages found");
+  sensitive: false;
+}
+
+template $LanguageWelcomeLabel: Label {
+  label: _("Welcome!");
+
+  styles [
+    "title-1",
+  ]
+}
+
+template $InputRow: Adw.ActionRow {
+  title: bind template.name;
+  activatable: true;
+  activated => $input_chosen();
+
+  Label {
+    label: bind template.kind;
+    max-width-chars: 30;
+    ellipsize: end;
+
+    styles [
+      "dim-label",
+    ]
+  }
+
+  Image {
+    icon-name: "object-select-symbolic";
+    opacity: bind template.checked;
+  }
+}
+
+template $InputMoreRow: Adw.ActionRow {
+  activatable: true;
+  tooltip-text: _("More…");
+  activated => $input_more();
+
+  Image {
+    icon-name: "view-more-symbolic";
+    hexpand: true;
+    halign: center;
+
+    styles [
+      "dim-label",
+    ]
+  }
+}
+
+template $InputNoResultsRow: Adw.ActionRow {
+  title: _("No input sources found");
+  sensitive: false;
+}
 
 template $AgentRow: Adw.ActionRow {
   activatable-widget: check;

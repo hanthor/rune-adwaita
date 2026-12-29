@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use adw::prelude::*;
+use adw::ui::{Signal, Ui};
 
-use crate::header::page_header;
 use crate::items::matching;
 use crate::{Item, Setup};
 
@@ -134,17 +134,30 @@ fn source(id: &str) -> Option<(String, String)> {
 #[derive(Default)]
 pub struct State {
     inputs: Vec<Item>,
-    search: String,
+    shown_rows: Vec<String>,
     selected: String,
+    preselected: String,
     chosen: bool,
     expanded: bool,
 }
 
+const LIST: &str = "keyboard/input_chooser/input_list";
+const SEARCH: &str = "keyboard/input_chooser/filter_entry";
+const ROW: &str = "input_row_";
+const MORE_ROW: &str = "input_more_row";
+const NO_RESULTS_ROW: &str = "input_no_results_row";
+
+pub fn wire(ui: &mut Ui) {
+    ui.connect(SEARCH, "search-changed", "input_search");
+}
+
 fn preselect(app: &mut Setup) {
-    if app.keyboard.chosen {
-        return;
+    if !app.keyboard.chosen {
+        let default = default_input(app.language.selected(), &app.keyboard.inputs);
+        app.keyboard.selected = default.clone();
+        app.keyboard.preselected = default;
     }
-    app.keyboard.selected = default_input(app.language.selected(), &app.keyboard.inputs);
+    refresh(app);
 }
 
 pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
@@ -172,47 +185,80 @@ pub fn can_continue(_: &Setup) -> bool {
     true
 }
 
-pub fn view(app: &Setup) -> Container<Setup> {
+fn refresh(app: &mut Setup) {
+    let search = app.ui.string(SEARCH, "text");
+    let searching = !search.trim().is_empty();
     let state = &app.keyboard;
-    let found = matching(&state.inputs, &state.search, &state.selected);
-    let searching = !state.search.trim().is_empty();
+    let found = matching(&state.inputs, &search, &state.preselected);
     let hidden = if state.expanded || searching {
         0
     } else {
         found.len().saturating_sub(SHOWN)
     };
-    let mut group = PreferencesGroup::new();
-    for item in found.iter().take(found.len() - hidden) {
-        let id = item.id.clone();
-        let row = ActionRow::new(format!("keyboard-{}", item.id), item.title.clone())
-            .subtitle(item.subtitle.clone())
-            .on_activated(move |s: &mut Setup, _| {
-                s.keyboard.selected = id.clone();
-                s.keyboard.chosen = true;
-            });
-        group = group.row(if item.id == state.selected {
-            row.suffix(Image::new("object-select-symbolic"))
-        } else {
-            row
-        });
+    let shown: Vec<Item> = found[..found.len() - hidden]
+        .iter()
+        .map(|item| (*item).clone())
+        .collect();
+    let mut rows: Vec<String> = shown.iter().map(|item| format!("{ROW}{}", item.id)).collect();
+    if found.is_empty() {
+        rows.push(NO_RESULTS_ROW.into());
     }
     if hidden > 0 {
-        group = group.row(
-            ButtonRow::new("keyboard-more", "More…")
-                .on_activated(|s: &mut Setup, _| s.keyboard.expanded = true),
-        );
+        rows.push(MORE_ROW.into());
     }
-    let search = Entry::new("keyboard-search", "Search", state.search.clone())
-        .icon("system-search-symbolic")
-        .on_change(|s: &mut Setup, text, _| s.keyboard.search = text);
-    vbox::<Setup>(18.0)
-        .margin(12.0, 24.0)
-        .child(page_header(
-            "input-keyboard-symbolic",
-            "Typing",
-            "Select your keyboard layout or an input method.",
-        ))
-        .child(Clamp::new(vbox::<Setup>(12.0).child(search).child(group)).max_width(420.0))
+    if rows != app.keyboard.shown_rows {
+        rebuild(app, &rows);
+        for input in &shown {
+            let row = format!("{ROW}{}", input.id);
+            app.ui.set(&row, "name", input.title.as_str());
+            app.ui.set(&row, "kind", input.subtitle.as_str());
+        }
+    }
+    show_checkmark(app);
+}
+
+fn rebuild(app: &mut Setup, rows: &[String]) {
+    for old in std::mem::take(&mut app.keyboard.shown_rows) {
+        app.ui.remove(&old);
+    }
+    for row in rows {
+        let class = match row.as_str() {
+            MORE_ROW => "InputMoreRow",
+            NO_RESULTS_ROW => "InputNoResultsRow",
+            _ => "InputRow",
+        };
+        app.ui.append(LIST, class, row);
+    }
+    app.keyboard.shown_rows = rows.to_vec();
+}
+
+fn show_checkmark(app: &mut Setup) {
+    for row in &app.keyboard.shown_rows {
+        let chosen = row.strip_prefix(ROW) == Some(app.keyboard.selected.as_str());
+        app.ui.set(row, "checked", if chosen { 1.0 } else { 0.0 });
+    }
+}
+
+pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool {
+    match signal.handler.as_str() {
+        "input_search" => refresh(app),
+        "input_more" => {
+            app.keyboard.expanded = true;
+            refresh(app);
+        }
+        "input_chosen" => {
+            let id = signal.object.strip_prefix(ROW).unwrap_or_default().to_owned();
+            if app.keyboard.chosen && id == app.keyboard.selected {
+                app.advance(true, ev);
+            } else {
+                app.keyboard.selected = id;
+                app.keyboard.chosen = true;
+                show_checkmark(app);
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 #[cfg(test)]
@@ -243,8 +289,7 @@ mod tests {
 
     fn after_choosing_german() -> adw::testing::Tester<Setup> {
         let mut t = start(Step::Welcome);
-        t.act(crate::language::enter);
-        t.click("language-de_DE.UTF-8");
+        t.click("language_row_de_DE.UTF-8");
         t.click("setup_forward");
         t
     }
@@ -259,7 +304,7 @@ mod tests {
     #[test]
     fn next_writes_the_chosen_source_and_skip_writes_none() {
         let mut t = after_choosing_german();
-        t.click("keyboard-xkb:fr");
+        t.click("input_row_xkb:fr");
         let settings = t.app().settings.clone();
         if !settings.has(SOURCES) {
             return println!("not checked: the settings aren't installed");
@@ -269,13 +314,32 @@ mod tests {
         assert_eq!(settings.pairs(SOURCES), before);
 
         let mut t = after_choosing_german();
-        t.click("keyboard-xkb:fr");
+        t.click("input_row_xkb:fr");
         t.click("setup_forward");
         let settings = t.app().settings.clone();
         assert_eq!(
             settings.pairs(SOURCES),
             [("xkb".to_owned(), "fr".to_owned())]
         );
+    }
+
+    #[test]
+    fn the_preselected_layout_has_the_check_mark_and_searching_filters() {
+        let mut t = after_choosing_german();
+        assert_eq!(t.app().ui.number("input_row_xkb:de", "checked"), 1.0);
+        assert_eq!(t.app().ui.number("input_row_xkb:fr", "checked"), 0.0);
+        t.act(|s, ev| {
+            s.ui.set(SEARCH, "text", "pinyin");
+            let search = adw::ui::Signal {
+                handler: "input_search".into(),
+                object: SEARCH.into(),
+                name: "search-changed".into(),
+                detail: None,
+            };
+            signal(s, &search, ev);
+        });
+        assert!(t.has("input_row_ibus:libpinyin"));
+        assert!(!t.has("input_row_xkb:fr"));
     }
 
     #[test]
@@ -321,8 +385,4 @@ mod tests {
         let names: Vec<_> = all.keys().map(|(k, id)| format!("{k}:{id}")).collect();
         assert_eq!(names, ["ibus:libpinyin", "xkb:de", "xkb:de+nodeadkeys"]);
     }
-}
-
-pub fn signal(_: &mut Setup, _: &adw::ui::Signal, _: &mut adw::Event<'_>) -> bool {
-    false
 }
