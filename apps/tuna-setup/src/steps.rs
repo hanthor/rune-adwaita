@@ -108,18 +108,6 @@ impl Step {
         // A new account gets these at its first login, so that sign-ins land in its home.
         !matches!(self, Step::Accounts | Step::Assistant)
     }
-
-    fn in_existing_user_mode(self) -> bool {
-        !matches!(
-            self,
-            Step::Network
-                | Step::Software
-                | Step::Account
-                | Step::Password
-                | Step::ParentalControls
-                | Step::ParentPassword
-        )
-    }
 }
 
 const VENDOR_FILES: [&str; 2] = [
@@ -185,18 +173,20 @@ impl Vendor {
     }
 }
 
-/// The pages a run walks through. `set_up` says that this account has been through new-account
-/// setup, which leaves only what its first login adds.
+/// The pages a run walks through. `set_up` says that new-account setup made this account.
 pub fn plan(mode: Mode, vendor: &Vendor, set_up: bool) -> Vec<Step> {
     let language_skipped = vendor.skips(Step::Welcome, mode);
     Step::ALL
         .into_iter()
         .filter(|&step| match mode {
             Mode::NewUser => step.in_new_user_mode(),
-            Mode::ExistingUser if set_up => {
-                matches!(step, Step::Accounts | Step::Assistant | Step::Done)
-            }
-            Mode::ExistingUser => step.in_existing_user_mode(),
+            // Whatever made the account asked for language, keyboard and time zone. New-account
+            // setup asked about privacy too, and handed the answers to the account.
+            Mode::ExistingUser => match step {
+                Step::Privacy => !set_up,
+                Step::Accounts | Step::Assistant | Step::Done => true,
+                _ => false,
+            },
         })
         .filter(|&step| match step {
             Step::Intro => language_skipped,
@@ -243,20 +233,9 @@ mod tests {
     }
 
     #[test]
-    fn a_first_login_of_an_account_made_elsewhere_has_the_personal_pages() {
+    fn a_first_login_of_an_account_made_elsewhere_asks_about_privacy_first() {
         let plan = plan(Mode::ExistingUser, &Vendor::default(), false);
-        assert_eq!(
-            ids(&plan),
-            [
-                "welcome",
-                "keyboard",
-                "privacy",
-                "timezone",
-                "accounts",
-                "assistant",
-                "done"
-            ]
-        );
+        assert_eq!(ids(&plan), ["privacy", "accounts", "assistant", "done"]);
     }
 
     #[test]

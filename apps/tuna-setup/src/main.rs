@@ -240,21 +240,17 @@ impl Setup {
         }
     }
 
+    // By position in GNOME's order, so that `--page` can open a page this run would leave out.
     fn next_step(&self) -> Option<Step> {
-        let at = self.pages.iter().position(|s| *s == self.step)?;
-        self.pages[at + 1..]
-            .iter()
-            .copied()
-            .find(|s| self.shows(*s))
+        let at = self.step as usize;
+        let mut later = self.pages.iter().copied().filter(|s| *s as usize > at);
+        later.find(|s| self.shows(*s))
     }
 
     fn previous_step(&self) -> Option<Step> {
-        let at = self.pages.iter().position(|s| *s == self.step)?;
-        self.pages[..at]
-            .iter()
-            .rev()
-            .copied()
-            .find(|s| self.shows(*s))
+        let at = self.step as usize;
+        let mut earlier = self.pages.iter().copied().filter(|s| (*s as usize) < at);
+        earlier.rfind(|s| self.shows(*s))
     }
 
     /// Whether the page has what it needs for Next.
@@ -549,6 +545,10 @@ mod tests {
     /// A run in `mode` with everything imitated, on `step`.
     pub fn start_in(mode: Mode, step: Step) -> Tester<Setup> {
         let pages = steps::plan(mode, &steps::Vendor::default(), false);
+        start_with(mode, pages, step)
+    }
+
+    fn start_with(mode: Mode, pages: Vec<Step>, step: Step) -> Tester<Setup> {
         let mut setup = Setup::new(mode, pages, Settings::memory(), Services::fake(), None);
         setup.config_home = std::env::temp_dir().join(format!(
             "tuna-setup-test-{}-{:?}",
@@ -561,9 +561,13 @@ mod tests {
         t
     }
 
-    /// A first login of an account made elsewhere.
+    /// An existing account, with every personal page to walk, as `--page` can open any of them.
     pub fn start(step: Step) -> Tester<Setup> {
-        start_in(Mode::ExistingUser, step)
+        use Step::*;
+        let pages = vec![
+            Welcome, Keyboard, Privacy, Timezone, Accounts, Assistant, Done,
+        ];
+        start_with(Mode::ExistingUser, pages, step)
     }
 
     #[test]
@@ -584,7 +588,7 @@ mod tests {
 
     #[test]
     fn next_and_skip_walk_a_first_login_in_order() {
-        let mut t = start(Step::Welcome);
+        let mut t = start_in(Mode::ExistingUser, Step::Privacy);
         let mut seen = vec![t.app().step()];
         loop {
             if t.has("setup_forward") {
@@ -605,7 +609,15 @@ mod tests {
     #[test]
     fn the_first_and_last_pages_cannot_go_back() {
         assert!(!start(Step::Done).has("setup_back"));
-        assert!(!start(Step::Welcome).has("setup_back"));
-        assert!(start(Step::Keyboard).has("setup_back"));
+        let first_login = |step| start_in(Mode::ExistingUser, step);
+        assert!(!first_login(Step::Privacy).has("setup_back"));
+        assert!(first_login(Step::Accounts).has("setup_back"));
+    }
+
+    #[test]
+    fn a_page_opened_by_name_leads_on_into_the_run() {
+        let mut t = start_in(Mode::ExistingUser, Step::Keyboard);
+        t.click("setup_forward");
+        assert_eq!(t.app().step(), Step::Privacy);
     }
 }
