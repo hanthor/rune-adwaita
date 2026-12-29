@@ -1,7 +1,8 @@
 //! First-login setup for Tuna Desktop, made with rune-adwaita.
 //!
-//! `tuna-setup [--existing-user] [--page ID]` walks through the pages of GNOME Initial Setup's
-//! first-login mode and writes its stamp files when it ends.
+//! `tuna-setup [--existing-user] [--page ID]` walks through the pages of GNOME Initial Setup and
+//! writes its stamp files when it ends. With `--existing-user` it leaves out what was asked before
+//! the account's first login, as [`Step::after_account`] describes.
 
 mod accounts;
 mod assistant;
@@ -71,20 +72,19 @@ impl Step {
         }
     }
 
+    /// The pages for an account that already exists. Whatever made the account (the installer or
+    /// GNOME Initial Setup) asked for language, keyboard and time zone. `gis_ran` is whether GNOME
+    /// Initial Setup was that: it asks about privacy too and hands the answers to the account.
+    pub fn after_account(gis_ran: bool) -> Vec<Step> {
+        let mut pages = vec![Step::Accounts, Step::Assistant, Step::Done];
+        if !gis_ran {
+            pages.insert(0, Step::Privacy);
+        }
+        pages
+    }
+
     pub fn find(id: &str) -> Option<Step> {
         Step::ALL.into_iter().find(|s| s.id() == id)
-    }
-
-    fn position(self) -> usize {
-        Step::ALL.iter().position(|s| *s == self).unwrap_or(0)
-    }
-
-    fn next(self) -> Option<Step> {
-        Step::ALL.get(self.position() + 1).copied()
-    }
-
-    fn previous(self) -> Option<Step> {
-        self.position().checked_sub(1).map(|i| Step::ALL[i])
     }
 }
 
@@ -128,6 +128,7 @@ pub struct Setup {
     pub services: Services,
     handle: Option<Handle<Setup>>,
     step: Step,
+    pages: Vec<Step>,
     pub language: language::State,
     pub keyboard: keyboard::State,
     pub privacy: privacy::State,
@@ -148,6 +149,7 @@ impl Setup {
             services,
             handle,
             step: Step::Welcome,
+            pages: Step::ALL.to_vec(),
             language: Default::default(),
             keyboard: Default::default(),
             privacy: Default::default(),
@@ -206,6 +208,23 @@ impl Setup {
         self.show_step();
     }
 
+    /// Walks only `pages`, from the first of them.
+    fn limit_to(&mut self, pages: Vec<Step>) {
+        let first = pages[0];
+        self.pages = pages;
+        self.open(first);
+    }
+
+    fn next_step(&self) -> Option<Step> {
+        let at = self.pages.iter().position(|s| *s == self.step)?;
+        self.pages.get(at + 1).copied()
+    }
+
+    fn previous_step(&self) -> Option<Step> {
+        let at = self.pages.iter().position(|s| *s == self.step)?;
+        at.checked_sub(1).map(|i| self.pages[i])
+    }
+
     fn show_step(&mut self) {
         let step = self.step;
         self.ui.set("setup_pages", "visible-child-name", step.id());
@@ -213,7 +232,7 @@ impl Setup {
         self.ui.set(
             "setup_back",
             "visible",
-            step.previous().is_some() && step != Step::Done,
+            self.previous_step().is_some() && step != Step::Done,
         );
         self.ui.set("setup_skip", "visible", step != Step::Done);
         self.ui.set("setup_forward", "visible", step != Step::Done);
@@ -257,13 +276,13 @@ impl Setup {
 
     fn advance(&mut self, apply: bool, ev: &mut Event<'_>) {
         self.leave(apply);
-        if let Some(next) = self.step.next() {
+        if let Some(next) = self.next_step() {
             self.go(next, ev);
         }
     }
 
     fn back(&mut self, ev: &mut Event<'_>) {
-        if let Some(previous) = self.step.previous() {
+        if let Some(previous) = self.previous_step() {
             self.go(previous, ev);
         }
     }
@@ -330,13 +349,19 @@ fn main() {
         .skip_while(|a| a != "--page")
         .nth(1)
         .and_then(|id| Step::find(&id));
+    let existing_user = std::env::args().any(|a| a == "--existing-user");
     Application::new("org.tunaos.Setup", "Initial Setup")
         .size(800.0, 600.0)
         .run(move |handle| {
             adw::icon::add(ICONS.iter().copied());
             let mut setup =
                 Setup::new(Settings::system(), Services::system(), Some(handle.clone()));
-            setup.open(first.unwrap_or(Step::Welcome));
+            if existing_user && first.is_none() {
+                let gis_ran = setup.config_home.join(stamps::DONE).exists();
+                setup.limit_to(Step::after_account(gis_ran));
+            } else {
+                setup.open(first.unwrap_or(Step::Welcome));
+            }
             handle.update(Setup::enter);
             setup
         });
@@ -377,6 +402,34 @@ mod tests {
             seen.push(t.app().step());
         }
         assert_eq!(seen, Step::ALL);
+    }
+
+    fn walk(t: &mut Tester<Setup>) -> Vec<Step> {
+        let mut seen = vec![t.app().step()];
+        while t.has("setup_forward") {
+            t.click("setup_forward");
+            seen.push(t.app().step());
+        }
+        seen
+    }
+
+    #[test]
+    fn an_existing_user_is_not_asked_twice() {
+        for (gis_ran, pages) in [
+            (
+                false,
+                vec![Step::Privacy, Step::Accounts, Step::Assistant, Step::Done],
+            ),
+            (true, vec![Step::Accounts, Step::Assistant, Step::Done]),
+        ] {
+            let mut t = start(Step::Welcome);
+            t.act(|s, ev| {
+                s.limit_to(Step::after_account(gis_ran));
+                s.enter(ev);
+            });
+            assert!(!t.has("setup_back"));
+            assert_eq!(walk(&mut t), pages);
+        }
     }
 
     #[test]

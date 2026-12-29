@@ -110,7 +110,7 @@ hand, and Mobile Network only with GNOME Settings' source, as it needs a real mo
 
 ## Tuna Setup
 
-`tuna-setup --existing-user` is GNOME Initial Setup's first-login mode: Welcome and language, Typing, Privacy, Time Zone, Online Accounts, AI Assistant and Done. Every page can be skipped; skipping changes nothing and leaves `org.tuna.shell default-agent` empty. When it ends it writes `gnome-initial-setup-done`, `gnome-initial-setup-ai-assistant-done` and `gnome-initial-setup-online-accounts-done` in the config folder, so it can take GNOME Initial Setup's place in the same systemd unit. `--page ID` opens a page.
+`tuna-setup` walks through Welcome and language, Typing, Privacy, Time Zone, Online Accounts, AI Assistant and Done. `tuna-setup --existing-user`, the first-login mode, asks nothing twice: the account exists, so the installer or GNOME Initial Setup has already asked for language, keyboard and time zone, and it shows Privacy, Online Accounts, AI Assistant and Done. When `gnome-initial-setup-done` is already there, GNOME Initial Setup made the account and asked about privacy too, so Privacy is left out as well. Every page can be skipped; skipping changes nothing and leaves `org.tuna.shell default-agent` empty. When it ends it writes `gnome-initial-setup-done`, `gnome-initial-setup-ai-assistant-done` and `gnome-initial-setup-online-accounts-done` in the config folder, so it can take GNOME Initial Setup's place in the same systemd unit. `--page ID` opens a page.
 
 The pages are GNOME Initial Setup's own `.ui` files in `apps/tuna-setup/data/ui`, read with `Ui::parse`. What its C code draws (the time zone map and bubble) is a `Ui::painter`, what it connects is `Ui::connect`, and the rows it builds are templates in `shims.blp`.
 
