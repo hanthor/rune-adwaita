@@ -3,9 +3,9 @@ use std::process::Command;
 use std::sync::Arc;
 
 use adw::prelude::*;
+use adw::ui::Signal;
 
 use crate::Setup;
-use crate::header::page_header;
 use crate::omp::{self, Provider, Session};
 
 const DEFAULT_AGENT: Key = Key::new("org.tuna.shell", "default-agent");
@@ -159,7 +159,7 @@ pub fn fake() -> Arc<dyn Backend> {
     Arc::new(Fake::default())
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Found {
     installed: Vec<&'static str>,
     omp: Option<PathBuf>,
@@ -197,7 +197,6 @@ struct Prompt {
     title: String,
     placeholder: String,
     secret: bool,
-    text: String,
 }
 
 #[derive(Default)]
@@ -208,16 +207,17 @@ struct SignIn {
     outbox: Vec<String>,
     serial: u64,
     providers: Vec<Provider>,
-    provider: String,
     listing: Option<String>,
     login: Option<Login>,
     prompt: Option<Prompt>,
+    prompt_shown: bool,
     status: Status,
 }
 
 #[derive(Default)]
 pub struct State {
     found: Found,
+    rows_for: Option<Found>,
     chosen: Option<&'static str>,
     sign_in: SignIn,
 }
@@ -228,18 +228,13 @@ impl State {
     }
 }
 
-pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
-    let backend = app.services.assistant.clone();
-    app.background(
-        ev,
-        move || probe(backend.as_ref()),
-        |s, found, _| {
-            s.assistant.found = found;
-            if s.assistant.offers_sign_in() {
-                list_providers(s, true);
-            }
-        },
-    );
+pub fn enter(app: &mut Setup, _: &mut adw::Event<'_>) {
+    app.assistant.found = probe(app.services.assistant.as_ref());
+    show_choices(app);
+    if app.assistant.offers_sign_in() {
+        list_providers(app, true);
+    }
+    sync(app);
 }
 
 pub fn apply(app: &mut Setup) {
@@ -321,6 +316,7 @@ pub fn stop_omp(app: &mut Setup) {
     sign_in.login = None;
     sign_in.prompt = None;
     sign_in.status.busy = false;
+    sync(app);
 }
 
 fn send(app: &mut Setup, line: String) -> bool {
@@ -362,11 +358,10 @@ fn start_login(app: &mut Setup) {
         say(&mut app.assistant.sign_in, false, "Sign-in cancelled.");
         return;
     }
-    let sign_in = &mut app.assistant.sign_in;
-    let chosen = sign_in.provider.clone();
-    let Some(provider) = sign_in.providers.iter().find(|p| p.id == chosen).cloned() else {
+    let Some(provider) = selected_provider(app) else {
         return;
     };
+    let sign_in = &mut app.assistant.sign_in;
     let request = next_request(sign_in);
     say(sign_in, true, format!("Signing in to {}…", provider.name));
     sign_in.login = Some(Login {
@@ -382,6 +377,11 @@ pub fn received(app: &mut Setup, generation: u64, line: Option<String>, _: &mut 
     if generation != app.assistant.sign_in.generation {
         return;
     }
+    handle_line(app, line);
+    sync(app);
+}
+
+fn handle_line(app: &mut Setup, line: Option<String>) {
     match line {
         Some(line) => handle(app, omp::parse(&line)),
         None => {
@@ -434,13 +434,11 @@ fn handle(app: &mut Setup, event: omp::Event) {
             if app.assistant.sign_in.prompt.is_some() {
                 reply_cancelled(app, &id);
             } else {
-                let text = String::new();
                 app.assistant.sign_in.prompt = Some(Prompt {
                     request: id,
                     title,
                     placeholder,
                     secret,
-                    text,
                 });
             }
         }
@@ -466,14 +464,11 @@ fn providers_received(app: &mut Setup, outcome: Result<serde_json::Value, String
             "Could not list the providers to sign in to.",
         );
     };
+    let previous = selected_provider(app).map(|p| p.id);
+    let sign_in = &mut app.assistant.sign_in;
     sign_in.providers = omp::providers(&data);
-    if !sign_in.providers.iter().any(|p| p.id == sign_in.provider) {
-        sign_in.provider = sign_in
-            .providers
-            .first()
-            .map(|p| p.id.clone())
-            .unwrap_or_default();
-    }
+    show_providers(app, previous);
+    let sign_in = &mut app.assistant.sign_in;
     if sign_in.providers.is_empty() {
         say(sign_in, false, "There are no providers to sign in to.");
     } else if sign_in.status.busy {
@@ -502,196 +497,217 @@ fn answer_prompt(app: &mut Setup, accept: bool) {
     let Some(prompt) = app.assistant.sign_in.prompt.take() else {
         return;
     };
+    let text = app.ui.string(PROMPT_ENTRY, "text");
     if accept {
-        send(app, omp::input_reply(&prompt.request, &prompt.text));
+        send(app, omp::input_reply(&prompt.request, &text));
     } else {
         reply_cancelled(app, &prompt.request);
     }
 }
 
-fn view_in_software(agent: &Agent, app_id: &'static str) -> Button<Setup> {
-    Button::new(format!("software-{}", agent.id), "View in Software").on_press(
-        move |s: &mut Setup, _| {
-            s.services
-                .assistant
-                .open_uri(&format!("appstream://{app_id}"))
-        },
-    )
+const APPS_GROUP: &str = "assistant/apps_group";
+const CLI_GROUP: &str = "assistant/cli_group";
+const SIGNIN_GROUP: &str = "assistant/signin_group";
+const PROVIDER_ROW: &str = "assistant/provider_row";
+const SIGN_IN_ROW: &str = "assistant/sign_in_row";
+const SIGNIN_SPINNER: &str = "assistant/signin_spinner";
+const SIGNIN_STATUS: &str = "assistant/signin_status_label";
+const AGENTS_SETUP_ROW: &str = "agents-setup-row";
+const INPUT_DIALOG: &str = "agent_input_dialog";
+const PROMPT_TITLE: &str = "prompt_title";
+const PROMPT_ENTRY: &str = "prompt_entry";
+const NONE_ID: &str = "none";
+
+fn row_id(agent_id: &str) -> String {
+    format!("agent-{agent_id}")
 }
 
-fn choice_row(state: &State, agent: &Agent, recommended: bool) -> RadioRow<Setup> {
-    let installed = state.found.installed.contains(&agent.id);
-    let id = agent.id;
-    let subtitle = match (&agent.source, installed, recommended) {
-        (Source::Program(program), ..) => (*program).to_owned(),
-        (_, true, true) => "Recommended".into(),
-        (_, true, false) => String::new(),
-        (_, false, true) => {
-            "Recommended. Not installed: you can get it from Software later.".into()
-        }
-        (_, false, false) => "Not installed: you can get it from Software later.".into(),
-    };
-    let row = RadioRow::new(format!("agent-{id}"), agent.name)
-        .subtitle(subtitle)
-        .active(state.chosen == Some(id))
-        .on_activated(move |s: &mut Setup, _| {
-            if installed {
-                choose(s, Some(id));
-            }
-        });
-    match agent.source {
-        Source::App(app_id) if !installed => row.suffix(view_in_software(agent, app_id)),
-        _ => row,
+fn software_button_id(agent_id: &str) -> String {
+    format!("software-{agent_id}")
+}
+
+fn choice_subtitle(agent: &Agent, installed: bool, recommended: bool) -> Option<&'static str> {
+    match (&agent.source, installed, recommended) {
+        (Source::Program(program), ..) => Some(program),
+        (_, true, true) => Some("Recommended"),
+        (_, true, false) => None,
+        (_, false, true) => Some("Recommended. Not installed: you can get it from Software later."),
+        (_, false, false) => Some("Not installed: you can get it from Software later."),
     }
 }
 
-fn agents_group(state: &State) -> PreferencesGroup<Setup> {
-    let apps = APPS
-        .iter()
-        .enumerate()
-        .map(|(i, agent)| choice_row(state, agent, i == 0));
-    let none = RadioRow::new("agent-none", "None")
-        .subtitle("No agent features")
-        .active(state.chosen.is_none())
-        .on_activated(|s: &mut Setup, _| choose(s, None));
-    apps.fold(PreferencesGroup::new().title("Assistant"), |g, row| {
-        g.row(row)
-    })
-    .row(none)
-}
-
-fn command_line_group(state: &State) -> Option<PreferencesGroup<Setup>> {
-    let found: Vec<_> = CLIS
-        .iter()
-        .filter(|a| state.found.installed.contains(&a.id))
-        .collect();
-    if found.is_empty() {
-        return None;
+fn add_choice(
+    app: &mut Setup,
+    group: &str,
+    id: &str,
+    title: &str,
+    subtitle: Option<&str>,
+    available: bool,
+    first_check: &mut Option<String>,
+) -> String {
+    let row = row_id(id);
+    let check = format!("{row}/check");
+    app.ui.append(group, "AgentRow", &row);
+    app.ui.set(&row, "title", title);
+    if let Some(subtitle) = subtitle {
+        app.ui.set(&row, "subtitle", subtitle);
     }
-    let group = PreferencesGroup::new()
-        .title("Command-Line Agents")
-        .description("Found on this computer. They open in a terminal.");
-    Some(
-        found
-            .into_iter()
-            .fold(group, |g, agent| g.row(choice_row(state, agent, false))),
-    )
-}
-
-fn agents_setup_group() -> PreferencesGroup<Setup> {
-    let open = Button::new("agents-setup", "Set Up").on_press(|s: &mut Setup, ev| {
-        if s.services.assistant.start_agents_setup().is_err() {
-            ev.toast("Couldn’t start the Agents setup");
-        }
-    });
-    PreferencesGroup::new().row(
-        ActionRow::new("agents-setup-row", "Agents Setup")
-            .subtitle("Finish setting up the Agents app")
-            .button(open),
-    )
-}
-
-fn status_line(status: &Status) -> Container<Setup> {
-    let line = hbox::<Setup>(8.0).centered();
-    let line = if status.busy {
-        line.child(Spinner::new(16.0))
-    } else {
-        line
-    };
-    line.child(Label::new(status.text.clone()).dimmed())
-}
-
-fn prompt_view(prompt: &Prompt) -> Container<Setup> {
-    let mut field = Entry::new("prompt-entry", prompt.title.clone(), prompt.text.clone())
-        .placeholder(prompt.placeholder.clone())
-        .on_change(|s: &mut Setup, text, _| {
-            if let Some(prompt) = &mut s.assistant.sign_in.prompt {
-                prompt.text = text;
-            }
-        });
-    if prompt.secret {
-        field = field.secret();
+    app.ui.set(&check, "sensitive", available);
+    match first_check {
+        Some(first) => app.ui.set_object(&check, "group", first),
+        None => *first_check = Some(check.clone()),
     }
-    let answers = hbox::<Setup>(12.0)
-        .centered()
-        .child(
-            Button::new("prompt-cancel", "Cancel")
-                .on_press(|s: &mut Setup, _| answer_prompt(s, false)),
-        )
-        .child(
-            Button::new("prompt-continue", "Continue")
-                .style(ButtonStyle::Suggested)
-                .on_press(|s: &mut Setup, _| answer_prompt(s, true)),
-        );
-    vbox::<Setup>(12.0)
-        .child(Label::new(prompt.title.clone()))
-        .child(field)
-        .child(answers)
+    app.ui.connect(&check, "toggled", &format!("choose:{id}"));
+    row
 }
 
-fn sign_in_view(sign_in: &SignIn) -> Container<Setup> {
-    let signing_in = sign_in.login.is_some();
-    let choices = sign_in.providers.iter().map(|p| {
-        let label = if p.signed_in {
+fn add_software_button(app: &mut Setup, row: &str, agent_id: &str) {
+    let button = software_button_id(agent_id);
+    app.ui.append(row, "GtkButton", &button);
+    app.ui.set(&button, "label", "_View in Software");
+    app.ui.set(&button, "use-underline", true);
+    app.ui.set(&button, "valign", "center");
+    app.ui.connect(&button, "clicked", &format!("software:{agent_id}"));
+}
+
+fn add_app_choice(app: &mut Setup, agent: &Agent, recommended: bool, first: &mut Option<String>) {
+    let installed = app.assistant.found.installed.contains(&agent.id);
+    let subtitle = choice_subtitle(agent, installed, recommended);
+    let row = add_choice(app, APPS_GROUP, agent.id, agent.name, subtitle, installed, first);
+    if !installed {
+        add_software_button(app, &row, agent.id);
+    }
+}
+
+fn remove_choices(app: &mut Setup) {
+    for agent in APPS.iter().chain(&CLIS) {
+        app.ui.remove(&software_button_id(agent.id));
+        app.ui.remove(&row_id(agent.id));
+    }
+    app.ui.remove(&row_id(NONE_ID));
+    app.ui.remove(AGENTS_SETUP_ROW);
+}
+
+fn show_choices(app: &mut Setup) {
+    let found = app.assistant.found.clone();
+    if app.assistant.rows_for.as_ref() == Some(&found) {
+        return;
+    }
+    remove_choices(app);
+    let mut first = None;
+    for (i, agent) in APPS.iter().enumerate() {
+        add_app_choice(app, agent, i == 0, &mut first);
+    }
+    add_choice(app, APPS_GROUP, NONE_ID, "None", Some("No agent features"), true, &mut first);
+    app.ui.append(APPS_GROUP, "AgentsSetupRow", AGENTS_SETUP_ROW);
+    let mut any_cli = false;
+    for agent in CLIS.iter().filter(|a| found.installed.contains(&a.id)) {
+        let subtitle = choice_subtitle(agent, true, false);
+        add_choice(app, CLI_GROUP, agent.id, agent.name, subtitle, true, &mut first);
+        any_cli = true;
+    }
+    app.ui.set(CLI_GROUP, "visible", any_cli);
+    if app.assistant.chosen.is_some_and(|id| !found.installed.contains(&id)) {
+        app.assistant.chosen = None;
+    }
+    let chosen = app.assistant.chosen.unwrap_or(NONE_ID);
+    app.ui.set(&format!("{}/check", row_id(chosen)), "active", true);
+    app.assistant.rows_for = Some(found);
+}
+
+fn selected_provider(app: &Setup) -> Option<Provider> {
+    let selected = app.ui.number(PROVIDER_ROW, "selected") as usize;
+    app.assistant.sign_in.providers.get(selected).cloned()
+}
+
+fn show_providers(app: &mut Setup, keep: Option<String>) {
+    let providers = app.assistant.sign_in.providers.clone();
+    let names = providers.iter().map(|p| {
+        if p.signed_in {
             format!("{} (signed in)", p.name)
         } else {
             p.name.clone()
-        };
-        adw::Choice::new(p.id.clone(), label)
+        }
     });
-    let providers = ComboRow::new("provider", "Provider", choices)
-        .selected(sign_in.provider.clone())
-        .enabled(!signing_in && !sign_in.providers.is_empty())
-        .on_select(|s: &mut Setup, id, _| s.assistant.sign_in.provider = id);
-    let button = ButtonRow::new(
-        "sign-in",
-        if signing_in {
-            "Cancel Sign-In"
-        } else {
-            "Sign In"
-        },
-    )
-    .enabled(signing_in || !sign_in.providers.is_empty())
-    .on_activated(|s: &mut Setup, _| start_login(s));
-    let group = PreferencesGroup::new()
-        .title("Sign In")
-        .description(
-            "Optionally sign in to a model provider now. Your sign-in is kept in your home folder.",
-        )
-        .row(providers)
-        .row(button);
-    let mut view = vbox::<Setup>(12.0).child(group);
-    if let Some(prompt) = &sign_in.prompt {
-        view = view.child(prompt_view(prompt));
-    }
-    view.child(status_line(&sign_in.status))
+    app.ui.set_strings(PROVIDER_ROW, names);
+    let selected = providers.iter().position(|p| Some(&p.id) == keep.as_ref());
+    app.ui.set(PROVIDER_ROW, "selected", selected.unwrap_or(0) as f64);
 }
 
-pub fn view(app: &Setup) -> Container<Setup> {
+fn sync_prompt(app: &mut Setup) {
+    let shown = app.assistant.sign_in.prompt_shown;
+    match &app.assistant.sign_in.prompt {
+        Some(prompt) if !shown => {
+            app.ui.set(PROMPT_TITLE, "label", prompt.title.clone());
+            app.ui.set(PROMPT_ENTRY, "placeholder-text", prompt.placeholder.clone());
+            app.ui.set(PROMPT_ENTRY, "visibility", !prompt.secret);
+            app.ui.set(PROMPT_ENTRY, "text", "");
+            app.ui.present(INPUT_DIALOG);
+            app.assistant.sign_in.prompt_shown = true;
+        }
+        None if shown => {
+            app.ui.close(INPUT_DIALOG);
+            app.assistant.sign_in.prompt_shown = false;
+        }
+        _ => {}
+    }
+}
+
+fn sync(app: &mut Setup) {
     let state = &app.assistant;
-    let mut groups = vbox::<Setup>(18.0)
-        .child(page_header(
-            "system-run-symbolic",
-            "AI Assistant",
-            "Choose an assistant to help with tasks on this computer. Agent features stay off unless you choose one.",
-        ))
-        .child(agents_group(state));
-    if let Some(group) = command_line_group(state) {
-        groups = groups.child(group);
+    let sign_in = &state.sign_in;
+    let signing_in = sign_in.login.is_some();
+    let have_providers = !sign_in.providers.is_empty();
+    let (busy, text) = (sign_in.status.busy, sign_in.status.text.clone());
+    let offers = state.offers_sign_in();
+    let agents_chosen = state.chosen == Some("agents");
+    let title = if signing_in { "_Cancel Sign-In" } else { "_Sign In" };
+    app.ui.set(SIGNIN_GROUP, "visible", offers);
+    app.ui.set(SIGNIN_SPINNER, "visible", busy);
+    app.ui.set(SIGNIN_STATUS, "label", text);
+    app.ui.set(SIGN_IN_ROW, "title", title);
+    app.ui.set(SIGN_IN_ROW, "sensitive", signing_in || have_providers);
+    app.ui.set(PROVIDER_ROW, "sensitive", !signing_in && have_providers);
+    app.ui.set(AGENTS_SETUP_ROW, "visible", agents_chosen);
+    sync_prompt(app);
+}
+
+fn agent_named(id: &str) -> Option<&'static Agent> {
+    APPS.iter().chain(&CLIS).find(|a| a.id == id)
+}
+
+fn choose_from_toggle(app: &mut Setup, id: &str) {
+    let check = format!("{}/check", row_id(id));
+    if !app.ui.bool(&check, "active") {
+        return;
     }
-    if state.chosen == Some("agents") {
-        groups = groups.child(agents_setup_group());
+    choose(app, agent_named(id).map(|a| a.id));
+}
+
+fn open_in_software(app: &mut Setup, id: &str) {
+    if let Some(Source::App(app_id)) = agent_named(id).map(|a| &a.source) {
+        app.services.assistant.open_uri(&format!("appstream://{app_id}"));
     }
-    if state.offers_sign_in() {
-        groups = groups.child(sign_in_view(&state.sign_in));
+}
+
+pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool {
+    match signal.handler.split_once(':') {
+        Some(("choose", id)) => choose_from_toggle(app, id),
+        Some(("software", id)) => open_in_software(app, id),
+        _ => match signal.handler.as_str() {
+            "agents_setup" => {
+                if app.services.assistant.start_agents_setup().is_err() {
+                    ev.toast("Couldn’t start the Agents setup");
+                }
+            }
+            "sign_in_row_activated_cb" => start_login(app),
+            "prompt_continue" => answer_prompt(app, true),
+            "prompt_cancel" | "prompt_closed" => answer_prompt(app, false),
+            _ => return false,
+        },
     }
-    let footer = Label::new("Apps that are not installed can be installed later from Software. Nothing is installed now.")
-        .dimmed()
-        .centered();
-    vbox::<Setup>(18.0)
-        .margin(12.0, 24.0)
-        .child(Clamp::new(groups).max_width(420.0))
-        .child(footer)
+    sync(app);
+    true
 }
 
 #[cfg(test)]
@@ -713,7 +729,7 @@ mod tests {
 
     fn assistant_page(fake: &Arc<Fake>) -> Tester<Setup> {
         let mut setup = Setup::new(Settings::memory(), Services::fake(), None);
-        setup.step = Step::Assistant;
+        setup.open(Step::Assistant);
         let mut t = Tester::new(setup, (800.0, 2400.0));
         let backend = fake.clone();
         t.act(move |s, ev| {
@@ -721,6 +737,10 @@ mod tests {
             enter(s, ev);
         });
         t
+    }
+
+    fn offers_sign_in(t: &Tester<Setup>) -> bool {
+        t.app().ui.bool(SIGNIN_GROUP, "visible")
     }
 
     fn feed(t: &mut Tester<Setup>, line: &str) {
@@ -780,6 +800,7 @@ mod tests {
     fn agents_that_are_not_installed_cannot_be_chosen_but_open_the_software_centre() {
         let fake = fake_with(&[], &["claude"]);
         let mut t = assistant_page(&fake);
+        assert!(!t.app().ui.bool("agent-agents/check", "sensitive"));
         t.click("agent-agents");
         assert_eq!(t.app().assistant.chosen, None);
         t.click("software-agents");
@@ -797,9 +818,10 @@ mod tests {
     fn agents_setup_is_handed_off() {
         let fake = fake_with(&["org.tunaos.Agents"], &[]);
         let mut t = assistant_page(&fake);
-        assert!(!t.has("agents-setup"));
+        assert!(!t.app().ui.bool(AGENTS_SETUP_ROW, "visible"));
         t.click("agent-agents");
-        t.click("agents-setup");
+        assert!(t.app().ui.bool(AGENTS_SETUP_ROW, "visible"));
+        t.click("agents-setup-row");
         assert_eq!(fake.agents_setups.load(Ordering::SeqCst), 1);
     }
 
@@ -807,14 +829,14 @@ mod tests {
     fn sign_in_is_offered_to_omp_and_agents_only_when_omp_exists() {
         let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &["claude"]));
         t.click("agent-agents");
-        assert!(!t.has("sign-in"));
+        assert!(!offers_sign_in(&t));
 
         let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &["omp", "claude"]));
-        assert!(!t.has("sign-in"));
+        assert!(!offers_sign_in(&t));
         t.click("agent-claude");
-        assert!(!t.has("sign-in"));
+        assert!(!offers_sign_in(&t));
         t.click("agent-omp");
-        assert!(t.has("sign-in"));
+        assert!(offers_sign_in(&t));
     }
 
     #[test]
@@ -837,7 +859,7 @@ mod tests {
             &mut t,
             r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"anthropic","name":"Anthropic","available":true}]}}"#,
         );
-        t.click("sign-in");
+        t.click("sign_in_row");
         assert_eq!(
             sent(&fake)[1],
             serde_json::json!({"id": "gis-2", "type": "login", "providerId": "anthropic"})
@@ -853,10 +875,14 @@ mod tests {
             &mut t,
             r#"{"type":"extension_ui_request","id":"q1","method":"input","title":"Paste the code"}"#,
         );
-        t.click("prompt-continue");
+        assert!(t.reads("Paste the code"));
+        t.click("prompt_entry-entry");
+        t.type_text("abc123");
+        t.click("prompt_continue_button");
+        assert!(!t.reads("Paste the code"));
         assert_eq!(
             sent(&fake)[2],
-            serde_json::json!({"id": "q1", "type": "extension_ui_response", "value": ""})
+            serde_json::json!({"id": "q1", "type": "extension_ui_response", "value": "abc123"})
         );
 
         feed(&mut t, r#"{"type":"response","id":"gis-2","success":true}"#);
@@ -877,7 +903,7 @@ mod tests {
             &mut t,
             r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"openai","name":"OpenAI","available":true}]}}"#,
         );
-        t.click("sign-in");
+        t.click("sign_in_row");
 
         feed(
             &mut t,
@@ -909,16 +935,51 @@ mod tests {
             &mut t,
             r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"openai","name":"OpenAI","available":true}]}}"#,
         );
-        t.click("sign-in");
-        t.click("sign-in");
+        t.click("sign_in_row");
+        t.click("sign_in_row");
         assert!(t.app().assistant.sign_in.session.is_none());
         assert_eq!(t.app().assistant.sign_in.status.text, "Sign-in cancelled.");
 
         t.act(|s, ev| received(s, stale, None, ev));
         assert_eq!(t.app().assistant.sign_in.status.text, "Sign-in cancelled.");
     }
-}
 
-pub fn signal(_: &mut Setup, _: &adw::ui::Signal, _: &mut adw::Event<'_>) -> bool {
-    false
+    #[test]
+    fn closing_the_input_dialog_cancels_the_question() {
+        let fake = fake_with(&[], &["omp"]);
+        let mut t = assistant_page(&fake);
+        t.click("agent-omp");
+        feed(&mut t, r#"{"type":"ready"}"#);
+        feed(
+            &mut t,
+            r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"openai","name":"OpenAI","available":true}]}}"#,
+        );
+        t.click("sign_in_row");
+        feed(
+            &mut t,
+            r#"{"type":"extension_ui_request","id":"q1","method":"input","title":"Code"}"#,
+        );
+        t.click("prompt_cancel_button");
+        assert_eq!(
+            sent(&fake)[2],
+            serde_json::json!({"id": "q1", "type": "extension_ui_response", "cancelled": true})
+        );
+    }
+
+    #[test]
+    fn the_sign_in_row_turns_into_cancel_while_signing_in() {
+        let fake = fake_with(&[], &["omp"]);
+        let mut t = assistant_page(&fake);
+        t.click("agent-omp");
+        assert!(!t.app().ui.bool("sign_in_row", "sensitive"));
+        feed(&mut t, r#"{"type":"ready"}"#);
+        feed(
+            &mut t,
+            r#"{"type":"response","id":"gis-1","success":true,"data":{"providers":[{"id":"openai","name":"OpenAI","available":true}]}}"#,
+        );
+        assert!(t.app().ui.bool("sign_in_row", "sensitive"));
+        t.click("sign_in_row");
+        assert_eq!(t.app().ui.string("sign_in_row", "title"), "_Cancel Sign-In");
+        assert!(!t.app().ui.bool("provider_row", "sensitive"));
+    }
 }

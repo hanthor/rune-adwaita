@@ -4,3 +4,69 @@ using Adw 1;
 template $GisPage: Adw.Bin {}
 
 template $GisLocationEntry: Gtk.SearchEntry {}
+
+template $AgentRow: Adw.ActionRow {
+  activatable-widget: check;
+
+  [prefix]
+  Gtk.CheckButton check {
+    valign: center;
+  }
+}
+
+template $AgentsSetupRow: Adw.ActionRow {
+  title: _("Agents Setup");
+  subtitle: _("Finish setting up the Agents app");
+  activatable-widget: agents_setup_button;
+  visible: false;
+
+  [suffix]
+  Gtk.Button agents_setup_button {
+    valign: center;
+    label: _("_Set Up");
+    use-underline: true;
+    clicked => $agents_setup();
+  }
+}
+
+Adw.Dialog agent_input_dialog {
+  title: _("Sign In");
+  content-width: 360;
+  closed => $prompt_closed();
+
+  child: Gtk.Box {
+    orientation: vertical;
+    spacing: 12;
+    margin-top: 24;
+    margin-bottom: 24;
+    margin-start: 24;
+    margin-end: 24;
+
+    Gtk.Label prompt_title {
+      wrap: true;
+    }
+
+    Gtk.Entry prompt_entry {}
+
+    Gtk.Box {
+      spacing: 12;
+      halign: end;
+
+      Gtk.Button prompt_cancel_button {
+        label: _("_Cancel");
+        use-underline: true;
+        clicked => $prompt_cancel();
+      }
+
+      Gtk.Button prompt_continue_button {
+        label: _("C_ontinue");
+        use-underline: true;
+        clicked => $prompt_continue();
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+  };
+}
