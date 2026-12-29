@@ -31,6 +31,7 @@ SETTLE=${SETTLE:-6}
 ALL_PAGES="welcome language keyboard network privacy timezone software account password parental_controls parent_password online_accounts ai_assistant summary"
 export GSETTINGS_BACKEND=memory XDG_CURRENT_DESKTOP=GNOME UNDER_JHBUILD=1
 export GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none GIO_USE_VFS=local
+export ADW_DISABLE_PORTAL=1 GDK_DEBUG=no-portals
 export GIS_ALWAYS_SHOW_NETWORK_PAGE=1 MOCK_WITHOUT=org.freedesktop.ModemManager1
 export LANG=en_US.UTF-8 NO_AT_BRIDGE=1
 unset DISPLAY
@@ -103,7 +104,9 @@ shot() { # real|ours ID SHOWN KEYS BUILD
   pkill -P "$mock" || true
   kill "$mock" "$sway" 2>/dev/null || true
   wait 2>/dev/null || true
-  rm -rf "$run"
+  # A document portal started on the made-up bus leaves a mount behind.
+  umount -l "$run/doc" 2>/dev/null || true
+  rm -rf "$run" 2>/dev/null || true
 }
 
 while read -r id shown keys build <&3; do
