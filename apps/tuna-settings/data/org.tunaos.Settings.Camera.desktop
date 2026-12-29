@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Webcam Settings
+Comment=Set cameras up as they are connected
+Exec=tuna-settings camera-watch
+OnlyShowIn=Runa;
+NoDisplay=true
