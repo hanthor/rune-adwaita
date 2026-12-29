@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use adw::rune::{Color, El, Pixels, SurfaceFit, col, el, text};
+use adw::ui::{Painted, Signal};
 use gio::glib::prelude::ToVariant;
 use gio::glib::variant::ObjectPath;
 
 use crate::dbus::{self, Call, Side};
-use crate::header::page_header;
 use crate::items::matching;
 use crate::{Item, Setup};
 
@@ -214,11 +214,19 @@ impl Backend for System {
     }
 }
 
+const SEARCH: &str = "timezone/search_entry/location_search";
+const RESULTS: &str = "timezone/search_entry/location_results";
+const MAP: &str = "timezone/map";
+const SEARCH_BUBBLE: &str = "timezone/search_overlay";
+const CITY_ROW: &str = "TimezoneCityRow";
+const MAP_CLASS: &str = "CcTimezoneMap";
+
 #[derive(Default)]
 pub struct State {
     zones: Vec<Zone>,
     items: Vec<Item>,
-    search: String,
+    shown: Vec<String>,
+    typed: bool,
     selected: Option<String>,
     position: Option<(f64, f64)>,
 }
@@ -228,32 +236,105 @@ impl State {
         let id = self.selected.as_deref()?;
         self.zones.iter().find(|z| z.id == id)
     }
+}
 
-    fn browsing(&self) -> bool {
-        let label = self.zone().map(Zone::label).unwrap_or_default();
-        !self.search.trim().is_empty() && self.search != label
+fn show_zone(app: &mut Setup, id: &str) {
+    app.timezone.selected = Some(id.to_owned());
+    let Some(zone) = app.timezone.zone().cloned() else {
+        return;
+    };
+    app.ui.set(MAP, "selected", true);
+    app.ui.set(MAP, "latitude", zone.latitude);
+    app.ui.set(MAP, "longitude", zone.longitude);
+    app.ui.set(MAP, "label", zone.label());
+    app.ui.set(MAP, "zone", zone.id);
+    app.ui.set(SEARCH_BUBBLE, "visible", false);
+    clear_results(app);
+}
+
+fn choose_from_search(app: &mut Setup, id: &str) {
+    show_zone(app, id);
+    let label = app.timezone.zone().map(Zone::label).unwrap_or_default();
+    app.ui.set(SEARCH, "text", label);
+}
+
+fn choose_from_map(app: &mut Setup, id: &str) {
+    show_zone(app, id);
+    app.ui.set(SEARCH, "text", "");
+}
+
+fn clear_results(app: &mut Setup) {
+    for row in app.ui.instances(CITY_ROW) {
+        app.ui.remove(&row);
     }
+    app.timezone.shown.clear();
+    app.ui.set(RESULTS, "visible", false);
 }
 
-fn choose(state: &mut State, id: &str) {
-    state.selected = Some(id.to_owned());
-    state.search = state.zone().map(Zone::label).unwrap_or_default();
+fn list_matches(app: &mut Setup) {
+    clear_results(app);
+    let search = app.ui.string(SEARCH, "text");
+    if search.trim().is_empty() {
+        return;
+    }
+    let found: Vec<Item> = matching(&app.timezone.items, &search, "")
+        .into_iter()
+        .take(SHOWN)
+        .cloned()
+        .collect();
+    for (index, item) in found.iter().enumerate() {
+        let row = format!("city_{index}");
+        app.ui.append(RESULTS, CITY_ROW, &row);
+        app.ui.set(&row, "title", item.title.clone());
+        app.ui.set(&row, "subtitle", item.subtitle.clone());
+        app.timezone.shown.push(item.id.clone());
+    }
+    app.ui.set(RESULTS, "visible", !found.is_empty());
 }
 
-fn detect(state: &mut State) {
-    if state.selected.is_some() {
+fn detect(app: &mut Setup) {
+    let state = &app.timezone;
+    if state.selected.is_some() || state.typed {
         return;
     }
     let Some((latitude, longitude)) = state.position else {
         return;
     };
     if let Some(zone) = nearest(&state.zones, latitude, longitude).map(|z| z.id.clone()) {
-        choose(state, &zone);
+        choose_from_search(app, &zone);
     }
 }
 
 fn location_allowed(app: &Setup) -> bool {
     !app.settings.has(LOCATION) || app.settings.bool(LOCATION)
+}
+
+pub fn signal(app: &mut Setup, signal: &Signal, _: &mut adw::Event<'_>) -> bool {
+    match (signal.handler.as_str(), signal.name.as_str()) {
+        ("search_changed", _) => {
+            app.timezone.typed = true;
+            list_matches(app);
+        }
+        ("city_chosen", _) => {
+            let index = signal
+                .object
+                .strip_prefix("city_")
+                .and_then(|i| i.parse::<usize>().ok());
+            let Some(id) = index.and_then(|i| app.timezone.shown.get(i).cloned()) else {
+                return false;
+            };
+            choose_from_search(app, &id);
+        }
+        (MAP_CLASS, "pressed") => {
+            let (x, y) = pressed_on_picture(app);
+            let Some(id) = nearest_to_point(&app.timezone.zones, x, y).map(|z| z.id.clone()) else {
+                return false;
+            };
+            choose_from_map(app, &id);
+        }
+        _ => return false,
+    }
+    true
 }
 
 pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
@@ -270,7 +351,7 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
                 .map(|z| Item::new(z.id.clone(), z.city.clone()).subtitle(z.country.clone()))
                 .collect();
             s.timezone.zones = zones;
-            detect(&mut s.timezone);
+            detect(s);
         },
     );
     if !location_allowed(app) {
@@ -282,7 +363,7 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
         move || backend.locate(),
         |s, position, _| {
             s.timezone.position = position;
-            detect(&mut s.timezone);
+            detect(s);
         },
     );
 }
@@ -350,6 +431,25 @@ pub fn map_point(latitude: f64, longitude: f64) -> (f32, f32) {
     )
 }
 
+fn pressed_on_picture(app: &Setup) -> (f32, f32) {
+    let number = |property| app.ui.number(MAP, property) as f32;
+    let margin = |size: f32, picture: f32| (size - picture).max(0.0) / 2.0;
+    (
+        number("pressed-x") - margin(number("width"), MAP_WIDTH),
+        number("pressed-y") - margin(number("height"), MAP_HEIGHT),
+    )
+}
+
+fn nearest_to_point(zones: &[Zone], x: f32, y: f32) -> Option<&Zone> {
+    let squared_distance = |zone: &Zone| {
+        let (zone_x, zone_y) = map_point(zone.latitude, zone.longitude);
+        (zone_x - x).powi(2) + (zone_y - y).powi(2)
+    };
+    zones
+        .iter()
+        .min_by(|a, b| squared_distance(a).total_cmp(&squared_distance(b)))
+}
+
 fn bubble(lines: El) -> El {
     col()
         .px(24.0)
@@ -359,91 +459,71 @@ fn bubble(lines: El) -> El {
         .child(lines)
 }
 
-struct Map {
-    zone: Option<Zone>,
-}
-
-impl Widget<Setup> for Map {
-    fn build(self: Box<Self>, b: &mut adw::Build<'_, Setup>) -> El {
-        let s = b.style;
-        let word = |content: String, bold: bool| {
-            let font = if bold { s.heading() } else { s.smaller() };
-            text(content)
-                .font(font)
-                .color(Color::srgb(0xffffff))
-                .a11y_hidden()
-        };
-        let mut frame = el()
-            .size(MAP_WIDTH, MAP_HEIGHT)
-            .radius(6.0)
-            .border(1.0, s.border());
-        if let Some((pixels, _)) = picture("map") {
-            frame = frame.pixels_fit(&pixels, SurfaceFit::Fit);
-        }
-        let Some(zone) = self.zone else {
-            let hint = bubble(col().child(word("Please search for a nearby city".into(), true)));
-            let layer = col()
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .center()
-                .child(hint);
-            return frame.child(layer);
-        };
-        let (x, y) = map_point(zone.latitude, zone.longitude);
-        let words = col()
-            .child(word(zone.label(), true))
-            .child(word(zone.id.clone(), false));
-        let on_left = x >= MAP_WIDTH / 2.0;
-        let bubble_x = if on_left { x - 25.0 - 190.0 } else { x + 25.0 };
-        let label = bubble(words)
-            .absolute(bubble_x.clamp(0.0, MAP_WIDTH - 190.0), (y - 24.0).max(0.0))
-            .w(190.0);
-        frame = frame.child(label);
-        match picture("pin") {
-            Some((pixels, (w, h))) => frame.child(
-                el().size(w, h)
-                    .absolute(x - PIN_HOT_POINT.0, y - PIN_HOT_POINT.1)
-                    .pixels_fit(&pixels, SurfaceFit::Fit)
-                    .label(format!("Current timezone: {}", zone.label())),
-            ),
-            None => frame,
-        }
-    }
-}
-
-pub fn view(app: &Setup) -> Container<Setup> {
-    let state = &app.timezone;
-    let search = Entry::new("timezone-search", "Search", state.search.clone())
-        .icon("system-search-symbolic")
-        .on_change(|s: &mut Setup, text, _| s.timezone.search = text);
-    let below = if state.browsing() {
-        let found = matching(&state.items, &state.search, "");
-        let mut group = PreferencesGroup::new();
-        for item in found.into_iter().take(SHOWN) {
-            let id = item.id.clone();
-            group = group.row(
-                ActionRow::new(format!("zone-{}", item.id), item.title.clone())
-                    .subtitle(item.subtitle.clone())
-                    .on_activated(move |s: &mut Setup, _| choose(&mut s.timezone, &id)),
-            );
-        }
-        vbox::<Setup>(0.0).child(group)
-    } else {
-        vbox::<Setup>(0.0).centered().child(Map {
-            zone: state.zone().cloned(),
-        })
-    };
-    vbox::<Setup>(18.0)
-        .margin(12.0, 24.0)
-        .child(page_header(
-            "find-location-symbolic",
-            "Time Zone",
-            "The time zone will be set automatically if your location can be found. \
-             You can also search for a city to set it yourself.",
+pub fn paint_bubble(bubble: &Painted<'_>) -> El {
+    let white = Color::srgb(0xffffff);
+    col()
+        .size(240.0, 160.0)
+        .center()
+        .gap(12.0)
+        .radius(18.0)
+        .fill(Color::srgb(0x000000).alpha(0.6))
+        .child(adw::icon::symbolic(
+            &bubble.string("icon-name"),
+            64.0,
+            white,
         ))
-        .child(Clamp::new(search).max_width(420.0))
-        .child(below)
+        .child(
+            text(bubble.string("label"))
+                .font(bubble.style.heading())
+                .color(white),
+        )
+}
+
+pub fn paint_map(map: &Painted<'_>) -> El {
+    let s = map.style;
+    let mut frame = el()
+        .size(MAP_WIDTH, MAP_HEIGHT)
+        .radius(6.0)
+        .border(1.0, s.border());
+    if let Some((pixels, _)) = picture("map") {
+        frame = frame.pixels_fit(&pixels, SurfaceFit::Fit);
+    }
+    if map.bool("selected", false) {
+        frame = pin_zone(map, frame);
+    }
+    col().w_full().h_full().center().child(frame)
+}
+
+fn pin_zone(map: &Painted<'_>, frame: El) -> El {
+    let s = map.style;
+    let word = |content: String, bold: bool| {
+        let font = if bold { s.heading() } else { s.smaller() };
+        text(content)
+            .font(font)
+            .color(Color::srgb(0xffffff))
+            .a11y_hidden()
+    };
+    let (x, y) = map_point(map.number("latitude", 0.0), map.number("longitude", 0.0));
+    let label = map.string("label");
+    let words = col()
+        .child(word(label.clone(), true))
+        .child(word(map.string("zone"), false));
+    let on_left = x >= MAP_WIDTH / 2.0;
+    let bubble_x = if on_left { x - 25.0 - 190.0 } else { x + 25.0 };
+    let frame = frame.child(
+        bubble(words)
+            .absolute(bubble_x.clamp(0.0, MAP_WIDTH - 190.0), (y - 24.0).max(0.0))
+            .w(190.0),
+    );
+    match picture("pin") {
+        Some((pixels, (w, h))) => frame.child(
+            el().size(w, h)
+                .absolute(x - PIN_HOT_POINT.0, y - PIN_HOT_POINT.1)
+                .pixels_fit(&pixels, SurfaceFit::Fit)
+                .label(format!("Current timezone: {label}")),
+        ),
+        None => frame,
+    }
 }
 
 #[cfg(test)]
@@ -507,36 +587,52 @@ mod tests {
         t.act(move |s, ev| {
             s.settings.set_bool(LOCATION, true);
             s.services.timezone = installed;
+            s.timezone = State::default();
             enter(s, ev);
         });
         (t, backend)
     }
 
+    fn hint_visible(t: &adw::testing::Tester<Setup>) -> bool {
+        t.app().ui.get(SEARCH_BUBBLE, "visible") != Some(false.into())
+    }
+
+    fn search_for(t: &mut adw::testing::Tester<Setup>, city: &str) {
+        t.click("location_search-entry");
+        t.type_text(city);
+    }
+
     #[test]
     fn searching_for_a_city_and_going_on_sets_its_zone() {
         let (mut t, backend) = open(None);
-        t.click("timezone-search-entry");
-        t.type_text("tokyo");
-        t.click("zone-Asia/Tokyo");
-        t.click("next");
+        search_for(&mut t, "tokyo");
+        t.click("city_0");
+        assert_eq!(t.app().ui.string(SEARCH, "text"), "Tokyo, Japan");
+        assert!(!hint_visible(&t));
+        t.click("setup_forward");
         assert_eq!(*backend.set.lock().unwrap(), ["Asia/Tokyo"]);
     }
 
     #[test]
     fn skipping_sets_nothing() {
         let (mut t, backend) = open(None);
-        t.click("timezone-search-entry");
-        t.type_text("tokyo");
-        t.click("zone-Asia/Tokyo");
-        t.click("skip");
+        search_for(&mut t, "tokyo");
+        t.click("city_0");
+        t.click("setup_skip");
         assert!(backend.set.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_hint_shows_until_a_city_is_chosen() {
+        let (t, _) = open(None);
+        assert!(hint_visible(&t));
     }
 
     #[test]
     fn the_found_location_fills_in_the_nearest_zone() {
         let (mut t, backend) = open(Some((48.9, 2.3)));
         assert_eq!(t.app().timezone.selected.as_deref(), Some("Europe/Berlin"));
-        t.click("next");
+        t.click("setup_forward");
         assert_eq!(*backend.set.lock().unwrap(), ["Europe/Berlin"]);
     }
 
@@ -544,11 +640,47 @@ mod tests {
     fn a_chosen_city_is_not_replaced_by_the_found_location() {
         let (mut t, _) = open(None);
         t.act(|s, _| {
-            choose(&mut s.timezone, "Asia/Tokyo");
+            choose_from_search(s, "Asia/Tokyo");
             s.timezone.position = Some((52.5, 13.4));
-            detect(&mut s.timezone);
+            detect(s);
         });
         assert_eq!(t.app().timezone.selected.as_deref(), Some("Asia/Tokyo"));
+    }
+
+    #[test]
+    fn typing_stops_waiting_for_the_found_location() {
+        let (mut t, _) = open(None);
+        search_for(&mut t, "zzz");
+        t.act(|s, _| {
+            s.timezone.position = Some((52.5, 13.4));
+            detect(s);
+        });
+        assert_eq!(t.app().timezone.selected, None);
+    }
+
+    #[test]
+    fn pressing_the_map_picks_the_nearest_zone_and_clears_the_search() {
+        let (mut t, _) = open(None);
+        search_for(&mut t, "tokyo");
+        let (x, y) = map_point(40.7, -74.0);
+        t.act(move |s, ev| {
+            s.ui.set(MAP, "width", f64::from(MAP_WIDTH) + 200.0);
+            s.ui.set(MAP, "height", f64::from(MAP_HEIGHT));
+            s.ui.set(MAP, "pressed-x", f64::from(x) + 100.0);
+            s.ui.set(MAP, "pressed-y", f64::from(y));
+            let pressed = Signal {
+                handler: MAP_CLASS.into(),
+                object: "map".into(),
+                name: "pressed".into(),
+                detail: None,
+            };
+            assert!(signal(s, &pressed, ev));
+        });
+        assert_eq!(
+            t.app().timezone.selected.as_deref(),
+            Some("America/New_York")
+        );
+        assert_eq!(t.app().ui.string(SEARCH, "text"), "");
     }
 
     #[test]

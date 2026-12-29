@@ -1,4 +1,4 @@
-//! Symbolic icons by name, from the installed icon themes.
+//! Icons by name, from the installed icon themes: symbolic ones in one colour, others in their own.
 //!
 //! Like GTK, this looks an icon up at run time, so an app shows the desktop's own icons and
 //! ships none. The few glyphs that widgets cannot do without have a built-in fallback.
@@ -8,7 +8,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
-use rune::{Color, El, Icon, IconSource, OwnedIcon, el, icon};
+use rune::{
+    Color, El, Icon, IconSource, OwnedIcon, Pixels, SurfaceFit, SvgRasterOptions, el, icon,
+    svg_rgba_with_options,
+};
 
 const CONTEXTS: [&str; 10] = [
     "actions",
@@ -168,14 +171,76 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
     found
 }
 
+/// Pixels across a full-colour icon is drawn at, enough for 128 points at 2x.
+const COLORFUL_PIXELS: u32 = 256;
+
+thread_local! {
+    static COLORFUL: RefCell<HashMap<String, Option<Pixels>>> = RefCell::default();
+}
+
+/// The SVG of a full-colour icon: one the app added, or one in its folders, the hicolor theme or
+/// `pixmaps`. GTK draws an icon in its own colours when its name doesn't end in `-symbolic`.
+fn colorful_svg(name: &str, dirs: &[PathBuf]) -> Option<Vec<u8>> {
+    if name.ends_with("-symbolic") || name.contains('/') {
+        return None;
+    }
+    let own = OWN.read().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, svg)) = own.iter().find(|(n, _)| *n == name) {
+        return Some(svg.as_bytes().to_vec());
+    }
+    let file = format!("{name}.svg");
+    let extra = EXTRA.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let hicolor = dirs.iter().flat_map(|d| {
+        let theme = d.join("icons/hicolor/scalable");
+        CONTEXTS
+            .map(|c| theme.join(c))
+            .into_iter()
+            .chain([d.join("pixmaps")])
+    });
+    let found = extra.into_iter().chain(hicolor).map(|d| d.join(&file));
+    found
+        .into_iter()
+        .find(|p| p.is_file())
+        .and_then(|p| std::fs::read(p).ok())
+}
+
+fn colorful_pixels(name: &str) -> Option<Pixels> {
+    if let Some(hit) = COLORFUL.with_borrow(|c| c.get(name).cloned()) {
+        return hit;
+    }
+    let pixels = colorful_svg(name, &data_dirs()).and_then(|svg| {
+        let (w, h, rgba) =
+            svg_rgba_with_options(&svg, &SvgRasterOptions::new(COLORFUL_PIXELS)).ok()?;
+        Some(Pixels::from_rgba(w, h, rgba))
+    });
+    COLORFUL.with_borrow_mut(|c| c.insert(name.to_owned(), pixels.clone()));
+    pixels
+}
+
+/// `name` as GTK draws it: in its own colours when it is a full-colour icon, else like
+/// [`symbolic`] in `color`.
+pub fn any(name: &str, size: f32, color: Color) -> El {
+    match colorful_pixels(name) {
+        Some(pixels) => el()
+            .size(size, size)
+            .pixels_fit(&pixels, SurfaceFit::Fit)
+            .a11y_hidden(),
+        None => symbolic(name, size, color),
+    }
+}
+
 /// `name` drawn `size` points square in `color`; an empty box of that size when it is missing.
 pub fn symbolic(name: &str, size: f32, color: Color) -> El {
     draw(lookup(name), size, color)
 }
 
-/// Like [`symbolic`] with thinner lines, for big pictures (`-gtk-icon-weight`).
+/// Like [`symbolic`] with thinner lines, for big pictures (`-gtk-icon-weight`); a full-colour
+/// icon in its own colours.
 pub(crate) fn thin(name: &str, size: f32, color: Color) -> El {
-    draw(load(name, 134), size, color)
+    match colorful_pixels(name) {
+        Some(_) => any(name, size, color),
+        None => draw(load(name, 134), size, color),
+    }
 }
 
 /// The icon in `svg`, without what Rune doesn't take: leftovers of drawing programs, and the
@@ -360,6 +425,22 @@ fn find(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_colour_icons_are_found_where_gtk_looks() {
+        let dir = std::env::temp_dir().join(format!("adw-colour-{}", std::process::id()));
+        let apps = dir.join("icons/hicolor/scalable/apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::create_dir_all(dir.join("pixmaps")).unwrap();
+        std::fs::write(apps.join("org.example.App.svg"), "<svg/>").unwrap();
+        std::fs::write(dir.join("pixmaps/distro-logo.svg"), "<svg/>").unwrap();
+        let dirs = [dir.clone()];
+        assert!(colorful_svg("org.example.App", &dirs).is_some());
+        assert!(colorful_svg("distro-logo", &dirs).is_some());
+        assert!(colorful_svg("org.example.App-symbolic", &dirs).is_none());
+        assert!(colorful_svg("../apps/org.example.App", &dirs).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn finds_icons_and_refuses_paths() {

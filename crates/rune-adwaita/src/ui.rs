@@ -226,7 +226,8 @@ impl Ui {
 
     /// Draws a widget class of the app's own, for what its C, Python or Vala code used to draw.
     /// A press on it reaches [`UiApp::signal`] as `pressed`, with the class as the handler and
-    /// where it was, from the object's top left, in its `pressed-x` and `pressed-y`.
+    /// where it was, from the object's top left, in its `pressed-x` and `pressed-y`, and its size
+    /// then in `width` and `height`.
     pub fn painter(mut self, class: &str, f: impl Fn(&Painted<'_>) -> El + 'static) -> Self {
         self.painters.insert(class.into(), Rc::new(f));
         self
@@ -1125,13 +1126,14 @@ impl Painting {
         ev: &mut Event<'_>,
         n: NodeId,
         class: &str,
-        x: f32,
-        y: f32,
+        (x, y): (f32, f32),
+        (width, height): (f32, f32),
     ) {
-        app.ui()
-            .set_node(n, "pressed-x", Value::Number(f64::from(x)));
-        app.ui()
-            .set_node(n, "pressed-y", Value::Number(f64::from(y)));
+        let ui = app.ui();
+        ui.set_node(n, "pressed-x", Value::Number(f64::from(x)));
+        ui.set_node(n, "pressed-y", Value::Number(f64::from(y)));
+        ui.set_node(n, "width", Value::Number(f64::from(width)));
+        ui.set_node(n, "height", Value::Number(f64::from(height)));
         let node = self.node(n);
         let signal = Signal {
             handler: class.into(),
@@ -1394,10 +1396,12 @@ impl Painting {
                           button,
                           at: rune::PointerEvent,
                           tx: &mut rune::Tx| {
-                        if button == rune::PointerButton::Primary {
-                            let (x, y) = (at.x, at.y);
-                            shell
-                                .event(tx, |app, ev| paint_frame.pressed(app, ev, n, &class, x, y));
+                        let inside = (0.0..=at.w).contains(&at.x) && (0.0..=at.h).contains(&at.y);
+                        if button == rune::PointerButton::Primary && inside {
+                            let (x, y, size) = (at.x, at.y, (at.w, at.h));
+                            shell.event(tx, |app, ev| {
+                                paint_frame.pressed(app, ev, n, &class, (x, y), size)
+                            });
                         }
                     },
                 );
@@ -1460,7 +1464,7 @@ impl Painting {
                 } else {
                     16.0
                 };
-                symbolic(&self.string(n, "icon-name"), size, self.color(n, &s))
+                crate::icon::any(&self.string(n, "icon-name"), size, self.color(n, &s))
             }
             "AdwSpinner" | "GtkSpinner" => {
                 let asked =
@@ -2272,6 +2276,14 @@ impl Painting {
             _ if !self.flag(n, "visibility", true) => entry.secret(),
             _ => entry,
         };
+        let typing = self.clone();
+        let entry = entry.on_change(move |app: &mut A, typed, ev| {
+            if typed != typing.string(n, "text") {
+                typing.change(app, ev, n, "text", typed);
+                typing.emit(app, ev, n, "changed", None);
+                typing.emit(app, ev, n, "search-changed", None);
+            }
+        });
         Box::new(entry.on_apply(move |app: &mut A, typed, ev| {
             if typed != paint.string(n, "text") {
                 paint.change(app, ev, n, "text", typed);
@@ -3142,6 +3154,44 @@ mod tests {
     }
 
     #[test]
+    fn search_entries_report_every_keystroke() {
+        let mut ui = Ui::parse([r#"
+            using Gtk 4.0; using Adw 1;
+            template $Panel: Adw.Bin { child: SearchEntry find {}; }"#])
+        .unwrap();
+        ui.connect("find", "search-changed", "on_search");
+        let mut t = crate::testing::Tester::new(
+            Panel {
+                ui,
+                heard: Vec::new(),
+            },
+            (400.0, 300.0),
+        );
+        t.click("find-entry");
+        t.type_text("ab");
+        assert_eq!(t.app().heard, ["on_search find search-changed"; 2]);
+        assert_eq!(t.app().ui.string("find", "text"), "ab");
+    }
+
+    #[test]
+    fn painted_objects_hear_only_presses_on_themselves() {
+        let ui = Ui::parse([r#"
+            using Gtk 4.0; using Adw 1;
+            template $Panel: Adw.Bin { child: Box { Button start { label: "Start"; } $Map map {} }; }"#])
+        .unwrap()
+        .painter("Map", |_| rune::el().size(200.0, 100.0));
+        let mut t = crate::testing::Tester::new(
+            Panel {
+                ui,
+                heard: Vec::new(),
+            },
+            (400.0, 300.0),
+        );
+        t.click("start");
+        assert!(t.app().heard.is_empty(), "{:?}", t.app().heard);
+    }
+
+    #[test]
     fn painted_objects_read_properties_and_hear_presses() {
         let ui = Ui::parse([r#"
             using Gtk 4.0; using Adw 1;
@@ -3169,6 +3219,8 @@ mod tests {
             (x - (cx - 40.0)).abs() < 1.0 && (y - (cy - 20.0)).abs() < 1.0,
             "{x} {y}"
         );
+        assert_eq!(t.app().ui.number("map", "width"), 200.0);
+        assert_eq!(t.app().ui.number("map", "height"), 100.0);
     }
 
     #[test]

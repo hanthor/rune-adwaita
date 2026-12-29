@@ -1,0 +1,187 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $GisPage: Adw.Bin {}
+
+template $GisLocationEntry: Gtk.Box {
+  orientation: vertical;
+  spacing: 6;
+  width-request: 420;
+
+  Gtk.SearchEntry location_search {
+    placeholder-text: _("Search cities");
+    search-changed => $search_changed();
+  }
+
+  Gtk.ListBox location_results {
+    visible: false;
+    selection-mode: none;
+
+    styles [
+      "boxed-list",
+    ]
+  }
+}
+
+template $TimezoneCityRow: Adw.ActionRow {
+  activatable: true;
+  activated => $city_chosen();
+}
+
+template $LanguageRow: Adw.ActionRow {
+  title: bind template.name;
+  activatable: true;
+  activated => $language_chosen();
+
+  Label {
+    label: bind template.country;
+    max-width-chars: 30;
+    ellipsize: end;
+
+    styles [
+      "dim-label",
+    ]
+  }
+
+  Image {
+    icon-name: "object-select-symbolic";
+    opacity: bind template.checked;
+  }
+}
+
+template $LanguageMoreRow: Adw.ActionRow {
+  activatable: true;
+  tooltip-text: _("More…");
+  activated => $language_more();
+
+  Image {
+    icon-name: "view-more-symbolic";
+    hexpand: true;
+    halign: center;
+
+    styles [
+      "dim-label",
+    ]
+  }
+}
+
+template $LanguageNoResultsRow: Adw.ActionRow {
+  title: _("No languages found");
+  sensitive: false;
+}
+
+template $LanguageWelcomeLabel: Label {
+  label: _("Welcome!");
+
+  styles [
+    "title-1",
+  ]
+}
+
+template $InputRow: Adw.ActionRow {
+  title: bind template.name;
+  activatable: true;
+  activated => $input_chosen();
+
+  Label {
+    label: bind template.kind;
+    max-width-chars: 30;
+    ellipsize: end;
+
+    styles [
+      "dim-label",
+    ]
+  }
+
+  Image {
+    icon-name: "object-select-symbolic";
+    opacity: bind template.checked;
+  }
+}
+
+template $InputMoreRow: Adw.ActionRow {
+  activatable: true;
+  tooltip-text: _("More…");
+  activated => $input_more();
+
+  Image {
+    icon-name: "view-more-symbolic";
+    hexpand: true;
+    halign: center;
+
+    styles [
+      "dim-label",
+    ]
+  }
+}
+
+template $InputNoResultsRow: Adw.ActionRow {
+  title: _("No input sources found");
+  sensitive: false;
+}
+
+template $AgentRow: Adw.ActionRow {
+  activatable-widget: check;
+
+  [prefix]
+  Gtk.CheckButton check {
+    valign: center;
+  }
+}
+
+template $AgentsSetupRow: Adw.ActionRow {
+  title: _("Agents Setup");
+  subtitle: _("Finish setting up the Agents app");
+  activatable-widget: agents_setup_button;
+  visible: false;
+
+  [suffix]
+  Gtk.Button agents_setup_button {
+    valign: center;
+    label: _("_Set Up");
+    use-underline: true;
+    clicked => $agents_setup();
+  }
+}
+
+Adw.Dialog agent_input_dialog {
+  title: _("Sign In");
+  content-width: 360;
+  closed => $prompt_closed();
+
+  child: Gtk.Box {
+    orientation: vertical;
+    spacing: 12;
+    margin-top: 24;
+    margin-bottom: 24;
+    margin-start: 24;
+    margin-end: 24;
+
+    Gtk.Label prompt_title {
+      wrap: true;
+    }
+
+    Gtk.Entry prompt_entry {}
+
+    Gtk.Box {
+      spacing: 12;
+      halign: end;
+
+      Gtk.Button prompt_cancel_button {
+        label: _("_Cancel");
+        use-underline: true;
+        clicked => $prompt_cancel();
+      }
+
+      Gtk.Button prompt_continue_button {
+        label: _("C_ontinue");
+        use-underline: true;
+        clicked => $prompt_continue();
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+  };
+}

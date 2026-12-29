@@ -1,24 +1,33 @@
-use adw::prelude::*;
+use adw::ui::Signal;
 
 use crate::Setup;
-
-pub fn enter(_: &mut Setup, _: &mut adw::Event<'_>) {}
 
 fn os_name() -> String {
     crate::osinfo::name().unwrap_or_else(|| "Tuna".into())
 }
 
-pub fn view(_: &Setup) -> Container<Setup> {
+pub fn enter(app: &mut Setup, _: &mut adw::Event<'_>) {
     let name = os_name();
-    let status = StatusPage::new("ready-to-go", "All done!")
-        .description(format!("{name} is ready to be used."))
-        .button(
-            Button::new("start", format!("Start Using {name}"))
-                .style(ButtonStyle::Suggested)
-                .pill()
-                .on_press(|s: &mut Setup, ev| s.finish(ev)),
-        );
-    vbox::<Setup>(0.0).child(status)
+    app.ui.set(
+        "done/status_page",
+        "description",
+        format!("{name} is ready to be used."),
+    );
+    app.ui
+        .set("done/start_button", "label", format!("_Start Using {name}"));
+    app.ui.set("done/start_button", "sensitive", true);
+}
+
+pub fn wire(ui: &mut adw::ui::Ui) {
+    ui.connect("done/start_button", "clicked", "start_using");
+}
+
+pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool {
+    if signal.handler != "start_using" {
+        return false;
+    }
+    app.finish(ev);
+    true
 }
 
 #[cfg(test)]
@@ -29,7 +38,7 @@ mod tests {
     #[test]
     fn starting_to_use_the_desktop_ends_setup() {
         let mut t = start(Step::Done);
-        t.click("start");
+        t.click("start_button");
         assert!(t.app().finished());
     }
 }

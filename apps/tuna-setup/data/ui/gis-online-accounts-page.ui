@@ -1,0 +1,54 @@
+<?xml version="1.0"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <template class="GisOnlineAccountsPage" parent="GisPage">
+
+    <child>
+      <object class="AdwPreferencesPage">
+
+        <child>
+          <object class="AdwPreferencesGroup">
+            <property name="accessible-role">group</property>
+            <child>
+              <object class="GisPageHeader" id="header">
+                <property name="margin_top">24</property>
+                <property name="title" translatable="yes">Online Accounts</property>
+                <property name="subtitle" translatable="yes">Connect your accounts to see your mail, calendar, files and contacts in your apps. Nothing is added unless you add it.</property>
+                <property name="icon_name">goa-panel-symbolic</property>
+                <property name="show_icon" bind-source="GisOnlineAccountsPage" bind-property="small-screen" bind-flags="invert-boolean|sync-create"/>
+              </object>
+            </child>
+          </object>
+        </child>
+
+        <child>
+          <object class="AdwPreferencesGroup">
+            <child>
+              <object class="AdwButtonRow" id="open_row">
+                <property name="title" translatable="yes">_Add an Account in Settings</property>
+                <property name="use-underline">True</property>
+                <signal name="activated" handler="open_row_activated_cb" object="GisOnlineAccountsPage" swapped="yes"/>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel" id="status_label">
+                <property name="margin-top">12</property>
+                <property name="wrap">True</property>
+                <property name="wrap-mode">word-char</property>
+                <property name="xalign">0.0</property>
+                <accessibility>
+                  <property name="label" translatable="yes">Online Accounts status</property>
+                </accessibility>
+                <style>
+                  <class name="caption"/>
+                </style>
+              </object>
+            </child>
+          </object>
+        </child>
+
+      </object>
+    </child>
+
+  </template>
+</interface>

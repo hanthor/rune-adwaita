@@ -1,14 +1,12 @@
 use std::process::Command;
 use std::sync::Arc;
 
-use adw::prelude::*;
+use adw::ui::{Signal, Ui};
 use gio::glib::prelude::ToVariant;
 
 use crate::dbus::{self, Call, Side};
-use crate::greeting;
-use crate::header::welcome_header;
 use crate::items::matching;
-use crate::{Item, Setup};
+use crate::{Item, Setup, greeting, osinfo};
 
 const SHOWN: usize = 8;
 const ACCOUNTS: &str = "org.freedesktop.Accounts";
@@ -22,29 +20,15 @@ pub trait Backend: Send + Sync {
 #[derive(Default)]
 pub struct State {
     languages: Vec<Item>,
-    search: String,
+    shown_rows: Vec<String>,
     selected: String,
     current: String,
     expanded: bool,
-    greeting: String,
 }
 
 impl State {
     pub fn selected(&self) -> &str {
         &self.selected
-    }
-
-    fn select(&mut self, locale: &str) {
-        self.selected = locale.to_owned();
-        self.greeting = greeting::welcome(locale);
-    }
-
-    pub fn greeting(&self) -> &str {
-        if self.greeting.is_empty() {
-            "Welcome"
-        } else {
-            &self.greeting
-        }
     }
 }
 
@@ -82,21 +66,6 @@ fn unicode_locales(listing: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn installed_language(locale: &str) -> Item {
-    let base = locale.split('.').next().unwrap_or(locale);
-    let names =
-        run("locale", &["-k", "lang_name", "country_name"], Some(locale)).unwrap_or_default();
-    let name = |key: &str| {
-        let line = names
-            .lines()
-            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?;
-        Some(line.trim_matches('"').to_owned()).filter(|n| !n.is_empty())
-    };
-    let title = name("lang_name").unwrap_or_else(|| base.to_owned());
-    Item::new(locale.replace("utf8", "UTF-8"), capital(&title))
-        .subtitle(name("country_name").unwrap_or_default())
-}
-
 const COMMON: [&str; 10] = [
     "de_DE", "en_US", "es_ES", "fr_FR", "ru_RU", "ar_EG", "ja_JP", "zh_CN", "pt_BR", "it_IT",
 ];
@@ -123,6 +92,21 @@ fn in_parallel(locales: &[&str]) -> Vec<Item> {
             .flat_map(|job| job.join().unwrap_or_default())
             .collect()
     })
+}
+
+fn installed_language(locale: &str) -> Item {
+    let base = locale.split('.').next().unwrap_or(locale);
+    let names =
+        run("locale", &["-k", "lang_name", "country_name"], Some(locale)).unwrap_or_default();
+    let name = |key: &str| {
+        let line = names
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?;
+        Some(line.trim_matches('"').to_owned()).filter(|n| !n.is_empty())
+    };
+    let title = name("lang_name").unwrap_or_else(|| base.to_owned());
+    Item::new(locale.replace("utf8", "UTF-8"), capital(&title))
+        .subtitle(name("country_name").unwrap_or_default())
 }
 
 fn user_path() -> Result<String, String> {
@@ -223,9 +207,22 @@ pub fn fake() -> Arc<dyn Backend> {
     })
 }
 
+const LIST: &str = "welcome/language_chooser/language_list";
+const SEARCH: &str = "welcome/language_chooser/filter_entry";
+const CAROUSEL: &str = "welcome/welcome_widget/carousel";
+const ROW: &str = "language_row_";
+const MORE_ROW: &str = "language_more_row";
+const NO_RESULTS_ROW: &str = "language_no_results_row";
+
+pub fn wire(ui: &mut Ui) {
+    ui.connect(SEARCH, "search-changed", "language_search");
+    ui.append(CAROUSEL, "LanguageWelcomeLabel", "welcome_label");
+    show_logo(ui);
+}
+
 pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
     if !app.language.languages.is_empty() {
-        return;
+        return refresh(app);
     }
     let backend = app.services.language.clone();
     app.background(
@@ -233,8 +230,9 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
         move || (backend.languages(), backend.current()),
         |s, (languages, current), _| {
             s.language.languages = languages;
-            s.language.select(&current);
-            s.language.current = current;
+            s.language.current = current.clone();
+            select(s, current);
+            refresh(s);
         },
     );
 }
@@ -257,66 +255,103 @@ pub fn can_continue(_: &Setup) -> bool {
     true
 }
 
-pub fn view(app: &Setup) -> Container<Setup> {
+fn refresh(app: &mut Setup) {
+    let search = app.ui.string(SEARCH, "text");
+    let searching = !search.trim().is_empty();
     let state = &app.language;
-    let found = matching(&state.languages, &state.search, &state.selected);
-    let searching = !state.search.trim().is_empty();
+    let found = matching(&state.languages, &search, &state.current);
     let hidden = if state.expanded || searching {
         0
     } else {
         found.len().saturating_sub(SHOWN)
     };
-    let mut group = PreferencesGroup::new();
-    for item in found.iter().take(found.len() - hidden) {
-        let id = item.id.clone();
-        let row = ActionRow::new(format!("language-{}", item.id), item.title.clone())
-            .subtitle(item.subtitle.clone())
-            .on_activated(move |s: &mut Setup, _| s.language.select(&id));
-        group = group.row(if item.id == state.selected {
-            row.suffix(Image::new("object-select-symbolic"))
-        } else {
-            row
-        });
+    let shown: Vec<Item> = found[..found.len() - hidden]
+        .iter()
+        .map(|item| (*item).clone())
+        .collect();
+    let mut rows: Vec<String> = shown
+        .iter()
+        .map(|item| format!("{ROW}{}", item.id))
+        .collect();
+    if found.is_empty() {
+        rows.push(NO_RESULTS_ROW.into());
     }
     if hidden > 0 {
-        group = group.row(
-            ButtonRow::new("language-more", "More…")
-                .on_activated(|s: &mut Setup, _| s.language.expanded = true),
-        );
+        rows.push(MORE_ROW.into());
     }
-    let search = Entry::new("language-search", "Search", state.search.clone())
-        .icon("system-search-symbolic")
-        .on_change(|s: &mut Setup, text, _| s.language.search = text);
-    vbox::<Setup>(18.0)
-        .margin(12.0, 24.0)
-        .child(welcome_header(state.greeting()))
-        .child(Clamp::new(vbox::<Setup>(12.0).child(search).child(group)).max_width(420.0))
+    if rows != app.language.shown_rows {
+        rebuild(app, &rows);
+        for language in &shown {
+            let row = format!("{ROW}{}", language.id);
+            app.ui.set(&row, "name", language.title.as_str());
+            app.ui.set(&row, "country", language.subtitle.as_str());
+        }
+    }
+    show_checkmark(app);
+}
+
+fn rebuild(app: &mut Setup, rows: &[String]) {
+    for old in std::mem::take(&mut app.language.shown_rows) {
+        app.ui.remove(&old);
+    }
+    for row in rows {
+        let class = match row.as_str() {
+            MORE_ROW => "LanguageMoreRow",
+            NO_RESULTS_ROW => "LanguageNoResultsRow",
+            _ => "LanguageRow",
+        };
+        app.ui.append(LIST, class, row);
+    }
+    app.language.shown_rows = rows.to_vec();
+}
+
+fn select(app: &mut Setup, locale: String) {
+    app.ui
+        .set("welcome_label", "label", greeting::welcome(&locale));
+    app.language.selected = locale;
+}
+
+fn show_logo(ui: &mut Ui) {
+    if let Some(logo) = osinfo::logo_name() {
+        ui.set("welcome/logo", "icon-name", logo);
+    }
+}
+
+fn show_checkmark(app: &mut Setup) {
+    for row in &app.language.shown_rows {
+        let chosen = row.strip_prefix(ROW) == Some(app.language.selected.as_str());
+        app.ui.set(row, "checked", if chosen { 1.0 } else { 0.0 });
+    }
+}
+
+pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool {
+    match signal.handler.as_str() {
+        "language_search" => refresh(app),
+        "language_more" => {
+            app.language.expanded = true;
+            refresh(app);
+        }
+        "language_chosen" => {
+            let locale = signal
+                .object
+                .strip_prefix(ROW)
+                .unwrap_or_default()
+                .to_owned();
+            if locale == app.language.selected {
+                app.advance(true, ev);
+            } else {
+                select(app, locale);
+                show_checkmark(app);
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Step;
-    use crate::tests::start;
-
-    #[test]
-    fn choosing_a_language_and_going_on_sets_it() {
-        let mut t = start(Step::Welcome);
-        t.act(enter);
-        t.click("language-de_DE.UTF-8");
-        assert_eq!(t.app().language.selected(), "de_DE.UTF-8");
-        t.click("next");
-        assert_eq!(t.app().step(), Step::Keyboard);
-    }
-
-    #[test]
-    fn skipping_changes_nothing() {
-        let mut t = start(Step::Welcome);
-        t.act(enter);
-        t.click("language-de_DE.UTF-8");
-        t.click("skip");
-        assert_eq!(t.app().language.current, "en_US.UTF-8");
-    }
 
     #[test]
     fn installed_locales_become_named_languages() {
@@ -328,6 +363,82 @@ mod tests {
     #[test]
     fn widely_spoken_languages_come_first() {
         assert!(is_common("de_DE.UTF-8") && !is_common("af_ZA.UTF-8"));
+    }
+    use crate::Step;
+    use crate::tests::start;
+
+    fn row(locale: &str) -> String {
+        format!("{ROW}{locale}")
+    }
+
+    #[test]
+    fn choosing_a_language_and_going_on_sets_it() {
+        let mut t = start(Step::Welcome);
+        t.click(&row("de_DE.UTF-8"));
+        assert_eq!(t.app().language.selected(), "de_DE.UTF-8");
+        t.click("setup_forward");
+        assert_eq!(t.app().step(), Step::Keyboard);
+    }
+
+    #[test]
+    fn the_chosen_language_carries_the_check_mark() {
+        let mut t = start(Step::Welcome);
+        t.click(&row("de_DE.UTF-8"));
+        let checked = |t: &adw::testing::Tester<Setup>, locale: &str| {
+            t.app().ui.number(&row(locale), "checked")
+        };
+        assert_eq!(checked(&t, "de_DE.UTF-8"), 1.0);
+        assert_eq!(checked(&t, "en_US.UTF-8"), 0.0);
+    }
+
+    #[test]
+    fn choosing_the_chosen_language_again_goes_on() {
+        let mut t = start(Step::Welcome);
+        t.click(&row("en_US.UTF-8"));
+        assert_eq!(t.app().step(), Step::Keyboard);
+    }
+
+    #[test]
+    fn skipping_changes_nothing() {
+        let mut t = start(Step::Welcome);
+        t.click(&row("de_DE.UTF-8"));
+        t.click("setup_skip");
+        assert_eq!(t.app().language.current, "en_US.UTF-8");
+    }
+
+    #[test]
+    fn searching_filters_the_list_and_tells_when_nothing_matches() {
+        let mut t = start(Step::Welcome);
+        t.click("filter_entry-entry");
+        t.type_text("fran");
+        assert!(t.has(&row("fr_FR.UTF-8")));
+        assert!(!t.has(&row("de_DE.UTF-8")));
+        t.type_text("xyz");
+        assert!(t.has(NO_RESULTS_ROW));
+    }
+
+    #[test]
+    fn the_more_row_shows_the_rest() {
+        let mut t = start(Step::Welcome);
+        t.act(|s, _| {
+            s.language.languages = (0..12)
+                .map(|i| Item::new(format!("l{i}"), format!("Language {i:02}")))
+                .collect();
+            refresh(s);
+        });
+        assert!(t.has(MORE_ROW));
+        assert!(!t.has(&row("l11")));
+        t.act(|s, ev| {
+            let more = Signal {
+                handler: "language_more".into(),
+                object: MORE_ROW.into(),
+                name: "activated".into(),
+                detail: None,
+            };
+            signal(s, &more, ev);
+        });
+        assert!(t.has(&row("l11")));
+        assert!(!t.has(MORE_ROW));
     }
 
     #[test]

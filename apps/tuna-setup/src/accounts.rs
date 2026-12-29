@@ -1,67 +1,14 @@
 use std::process::Command;
 use std::sync::Arc;
 
-use adw::prelude::*;
+use adw::ui::Signal;
 use gio::glib::Variant;
 
 use crate::Setup;
 use crate::dbus::{self, Call, Side};
-use crate::header::page_header;
 
 const GOA: &str = "org.gnome.OnlineAccounts";
 const ACCOUNT_INTERFACE: &str = "org.gnome.OnlineAccounts.Account";
-
-struct Provider {
-    id: &'static str,
-    title: &'static str,
-    about: &'static str,
-    icon: &'static str,
-}
-
-const PROVIDERS: [Provider; 7] = [
-    Provider {
-        id: "owncloud",
-        title: "Nextcloud",
-        about: "Calendar, contacts, files",
-        icon: "folder-remote-symbolic",
-    },
-    Provider {
-        id: "google",
-        title: "Google",
-        about: "Email, calendar, contacts",
-        icon: "mail-unread-symbolic",
-    },
-    Provider {
-        id: "ms_graph",
-        title: "Microsoft 365",
-        about: "Email, calendar, contacts, files",
-        icon: "mail-unread-symbolic",
-    },
-    Provider {
-        id: "exchange",
-        title: "Microsoft Exchange",
-        about: "Email, calendar, contacts",
-        icon: "mail-unread-symbolic",
-    },
-    Provider {
-        id: "imap_smtp",
-        title: "Email Server",
-        about: "IMAP/SMTP",
-        icon: "mail-send-symbolic",
-    },
-    Provider {
-        id: "webdav",
-        title: "Calendar, Contacts and Files",
-        about: "WebDAV",
-        icon: "x-office-calendar-symbolic",
-    },
-    Provider {
-        id: "kerberos",
-        title: "Enterprise Authentication",
-        about: "Kerberos",
-        icon: "dialog-password-symbolic",
-    },
-];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Account {
@@ -71,7 +18,7 @@ pub struct Account {
 
 pub trait Backend: Send + Sync {
     fn accounts(&self) -> Option<Vec<Account>>;
-    fn add(&self, provider: &str) -> Result<(), String>;
+    fn open_panel(&self) -> Result<(), String>;
 }
 
 struct System;
@@ -80,9 +27,7 @@ pub fn system() -> Arc<dyn Backend> {
     Arc::new(System)
 }
 
-pub fn handoff_arguments(provider: &str) -> [&str; 3] {
-    ["online-accounts", "add", provider]
-}
+const PANEL_ARGUMENTS: [&str; 1] = ["online-accounts"];
 
 fn lookup(dictionary: &Variant, key: &str) -> Option<Variant> {
     let entry = dictionary
@@ -126,9 +71,9 @@ impl Backend for System {
         Some(parse_accounts(&answer.try_child_value(0)?))
     }
 
-    fn add(&self, provider: &str) -> Result<(), String> {
+    fn open_panel(&self) -> Result<(), String> {
         Command::new("gnome-control-center")
-            .args(handoff_arguments(provider))
+            .args(PANEL_ARGUMENTS)
             .env("XDG_CURRENT_DESKTOP", "GNOME")
             .status()
             .map(|_| ())
@@ -140,8 +85,9 @@ impl Backend for System {
 #[derive(Default)]
 pub struct Fake {
     connected: std::sync::Mutex<Option<Vec<Account>>>,
-    added: std::sync::Mutex<Vec<String>>,
-    appears_after_add: Option<Account>,
+    opened: std::sync::atomic::AtomicU32,
+    appears_after_open: Option<Account>,
+    cannot_open: bool,
 }
 
 #[cfg(test)]
@@ -150,10 +96,14 @@ impl Backend for Fake {
         self.connected.lock().unwrap().clone()
     }
 
-    fn add(&self, provider: &str) -> Result<(), String> {
-        self.added.lock().unwrap().push(provider.to_owned());
+    fn open_panel(&self) -> Result<(), String> {
+        if self.cannot_open {
+            return Err("not installed".into());
+        }
+        self.opened
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let (Some(account), Some(list)) = (
-            &self.appears_after_add,
+            &self.appears_after_open,
             &mut *self.connected.lock().unwrap(),
         ) {
             list.push(account.clone());
@@ -170,118 +120,87 @@ pub fn fake() -> Arc<dyn Backend> {
     })
 }
 
+const OPEN_ROW: &str = "accounts/open_row";
+const STATUS_LABEL: &str = "accounts/status_label";
+const OPENING: &str = "Add your accounts in Settings, then close it to continue.";
+const CLOSED: &str = "Add or remove accounts any time in Settings.";
+const CANNOT_OPEN: &str = "Online Accounts could not be opened.";
+
 #[derive(Default)]
 pub struct State {
-    available: Option<bool>,
-    accounts: Vec<Account>,
-    adding: Option<&'static str>,
-    message: String,
+    panel_open: bool,
 }
 
-fn refresh(app: &mut Setup, ev: &mut adw::Event<'_>) {
+fn status_with_accounts(text: &str, accounts: &[Account]) -> String {
+    if accounts.is_empty() {
+        return text.to_owned();
+    }
+    let connected: Vec<_> = accounts
+        .iter()
+        .map(|a| format!("{} ({})", a.provider, a.identity))
+        .collect();
+    format!("Connected: {}. {text}", connected.join(", "))
+        .trim_end()
+        .to_owned()
+}
+
+fn show_status(app: &mut Setup, text: &str, accounts: Option<Vec<Account>>) {
+    let text = status_with_accounts(text, &accounts.unwrap_or_default());
+    app.ui.set(STATUS_LABEL, "label", text);
+}
+
+pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
     let backend = app.services.accounts.clone();
     app.background(
         ev,
         move || backend.accounts(),
         |s, accounts, _| {
-            s.accounts.available = Some(accounts.is_some());
-            s.accounts.accounts = accounts.unwrap_or_default();
-        },
-    );
-}
-
-pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
-    refresh(app, ev);
-}
-
-pub fn apply(_: &mut Setup) {}
-
-fn connect(app: &mut Setup, provider: &'static Provider, ev: &mut adw::Event<'_>) {
-    if app.accounts.adding.is_some() {
-        return;
-    }
-    app.accounts.adding = Some(provider.id);
-    app.accounts.message = "Add your account in Settings, then close it to continue.".into();
-    let backend = app.services.accounts.clone();
-    let id = provider.id;
-    app.background(
-        ev,
-        move || (backend.add(id), backend.accounts()),
-        |s, (added, accounts), _| {
-            s.accounts.adding = None;
-            s.accounts.message = match added {
-                Ok(()) => String::new(),
-                Err(_) => "GNOME Settings could not be opened.".into(),
-            };
-            if let Some(accounts) = accounts {
-                s.accounts.accounts = accounts;
+            if !s.accounts.panel_open {
+                show_status(s, "", accounts);
             }
         },
     );
 }
 
-fn provider_rows(state: &State) -> Vec<ActionRow<Setup>> {
-    PROVIDERS
-        .iter()
-        .map(|provider| {
-            ActionRow::new(format!("provider-{}", provider.id), provider.title)
-                .subtitle(provider.about)
-                .prefix(Image::new(provider.icon))
-                .suffix(Image::new("go-next-symbolic"))
-                .on_activated(move |s: &mut Setup, ev| connect(s, provider, ev))
-        })
-        .map(|row| row.enabled(state.adding.is_none()))
-        .collect()
+pub fn apply(_: &mut Setup) {}
+
+fn open_panel(app: &mut Setup, ev: &mut adw::Event<'_>) {
+    if app.accounts.panel_open {
+        return;
+    }
+    app.accounts.panel_open = true;
+    app.ui.set(OPEN_ROW, "sensitive", false);
+    show_status(app, OPENING, None);
+    let backend = app.services.accounts.clone();
+    app.background(
+        ev,
+        move || (backend.open_panel(), backend.accounts()),
+        |s, (opened, accounts), _| {
+            s.accounts.panel_open = false;
+            s.ui.set(OPEN_ROW, "sensitive", true);
+            match opened {
+                Ok(()) => show_status(s, CLOSED, accounts),
+                Err(e) => {
+                    eprintln!("Unable to open Online Accounts: {e}");
+                    show_status(s, CANNOT_OPEN, None);
+                }
+            }
+        },
+    );
 }
 
-fn connected_rows(state: &State) -> Vec<ActionRow<Setup>> {
-    state
-        .accounts
-        .iter()
-        .enumerate()
-        .map(|(i, account)| {
-            ActionRow::new(format!("account-{i}"), account.provider.clone())
-                .subtitle(account.identity.clone())
-        })
-        .collect()
-}
-
-fn unavailable() -> Container<Setup> {
-    let page = StatusPage::new("dialog-error-symbolic", "Online accounts are not available")
-        .description("Accounts can be added later in Settings.");
-    vbox::<Setup>(0.0).expand().child(page)
-}
-
-pub fn view(app: &Setup) -> Container<Setup> {
-    let state = &app.accounts;
-    if state.available == Some(false) {
-        return unavailable();
+pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool {
+    if signal.handler != "open_row_activated_cb" {
+        return false;
     }
-    let mut groups = vbox::<Setup>(18.0)
-        .child(page_header(
-            "goa-panel-symbolic",
-            "Connect Your Online Accounts",
-            "Connect your accounts to see your mail, calendar, files and contacts in your apps. Nothing is added unless you add it.",
-        ))
-        .child(PreferencesGroup::new().title("Add an Account").rows(provider_rows(state)));
-    if !state.accounts.is_empty() {
-        groups = groups.child(
-            PreferencesGroup::new()
-                .title("Connected Accounts")
-                .rows(connected_rows(state)),
-        );
-    }
-    if !state.message.is_empty() {
-        groups = groups.child(Label::new(state.message.clone()).dimmed().centered());
-    }
-    vbox::<Setup>(0.0)
-        .margin(12.0, 24.0)
-        .child(Clamp::new(groups).max_width(420.0))
+    open_panel(app, ev);
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
 
     use gio::glib::VariantTy;
 
@@ -307,6 +226,14 @@ mod tests {
         (t, fake)
     }
 
+    fn status(t: &adw::testing::Tester<Setup>) -> String {
+        t.app().ui.string("status_label", "label")
+    }
+
+    fn connected(accounts: Vec<Account>) -> Mutex<Option<Vec<Account>>> {
+        Mutex::new(Some(accounts))
+    }
+
     #[test]
     fn accounts_are_read_from_the_object_manager_reply() {
         let reply = Variant::parse(
@@ -325,50 +252,62 @@ mod tests {
     }
 
     #[test]
-    fn connected_accounts_are_listed_on_entering() {
+    fn connected_accounts_are_named_in_the_status_on_entering() {
         let (t, _) = page_with(Fake {
-            connected: Mutex::new(Some(vec![account("Google", "me@example.org")])),
+            connected: connected(vec![account("Google", "me@example.org")]),
             ..Default::default()
         });
-        assert!(t.has("account-0"));
-        assert!(t.has("provider-google"));
+        assert_eq!(status(&t), "Connected: Google (me@example.org).");
     }
 
     #[test]
-    fn without_goa_there_is_only_a_status_page() {
+    fn without_goa_the_status_stays_empty() {
         let (t, _) = page_with(Fake::default());
-        assert!(!t.has("provider-google"));
+        assert_eq!(status(&t), "");
     }
 
     #[test]
-    fn a_provider_hands_off_to_settings_and_the_list_is_refreshed_afterwards() {
+    fn the_row_opens_settings_and_names_the_accounts_afterwards() {
         let (mut t, fake) = page_with(Fake {
-            connected: Mutex::new(Some(Vec::new())),
-            appears_after_add: Some(account("Nextcloud", "me@cloud.example")),
+            connected: connected(Vec::new()),
+            appears_after_open: Some(account("Nextcloud", "me@cloud.example")),
             ..Default::default()
         });
-        assert!(!t.has("account-0"));
-        t.click("provider-owncloud");
-        assert_eq!(*fake.added.lock().unwrap(), ["owncloud"]);
-        assert!(t.has("account-0"));
-        assert_eq!(t.app().accounts.adding, None);
-    }
-
-    #[test]
-    fn the_hand_off_runs_gnome_control_center_online_accounts_add() {
+        t.click("open_row");
+        assert_eq!(fake.opened.load(Ordering::SeqCst), 1);
         assert_eq!(
-            handoff_arguments("google"),
-            ["online-accounts", "add", "google"]
+            status(&t),
+            "Connected: Nextcloud (me@cloud.example). Add or remove accounts any time in Settings."
         );
+        assert!(t.app().ui.bool("open_row", "sensitive"));
+        assert!(!t.app().accounts.panel_open);
     }
 
     #[test]
-    fn next_and_skip_add_nothing() {
+    fn a_panel_that_cannot_open_says_so_and_stays_available() {
         let (mut t, fake) = page_with(Fake {
-            connected: Mutex::new(Some(Vec::new())),
+            connected: connected(Vec::new()),
+            cannot_open: true,
             ..Default::default()
         });
-        t.click("skip");
-        assert!(fake.added.lock().unwrap().is_empty());
+        t.click("open_row");
+        assert_eq!(fake.opened.load(Ordering::SeqCst), 0);
+        assert_eq!(status(&t), CANNOT_OPEN);
+        assert!(t.app().ui.bool("open_row", "sensitive"));
+    }
+
+    #[test]
+    fn the_panel_is_gnome_control_center_online_accounts() {
+        assert_eq!(PANEL_ARGUMENTS, ["online-accounts"]);
+    }
+
+    #[test]
+    fn next_and_skip_open_nothing() {
+        let (mut t, fake) = page_with(Fake {
+            connected: connected(Vec::new()),
+            ..Default::default()
+        });
+        t.click("setup_skip");
+        assert_eq!(fake.opened.load(Ordering::SeqCst), 0);
     }
 }
