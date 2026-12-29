@@ -280,6 +280,19 @@ impl Ui {
         self.tree = Rc::new(builder.tree);
     }
 
+    /// Has `signal` of `object` reach [`UiApp::signal`] with `handler`, as if the file named it:
+    /// what GTK code does with `g_signal_connect`.
+    pub fn connect(&mut self, object: &str, signal: &str, handler: &str) {
+        let Some(node) = self.find(object) else {
+            return;
+        };
+        let signals = &mut Rc::make_mut(&mut self.tree).nodes[node].signals;
+        signals.push(rune_blueprint::Signal {
+            name: signal.into(),
+            handler: handler.into(),
+        });
+    }
+
     /// Takes an object out of its parent.
     pub fn remove(&mut self, object: &str) {
         let Some(node) = self.find(object) else {
@@ -3108,6 +3121,24 @@ mod tests {
         fn view(&self, _: &crate::ViewCx) -> Window<Self> {
             self.ui.window("Panel")
         }
+    }
+
+    #[test]
+    fn signals_connected_by_code_are_heard() {
+        let mut ui = Ui::parse([r#"
+            using Gtk 4.0; using Adw 1;
+            template $Panel: Adw.Bin { child: Button start { label: "Start"; }; }"#])
+        .unwrap();
+        ui.connect("start", "clicked", "on_start");
+        let mut t = crate::testing::Tester::new(
+            Panel {
+                ui,
+                heard: Vec::new(),
+            },
+            (400.0, 300.0),
+        );
+        t.click("start");
+        assert_eq!(t.app().heard, ["on_start start clicked"]);
     }
 
     #[test]
