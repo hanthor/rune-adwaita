@@ -4,8 +4,9 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gio::glib::prelude::ToVariant;
 
+use crate::greeting;
 use crate::dbus::{self, Call, Side};
-use crate::header::page_header;
+use crate::header::welcome_header;
 use crate::items::matching;
 use crate::{Item, Setup};
 
@@ -25,11 +26,25 @@ pub struct State {
     selected: String,
     current: String,
     expanded: bool,
+    greeting: String,
 }
 
 impl State {
     pub fn selected(&self) -> &str {
         &self.selected
+    }
+
+    fn select(&mut self, locale: &str) {
+        self.selected = locale.to_owned();
+        self.greeting = greeting::welcome(locale);
+    }
+
+    pub fn greeting(&self) -> &str {
+        if self.greeting.is_empty() {
+            "Welcome"
+        } else {
+            &self.greeting
+        }
     }
 }
 
@@ -82,6 +97,28 @@ fn installed_language(locale: &str) -> Item {
         .subtitle(name("country_name").unwrap_or_default())
 }
 
+const COMMON: [&str; 10] = [
+    "de_DE", "en_US", "es_ES", "fr_FR", "ru_RU", "ar_EG", "ja_JP", "zh_CN", "pt_BR", "it_IT",
+];
+
+fn is_common(locale: &str) -> bool {
+    COMMON.iter().any(|c| locale.starts_with(c))
+}
+
+fn in_parallel(locales: &[&str]) -> Vec<Item> {
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    let size = locales.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = locales
+            .chunks(size)
+            .map(|part| scope.spawn(|| part.iter().map(|l| installed_language(l)).collect::<Vec<_>>()))
+            .collect();
+        jobs.into_iter()
+            .flat_map(|job| job.join().unwrap_or_default())
+            .collect()
+    })
+}
+
 fn user_path() -> Result<String, String> {
     let uid = run("id", &["-u"], None)
         .unwrap_or_default()
@@ -105,8 +142,9 @@ fn user_path() -> Result<String, String> {
 impl Backend for System {
     fn languages(&self) -> Vec<Item> {
         let listing = run("locale", &["-a"], None).unwrap_or_default();
-        let mut found: Vec<Item> = unicode_locales(&listing).map(installed_language).collect();
-        found.sort_by_key(|i| (i.title.to_lowercase(), i.subtitle.clone()));
+        let locales: Vec<&str> = unicode_locales(&listing).collect();
+        let mut found = in_parallel(&locales);
+        found.sort_by_key(|i| (!is_common(&i.id), i.title.to_lowercase(), i.subtitle.clone()));
         found.dedup();
         found
     }
@@ -183,7 +221,7 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
         move || (backend.languages(), backend.current()),
         |s, (languages, current), _| {
             s.language.languages = languages;
-            s.language.selected = current.clone();
+            s.language.select(&current);
             s.language.current = current;
         },
     );
@@ -221,7 +259,7 @@ pub fn view(app: &Setup) -> Container<Setup> {
         let id = item.id.clone();
         let row = ActionRow::new(format!("language-{}", item.id), item.title.clone())
             .subtitle(item.subtitle.clone())
-            .on_activated(move |s: &mut Setup, _| s.language.selected = id.clone());
+            .on_activated(move |s: &mut Setup, _| s.language.select(&id));
         group = group.row(if item.id == state.selected {
             row.suffix(Image::new("object-select-symbolic"))
         } else {
@@ -239,7 +277,7 @@ pub fn view(app: &Setup) -> Container<Setup> {
         .on_change(|s: &mut Setup, text, _| s.language.search = text);
     vbox::<Setup>(18.0)
         .margin(12.0, 24.0)
-        .child(page_header("start-here-symbolic", "Welcome", ""))
+        .child(welcome_header(state.greeting()))
         .child(Clamp::new(vbox::<Setup>(12.0).child(search).child(group)).max_width(420.0))
 }
 
@@ -266,6 +304,18 @@ mod tests {
         t.click("language-de_DE.UTF-8");
         t.click("skip");
         assert_eq!(t.app().language.current, "en_US.UTF-8");
+    }
+
+    #[test]
+    fn installed_locales_become_named_languages() {
+        let found = in_parallel(&["C.utf8", "C.UTF-8"]);
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|l| !l.title.is_empty()));
+    }
+
+    #[test]
+    fn widely_spoken_languages_come_first() {
+        assert!(is_common("de_DE.UTF-8") && !is_common("af_ZA.UTF-8"));
     }
 
     #[test]
