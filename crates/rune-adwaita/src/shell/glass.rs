@@ -47,6 +47,8 @@ pub struct Glass {
     pub osds: Option<Color>,
     /// The switchers of windows and of workspaces.
     pub switchers: Option<Color>,
+    /// The size over a window that is being resized.
+    pub resize: Option<Color>,
     /// Dialogs.
     pub dialogs: Option<Color>,
     /// The whole screen behind a dialog, which has a dark vignette of its own.
@@ -77,6 +79,7 @@ impl Glass {
         banners: None,
         osds: None,
         switchers: None,
+        resize: None,
         dialogs: None,
         backdrops: false,
         candidates: None,

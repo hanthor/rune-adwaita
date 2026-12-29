@@ -1649,7 +1649,7 @@ pub fn dash(look_: DashLook) -> El {
         .radius(if look_.flat { 0.0 } else { 28.0 })
         .fill(Color::srgb(pick(0x38383b, 0x252525)));
     let dash = match dash_style() {
-        Some(style) => dash.fill(style.fill),
+        Some(style) => behind(dash, Some(style.fill)),
         None => behind(dash, glass().dash),
     };
     match look().high_contrast {
@@ -1935,6 +1935,20 @@ pub fn osd_level_of(level: f32, limit: f32) -> El {
         .child(gap)
 }
 
+/// The size of a window that is being resized, in the columns and rows of a terminal, for its middle.
+pub fn resize_popup(size: &str) -> El {
+    let pill = row()
+        .key("resize-popup")
+        .role("status")
+        .label(size.to_owned())
+        .padding(13.0)
+        .radius(body().line_height / 2.0 + 13.0)
+        .fill(floating_color())
+        .border(pick(1.0, 2.0), tint(pick(0.02, 0.4)))
+        .child(line(size, body()).a11y_hidden());
+    behind(pill, glass().resize)
+}
+
 /// The number that tells a monitor from the others, for a corner of it.
 pub fn monitor_label(label: &str) -> El {
     // Three times the size of the shell's text.
@@ -1996,7 +2010,7 @@ pub fn switcher() -> El {
     behind(window_switcher(), glass().switchers)
 }
 
-/// The same behind single windows, which is always opaque.
+/// The same without the blur.
 pub fn window_switcher() -> El {
     col()
         .role("list")
