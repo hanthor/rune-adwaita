@@ -31,11 +31,18 @@ mod timezone;
 
 use std::sync::Arc;
 
+use adw::Preferences;
 use adw::prelude::*;
 use adw::ui::{Signal, Ui, UiApp};
 
 pub use items::Item;
 pub use steps::{Mode, Step};
+
+const COLOR_SCHEME: Key = Key {
+    schema: "org.gnome.desktop.interface",
+    path: None,
+    name: "color-scheme",
+};
 
 pub struct Services {
     pub language: Arc<dyn language::Backend>,
@@ -447,6 +454,12 @@ impl UiApp for Setup {
 impl App for Setup {
     fn view(&self, _: &ViewCx) -> Window<Self> {
         self.ui.window("window")
+    }
+
+    /// GNOME Initial Setup asks libadwaita to prefer light: dark only where the settings ask.
+    fn preferences(&self, mut system: Preferences) -> Preferences {
+        system.dark = self.settings.string(COLOR_SCHEME) == "prefer-dark";
+        system
     }
 
     /// GNOME Initial Setup's mnemonics: Alt+N Next, Alt+S Skip and Alt+P Previous. On its network

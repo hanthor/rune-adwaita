@@ -9,7 +9,7 @@ instead of GTK. Write the interface in Rust, or bring the `.blp` or `.ui` files 
 | `crates/rune-blueprint` | Reads Blueprint and GtkBuilder files; no Rune or GTK in it |
 | `crates/adw-preview` | Shows such files in a window, and says what in them isn't covered |
 | `apps/tuna-settings` | The pilot: a settings app for Tuna Desktop |
-| `apps/tuna-setup` | First-login setup for Tuna Desktop, after GNOME Initial Setup |
+| `apps/tuna-setup` | Setup for Tuna Desktop, after GNOME Initial Setup |
 
 ## An app
 
@@ -110,13 +110,34 @@ hand, and Mobile Network only with GNOME Settings' source, as it needs a real mo
 
 ## Tuna Setup
 
-`tuna-setup --existing-user` is GNOME Initial Setup's first-login mode: Welcome and language, Typing, Privacy, Time Zone, Online Accounts, AI Assistant and Done. Every page can be skipped; skipping changes nothing and leaves `org.tuna.shell default-agent` empty. When it ends it writes `gnome-initial-setup-done`, `gnome-initial-setup-ai-assistant-done` and `gnome-initial-setup-online-accounts-done` in the config folder, so it can take GNOME Initial Setup's place in the same systemd unit. `--page ID` opens a page.
+Tuna Setup is GNOME Initial Setup 51.1 remade, with what Tuna Desktop adds to it.
 
-The pages are GNOME Initial Setup's own `.ui` files in `apps/tuna-setup/data/ui`, read with `Ui::parse`. What its C code draws (the time zone map and bubble) is a `Ui::painter`, what it connects is `Ui::connect`, and the rows it builds are templates in `shims.blp`.
+- `tuna-setup` sets up a new computer: language, keyboard, Wi-Fi, privacy, time zone,
+  third-party repositories, the first account (local or enterprise), its password and parental
+  controls. It makes the account and logs it in through GDM.
+- `tuna-setup --existing-user` is a first login: Online Accounts and AI Assistant, and for an
+  account that didn't go through new-account setup, the language, keyboard, privacy and time
+  zone pages before them.
 
-Connecting an account hands off to GNOME Settings, as Tuna Settings does. Nothing here was tried against a real goa-daemon or geoclue yet; their D-Bus calls are checked with imitations.
+`vendor.conf` leaves pages out as it does for GNOME Initial Setup, `UNDER_JHBUILD=1` saves
+nothing, and `--page ID` opens a page. The text is translated with GNOME Initial Setup's own
+catalog, so its package is needed for other languages.
 
-`scripts/compare-setup.sh` opens GNOME Initial Setup 51.1 and Tuna Setup in the same headless sway, run from a podman image, at 980×1300, 2x, and compares 7 pages. A vendor.conf skip list mounted in a user namespace makes GIS show one page at a time, and wtype gets it past its welcome page. Online Accounts and AI Assistant are compared with Ohio's patched GIS in `--existing-user` mode, since stock 51.1 has no such pages.
+The pages are GNOME Initial Setup's own `.ui` files in `apps/tuna-setup/data/ui`, read with
+`Ui::parse`. What its C code draws is a `Ui::painter`, what it connects is `Ui::connect`, and
+the rows and dialogs it builds are templates in the `.blp` files. The parental controls page is
+written here, since GNOME's is a widget of libmalcontent-ui.
+
+What is Tuna's own: the AI Assistant and Online Accounts pages, a notice when the computer is
+offline, and pages that scroll under a fixed header on small screens.
+
+It hasn't been run against a real AccountsService, realmd, NetworkManager, GDM, goa-daemon or
+geoclue; their D-Bus calls are checked with imitations. `libpwquality` judges passwords when it
+is installed.
+
+`scripts/compare-setup.sh` opens GNOME Initial Setup 51 and Tuna Setup in the same headless
+sway on Fedora 45, one page at a time through `vendor.conf`, and CI keeps the pictures of both
+and of where they differ.
 
 ## Menus from a panel
 

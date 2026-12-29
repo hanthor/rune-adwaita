@@ -7,7 +7,8 @@ use crate::Setup;
 pub fn wire(ui: &mut Ui) {
     // The library draws a picture by its icon.
     ui.set("intro/header", "icon-name", "initial-setup-welcome");
-    ui.set("intro/header", "pixel-size", 256.0);
+    ui.set("intro/header", "pixel-size", 192.0);
+    ui.set("intro/header", "vexpand", false);
 }
 
 pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool {

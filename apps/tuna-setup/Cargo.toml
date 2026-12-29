@@ -1,6 +1,6 @@
 [package]
 name = "tuna-setup"
-description = "First-login setup for Tuna Desktop, after GNOME Initial Setup"
+description = "Setup for Tuna Desktop, after GNOME Initial Setup"
 version.workspace = true
 edition.workspace = true
 license = "GPL-3.0-or-later"

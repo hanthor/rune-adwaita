@@ -200,6 +200,7 @@ pub fn plan(mode: Mode, vendor: &Vendor, set_up: bool) -> Vec<Step> {
         })
         .filter(|&step| match step {
             Step::Intro => language_skipped,
+            // Kept even where `vendor.conf` skips it: it is what saves and ends setup.
             Step::Done => true,
             _ => !vendor.skips(step, mode),
         })

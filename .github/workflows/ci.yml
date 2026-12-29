@@ -29,3 +29,29 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo build --locked -p tuna-setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuna-setup
+          path: target/debug/tuna-setup
+  # Tuna Setup beside GNOME Initial Setup 51, page by page. The pictures are in the
+  # "setup-comparison" artifact.
+  compare-setup:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tuna-setup
+          path: bin
+      - name: Compare with GNOME Initial Setup
+        run: |
+          chmod +x bin/tuna-setup
+          docker run --rm --privileged -v "$PWD:/src" -w /src registry.fedoraproject.org/fedora:45 \
+            sh -c 'scripts/compare-setup-deps.sh && OURS=bin/tuna-setup scripts/compare-setup.sh target/compare-setup'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setup-comparison
+          path: target/compare-setup

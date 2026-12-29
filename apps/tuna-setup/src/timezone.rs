@@ -458,7 +458,7 @@ fn bubble(lines: El) -> El {
 pub fn paint_bubble(bubble: &Painted<'_>) -> El {
     let white = Color::srgb(0xffffff);
     col()
-        .size(240.0, 160.0)
+        .size(240.0 * bubble.style.prefs.text_scale, 160.0)
         .center()
         .gap(12.0)
         .radius(18.0)

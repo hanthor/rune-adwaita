@@ -1,9 +1,11 @@
 """compare_images.py PAGES DIR: how much of each page in DIR/real and DIR/ours differs.
 
 Writes DIR/sheet.png with a row per page: real, ours, and the difference. A pixel counts as
-different when a colour channel is off by more than 24 of 255.
+different when a colour channel is off by more than 24 of 255. With MAX set, exits 1 when more
+than that percentage of any page differs.
 """
 
+import os
 import sys
 
 import numpy as np
@@ -30,3 +32,6 @@ for y, row in enumerate(rows):
     for x, image in enumerate(row):
         sheet.paste(image, (800 * x, (tall + 10) * y))
 sheet.save(f"{folder}/sheet.png")
+limit = os.environ.get("MAX")
+if limit and max(shares) > float(limit):
+    sys.exit(f"a page differs by more than {limit}%")

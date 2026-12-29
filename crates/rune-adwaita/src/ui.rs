@@ -1063,6 +1063,8 @@ impl Painting {
     fn flag(&self, n: NodeId, property: &str, default: bool) -> bool {
         match self.get(n, property) {
             Some(Value::Bool(b)) => b,
+            // XML files write booleans as 0 and 1 too.
+            Some(Value::Number(n)) if n == 0.0 || n == 1.0 => n == 1.0,
             _ => default,
         }
     }
