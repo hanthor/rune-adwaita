@@ -143,8 +143,10 @@ pub fn panel_height() -> f32 {
 }
 /// The gap GNOME keeps between a menu and the edges of the screen. [`menu`] has it around it.
 pub const MENU_MARGIN: f32 = 6.0;
-/// The room around a [`banner`], for its shadow.
-pub const BANNER_MARGIN: f32 = 4.0;
+/// The room beside a [`banner`], for its shadow.
+pub const BANNER_SIDES: f32 = 10.0;
+/// The room above a [`banner`] and below it. The top bar is in the way of more above it.
+pub const BANNER_ENDS: (f32, f32) = (4.0, 12.0);
 /// The size of a [`quick_toggle`].
 pub fn quick_toggle_size() -> (f32, f32) {
     let lines = bold().line_height + small(400.0).line_height;
@@ -1461,17 +1463,26 @@ pub fn banner_action(key: &str, label: &str) -> El {
         .justify_center()
 }
 
-/// Floats a [`message`] over windows. Its surface is [`BANNER_MARGIN`] bigger all around.
+/// Floats a [`message`] over windows. Its surface is [`BANNER_SIDES`] wider on each side, and higher
+/// by [`BANNER_ENDS`].
 pub fn banner(message: El) -> El {
+    // GNOME's CSS says `0 2px 4px 2px`, but its blur goes on for longer than Rune's and GTK's.
+    // These are the numbers of Tuna's GTK shell, which were fitted to it.
     let shadow = Shadow {
         y: 2.0,
-        blur: 4.0,
-        spread: 2.0,
+        blur: 6.0,
+        spread: 4.0,
         color: Color::BLACK.alpha(0.2),
         ..Shadow::default()
     };
     let message = behind(message.box_shadow(shadow), glass().banners);
-    col().w_full().padding(BANNER_MARGIN).child(message)
+    let (above, below) = BANNER_ENDS;
+    col()
+        .w_full()
+        .px(BANNER_SIDES)
+        .pt(above)
+        .pb(below)
+        .child(message)
 }
 
 // The overview.
