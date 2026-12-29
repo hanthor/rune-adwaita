@@ -8,7 +8,17 @@ use adw::ui::{Signal, Ui};
 use crate::items::matching;
 use crate::{Item, Mode, Setup};
 
-const SHOWN: usize = 8;
+/// Rows before "more", GNOME Initial Setup's `MIN_ROWS`.
+const SHOWN: usize = 5;
+/// The variants of the language's layout that are offered first.
+const VARIANTS: [&str; 6] = [
+    "intl",
+    "altgr-intl",
+    "dvorak",
+    "colemak",
+    "nodeadkeys",
+    "mac",
+];
 const FALLBACK: &str = "xkb:us";
 const SOURCES: Key = Key {
     schema: "org.gnome.desktop.input-sources",
@@ -18,6 +28,12 @@ const SOURCES: Key = Key {
 
 pub trait Backend: Send + Sync {
     fn inputs(&self) -> Vec<Item>;
+    /// Whether a layout can be shown, which takes GNOME's Tecla.
+    fn previews(&self) -> bool {
+        false
+    }
+    /// Shows the layout, written as `us` or `us+dvorak`.
+    fn preview(&self, _layout: &str) {}
 }
 
 struct System;
@@ -29,6 +45,19 @@ pub fn system() -> Arc<dyn Backend> {
 impl Backend for System {
     fn inputs(&self) -> Vec<Item> {
         read_inputs(&RULES, Path::new("/usr/share/ibus/component"))
+    }
+
+    fn previews(&self) -> bool {
+        std::env::var_os("PATH")
+            .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("tecla").is_file()))
+    }
+
+    fn preview(&self, layout: &str) {
+        match std::process::Command::new("tecla").arg(layout).spawn() {
+            // Waited for, so that it doesn't stay behind as a zombie.
+            Ok(mut tecla) => drop(std::thread::spawn(move || tecla.wait())),
+            Err(e) => eprintln!("Couldn’t show the layout: {e}"),
+        }
     }
 }
 
@@ -126,6 +155,25 @@ fn default_input(locale: &str, items: &[Item]) -> String {
         .unwrap_or_else(|| FALLBACK.to_owned())
 }
 
+/// The few offered before "more": the language's layout, then its best known variants.
+fn suggested<'a>(default: &str, items: &[&'a Item]) -> Vec<&'a str> {
+    let variants = format!("{default}+");
+    let rank = |id: &str| match id.strip_prefix(&variants) {
+        _ if id == default => Some(0),
+        Some(variant) => {
+            let known = VARIANTS.iter().position(|v| *v == variant);
+            Some(known.map_or(VARIANTS.len() + 1, |at| at + 1))
+        }
+        None => None,
+    };
+    let mut ranked: Vec<(usize, &str)> = items
+        .iter()
+        .filter_map(|item| Some((rank(&item.id)?, item.id.as_str())))
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().take(SHOWN).map(|(_, id)| id).collect()
+}
+
 fn source(id: &str) -> Option<(String, String)> {
     let (kind, name) = id.split_once(':')?;
     Some((kind.to_owned(), name.to_owned()))
@@ -204,16 +252,19 @@ fn refresh(app: &mut Setup) {
     let search = app.ui.string(SEARCH, "text");
     let searching = !search.trim().is_empty();
     let state = &app.keyboard;
-    let found = matching(&state.inputs, &search, &state.preselected);
-    let hidden = if state.expanded || searching {
-        0
-    } else {
-        found.len().saturating_sub(SHOWN)
-    };
-    let shown: Vec<Item> = found[..found.len() - hidden]
+    let mut found = matching(&state.inputs, &search, &state.preselected);
+    found.sort_by_key(|item| item.title.to_lowercase());
+    // The suggestions and the choice come first, the rest behind "more".
+    let first = suggested(&state.preselected, &found);
+    let is_first = |item: &Item| first.contains(&item.id.as_str()) || item.id == state.selected;
+    found.sort_by_key(|item| !is_first(item));
+    let all = state.expanded || searching || found.len() <= SHOWN;
+    let shown: Vec<Item> = found
         .iter()
+        .filter(|item| all || is_first(item))
         .map(|item| (*item).clone())
         .collect();
+    let hidden = found.len() - shown.len();
     let mut rows: Vec<String> = shown
         .iter()
         .map(|item| format!("{ROW}{}", item.id))
@@ -224,12 +275,15 @@ fn refresh(app: &mut Setup) {
     if hidden > 0 {
         rows.push(MORE_ROW.into());
     }
+    let previews = app.services.keyboard.previews();
     if rows != app.keyboard.shown_rows {
         rebuild(app, &rows);
         for input in &shown {
             let row = format!("{ROW}{}", input.id);
             app.ui.set(&row, "name", input.title.as_str());
             app.ui.set(&row, "kind", input.subtitle.as_str());
+            let preview = previews && input.id.starts_with("xkb:");
+            app.ui.set(&row, "preview", preview);
         }
     }
     show_checkmark(app);
@@ -260,6 +314,12 @@ fn show_checkmark(app: &mut Setup) {
 pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool {
     match signal.handler.as_str() {
         "input_search" => refresh(app),
+        "input_preview" => {
+            let row = signal.object.strip_prefix(ROW).unwrap_or_default();
+            if let Some((_, layout)) = source(row) {
+                app.services.keyboard.preview(&layout);
+            }
+        }
         "input_more" => {
             app.keyboard.expanded = true;
             refresh(app);
@@ -321,6 +381,32 @@ mod tests {
         let t = after_choosing_german();
         assert_eq!(t.app().step(), Step::Keyboard);
         assert_eq!(t.app().keyboard.selected, "xkb:de");
+    }
+
+    #[test]
+    fn the_languages_layout_and_its_variants_are_offered_first() {
+        let items: Vec<Item> = [
+            "xkb:fr",
+            "xkb:us",
+            "xkb:us+chr",
+            "xkb:us+dvorak",
+            "xkb:us+euro",
+            "xkb:us+haw",
+            "xkb:us+intl",
+        ]
+        .map(|id| Item::new(id, id))
+        .into();
+        let items: Vec<&Item> = items.iter().collect();
+        assert_eq!(
+            suggested("xkb:us", &items),
+            [
+                "xkb:us",
+                "xkb:us+intl",
+                "xkb:us+dvorak",
+                "xkb:us+chr",
+                "xkb:us+euro"
+            ]
+        );
     }
 
     #[test]

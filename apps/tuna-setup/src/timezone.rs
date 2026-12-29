@@ -20,7 +20,7 @@ const LOCATION: Key = Key {
 };
 const SHOWN: usize = 5;
 const ZONEINFO: &str = "/usr/share/zoneinfo";
-const MAP_WIDTH: f32 = 520.0;
+const MAP_WIDTH: f32 = 800.0;
 const MAP_HEIGHT: f32 = MAP_WIDTH * 409.0 / 800.0;
 const PIN_HOT_POINT: (f32, f32) = (8.0, 15.0);
 const GEOCLUE: &str = "org.freedesktop.GeoClue2";
@@ -250,6 +250,8 @@ fn show_zone(app: &mut Setup, id: &str) {
     app.ui.set(MAP, "zone", zone.id);
     app.ui.set(SEARCH_BUBBLE, "visible", false);
     clear_results(app);
+    // Next was waiting for this.
+    app.refresh();
 }
 
 fn choose_from_search(app: &mut Setup, id: &str) {
@@ -366,6 +368,11 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
             detect(s);
         },
     );
+}
+
+/// As in GNOME Initial Setup, Next waits for a time zone.
+pub fn complete(app: &Setup) -> bool {
+    app.timezone.selected.is_some()
 }
 
 pub fn apply(app: &mut Setup) {
@@ -616,6 +623,17 @@ mod tests {
         t.click("city_0");
         t.click("setup_back");
         assert!(backend.set.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn next_waits_for_a_time_zone() {
+        let (mut t, _) = open(None);
+        t.click("setup_forward");
+        assert_eq!(t.app().step(), Step::Timezone);
+        search_for(&mut t, "tokyo");
+        t.click("city_0");
+        t.click("setup_forward");
+        assert_ne!(t.app().step(), Step::Timezone);
     }
 
     #[test]

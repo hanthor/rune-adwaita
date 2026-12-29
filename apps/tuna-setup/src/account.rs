@@ -313,7 +313,9 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
 fn start(app: &mut Setup, ev: &mut adw::Event<'_>) {
     crate::gis::fill_page_headers(&mut app.ui);
     let backend = app.services.account.clone();
-    let installed = backend.parental_controls_installed();
+    // Where `vendor.conf` leaves the page out, there is nothing for the switch to lead to.
+    let installed =
+        app.pages.contains(&crate::Step::ParentalControls) && backend.parental_controls_installed();
     app.ui
         .set("enable_parental_controls_group", "visible", installed);
 

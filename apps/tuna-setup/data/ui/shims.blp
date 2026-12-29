@@ -93,6 +93,17 @@ template $InputRow: Adw.ActionRow {
     ]
   }
 
+  Button {
+    visible: bind template.preview;
+    label: _("Preview");
+    valign: center;
+    clicked => $input_preview();
+
+    styles [
+      "flat",
+    ]
+  }
+
   Image {
     icon-name: "object-select-symbolic";
     opacity: bind template.checked;
