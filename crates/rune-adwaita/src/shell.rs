@@ -64,6 +64,8 @@ pub struct Look {
     pub italic: bool,
     /// Lists that scroll have a bar that stays ([`scrolling`]).
     pub scroll_bars: bool,
+    /// Switches say with a shape too whether they are on ([`switch_shape`]).
+    pub shapes: bool,
 }
 
 /// The weight of ordinary text.
@@ -79,6 +81,7 @@ impl Default for Look {
             weight: ORDINARY,
             italic: false,
             scroll_bars: false,
+            shapes: false,
         }
     }
 }
@@ -92,6 +95,7 @@ thread_local! {
         weight: ORDINARY,
         italic: false,
         scroll_bars: false,
+        shapes: false,
     }) };
 }
 
@@ -769,6 +773,24 @@ pub fn quick_check() -> El {
     symbolic("object-select-symbolic", 16.0, FG)
 }
 
+/// What a switch has beside its knob for who can't tell the colours apart, in a square this big: a
+/// line when it is on, a ring when it is off, and nothing unless the [`Look`] asks for shapes.
+pub fn switch_shape(on: bool, size: f32) -> El {
+    let space = row()
+        .size(size, size)
+        .shrink_by(0.0)
+        .items_center()
+        .justify_center();
+    if !look().shapes {
+        return space;
+    }
+    let length = (size / 2.0).round();
+    space.child(match on {
+        true => el().size(2.0, length).radius(1.0).fill(FG),
+        false => el().size(length, length).radius(length / 2.0).border(2.0, FG),
+    })
+}
+
 /// The switch at the end of a [`quick_row`], which handles the pressing.
 pub fn quick_switch(on: bool, accent: Option<Color>) -> El {
     let knob = el().size(20.0, 20.0).radius(10.0).fill(FG);
@@ -782,9 +804,10 @@ pub fn quick_switch(on: bool, accent: Option<Color>) -> El {
             false => tint(0.2),
         })
         .a11y_hidden();
+    let shape = switch_shape(on, 20.0);
     outlined(match on {
-        true => track.justify_end().child(knob),
-        false => track.child(knob),
+        true => track.child(shape).child(knob),
+        false => track.child(knob).child(shape),
     })
 }
 
