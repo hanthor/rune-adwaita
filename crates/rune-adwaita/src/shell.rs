@@ -787,7 +787,10 @@ pub fn switch_shape(on: bool, size: f32) -> El {
     let length = (size / 2.0).round();
     space.child(match on {
         true => el().size(2.0, length).radius(1.0).fill(FG),
-        false => el().size(length, length).radius(length / 2.0).border(2.0, FG),
+        false => el()
+            .size(length, length)
+            .radius(length / 2.0)
+            .border(2.0, FG),
     })
 }
 
