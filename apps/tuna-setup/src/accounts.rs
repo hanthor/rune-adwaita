@@ -128,6 +128,7 @@ const CANNOT_OPEN: &str = "Online Accounts could not be opened.";
 
 #[derive(Default)]
 pub struct State {
+    visited: bool,
     panel_open: bool,
 }
 
@@ -164,6 +165,11 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
 
 pub fn apply(_: &mut Setup) {}
 
+/// Ohio's page offers Skip until Settings has been opened from it.
+pub fn complete(app: &Setup) -> bool {
+    app.accounts.visited
+}
+
 fn open_panel(app: &mut Setup, ev: &mut adw::Event<'_>) {
     if app.accounts.panel_open {
         return;
@@ -179,7 +185,10 @@ fn open_panel(app: &mut Setup, ev: &mut adw::Event<'_>) {
             s.accounts.panel_open = false;
             s.ui.set(OPEN_ROW, "sensitive", true);
             match opened {
-                Ok(()) => show_status(s, CLOSED, accounts),
+                Ok(()) => {
+                    s.accounts.visited = true;
+                    show_status(s, CLOSED, accounts);
+                }
                 Err(e) => {
                     eprintln!("Unable to open Online Accounts: {e}");
                     show_status(s, CANNOT_OPEN, None);

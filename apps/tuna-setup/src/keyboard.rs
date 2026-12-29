@@ -6,7 +6,7 @@ use adw::prelude::*;
 use adw::ui::{Signal, Ui};
 
 use crate::items::matching;
-use crate::{Item, Setup};
+use crate::{Item, Mode, Setup};
 
 const SHOWN: usize = 8;
 const FALLBACK: &str = "xkb:us";
@@ -176,13 +176,28 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
 }
 
 pub fn apply(app: &mut Setup) {
-    if let Some(source) = source(&app.keyboard.selected) {
-        app.settings.set_pairs(SOURCES, &[source]);
+    let Some(source) = source(&app.keyboard.selected) else {
+        return;
+    };
+    app.settings
+        .set_pairs(SOURCES, std::slice::from_ref(&source));
+    // The login screen and new accounts take the computer's layout from localed.
+    if app.mode() != Mode::NewUser || app.mock || source.0 != "xkb" {
+        return;
     }
-}
-
-pub fn can_continue(_: &Setup) -> bool {
-    true
+    let (layout, variant) = source.1.split_once('+').unwrap_or((&source.1, ""));
+    let (layout, variant) = (layout.to_owned(), variant.to_owned());
+    let system = app.services.locale.clone();
+    let set = move || {
+        if let Err(e) = system.set_keyboard(&layout, &variant) {
+            eprintln!("Couldn’t set the computer’s keyboard: {e}");
+        }
+    };
+    if app.handle().is_some() {
+        std::thread::spawn(set);
+    } else {
+        set();
+    }
 }
 
 fn refresh(app: &mut Setup) {
@@ -256,7 +271,7 @@ pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool
                 .unwrap_or_default()
                 .to_owned();
             if app.keyboard.chosen && id == app.keyboard.selected {
-                app.advance(true, ev);
+                app.advance(ev);
             } else {
                 app.keyboard.selected = id;
                 app.keyboard.chosen = true;
@@ -309,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn next_writes_the_chosen_source_and_skip_writes_none() {
+    fn next_writes_the_chosen_source_and_back_writes_none() {
         let mut t = after_choosing_german();
         t.click("input_row_xkb:fr");
         let settings = t.app().settings.clone();
@@ -317,7 +332,7 @@ mod tests {
             return println!("not checked: the settings aren't installed");
         }
         let before = settings.pairs(SOURCES);
-        t.click("setup_skip");
+        t.click("setup_back");
         assert_eq!(settings.pairs(SOURCES), before);
 
         let mut t = after_choosing_german();

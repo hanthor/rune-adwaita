@@ -251,8 +251,9 @@ pub fn apply(app: &mut Setup) {
     stop_omp(app);
 }
 
-pub fn can_continue(_: &Setup) -> bool {
-    true
+/// Ohio's page offers Skip until an agent is chosen.
+pub fn complete(app: &Setup) -> bool {
+    app.assistant.chosen.is_some()
 }
 
 fn choose(app: &mut Setup, agent: Option<&'static str>) {
@@ -757,7 +758,9 @@ mod tests {
     }
 
     fn assistant_page(fake: &Arc<Fake>) -> Tester<Setup> {
-        let mut setup = Setup::new(Settings::memory(), Services::fake(), None);
+        let mode = crate::Mode::ExistingUser;
+        let pages = crate::steps::plan(mode, &Default::default(), false);
+        let mut setup = Setup::new(mode, pages, Settings::memory(), Services::fake(), None);
         setup.open(Step::Assistant);
         let mut t = Tester::new(setup, (800.0, 2400.0));
         let backend = fake.clone();
@@ -795,10 +798,10 @@ mod tests {
     }
 
     #[test]
-    fn none_is_the_default_and_next_writes_nothing() {
+    fn none_is_the_default_and_skip_writes_nothing() {
         let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &[]));
         assert_eq!(t.app().assistant.chosen, None);
-        t.click("setup_forward");
+        t.click("setup_skip");
         assert_eq!(t.app().step(), Step::Done);
         if let Some(written) = default_agent_written(&t) {
             assert_eq!(written, None);
@@ -819,6 +822,7 @@ mod tests {
     fn skipping_writes_nothing() {
         let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &[]));
         t.click("agent-agents");
+        t.click("agent-none");
         t.click("setup_skip");
         if let Some(written) = default_agent_written(&t) {
             assert_eq!(written, None);

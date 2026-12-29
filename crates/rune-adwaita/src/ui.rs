@@ -176,7 +176,21 @@ pub struct Ui {
     painters: HashMap<String, Painter>,
     /// The dialogs showing, oldest first.
     open: Vec<NodeId>,
+    translator: Option<Translator>,
 }
+
+type Translator = Rc<dyn Fn(&str) -> Option<String>>;
+
+/// The properties whose text in a file is shown to people, and so is translated.
+const TRANSLATED: [&str; 7] = [
+    "button-label",
+    "description",
+    "label",
+    "placeholder-text",
+    "subtitle",
+    "title",
+    "tooltip-text",
+];
 
 impl Ui {
     /// Reads the files of an app, given as text. A template in one can be used in the others.
@@ -215,6 +229,25 @@ impl Ui {
             tree: Rc::new(builder.tree),
             templates,
             ..Self::default()
+        }
+    }
+
+    /// Translates the text the files give for labels, titles and the like, as `gettext` does
+    /// for a GTK app. Text set by code is left alone, since the app translates it itself.
+    /// Returning `None` keeps the text of the file.
+    pub fn translate(&mut self, translator: impl Fn(&str) -> Option<String> + 'static) {
+        self.translator = Some(Rc::new(translator));
+    }
+
+    /// The translation of the text a file gives this property, when there is one.
+    fn translation(&self, n: NodeId, property: &str) -> Option<String> {
+        let translator = self.translator.as_ref()?;
+        if !TRANSLATED.contains(&property) || self.changed.contains_key(&(n, property.to_owned())) {
+            return None;
+        }
+        match self.tree.nodes[n].props.get(property) {
+            Some((Value::String(text), _)) => translator(text),
+            _ => None,
         }
     }
 
@@ -1000,6 +1033,11 @@ impl Painting {
     }
 
     fn string(&self, n: NodeId, property: &str) -> String {
+        if !self.0.setters.contains_key(&(n, property.to_owned()))
+            && let Some(text) = self.0.ui.translation(n, property)
+        {
+            return text;
+        }
         self.get(n, property).map(|v| plain(&v)).unwrap_or_default()
     }
 
@@ -3090,6 +3128,21 @@ mod tests {
         ])
         .unwrap();
         ui.string("a", "label");
+    }
+
+    #[test]
+    fn text_from_files_is_translated_and_text_from_code_is_not() {
+        let mut ui = Ui::parse(["using Gtk 4.0; Box root { Label one { label: \"Next\"; } \
+                                 Label two { label: \"Next\"; } }"])
+        .unwrap();
+        ui.translate(|text| (text == "Next").then(|| "Weiter".to_owned()));
+        ui.set("two", "label", "Next");
+        let at = |name: &str| ui.find(name).unwrap();
+        assert_eq!(
+            ui.translation(at("one"), "label").as_deref(),
+            Some("Weiter")
+        );
+        assert_eq!(ui.translation(at("two"), "label"), None);
     }
 
     #[test]

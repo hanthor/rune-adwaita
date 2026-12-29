@@ -6,7 +6,7 @@ use gio::glib::prelude::ToVariant;
 
 use crate::dbus::{self, Call, Side};
 use crate::items::matching;
-use crate::{Item, Setup, greeting, osinfo};
+use crate::{Item, Mode, Setup, greeting, i18n, osinfo};
 
 const SHOWN: usize = 8;
 const ACCOUNTS: &str = "org.freedesktop.Accounts";
@@ -238,6 +238,10 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
 }
 
 pub fn apply(app: &mut Setup) {
+    // New-account setup gives the language to the account as it makes it.
+    if app.mode() == Mode::NewUser {
+        return;
+    }
     let state = &app.language;
     if state.selected.is_empty() || state.selected == state.current {
         return;
@@ -249,10 +253,6 @@ pub fn apply(app: &mut Setup) {
         }
     });
     app.language.current = app.language.selected.clone();
-}
-
-pub fn can_continue(_: &Setup) -> bool {
-    true
 }
 
 fn refresh(app: &mut Setup) {
@@ -311,6 +311,27 @@ fn select(app: &mut Setup, locale: String) {
     app.language.selected = locale;
 }
 
+/// A language picked from the list takes effect at once, as in GNOME Initial Setup: the pages
+/// are shown in it, and new-account setup makes it the computer's.
+fn choose(app: &mut Setup, locale: String, ev: &mut adw::Event<'_>) {
+    select(app, locale.clone());
+    if i18n::use_language(&locale) {
+        app.relocalize();
+    }
+    if app.mode() == Mode::NewUser && !app.mock {
+        let system = app.services.locale.clone();
+        app.background(
+            ev,
+            move || system.set_locale(&locale),
+            |_, result, _| {
+                if let Err(e) = result {
+                    eprintln!("Couldn’t set the computer’s language: {e}");
+                }
+            },
+        );
+    }
+}
+
 fn show_logo(ui: &mut Ui) {
     if let Some(logo) = osinfo::logo_name() {
         ui.set("welcome/logo", "icon-name", logo);
@@ -338,9 +359,9 @@ pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool
                 .unwrap_or_default()
                 .to_owned();
             if locale == app.language.selected {
-                app.advance(true, ev);
+                app.advance(ev);
             } else {
-                select(app, locale);
+                choose(app, locale, ev);
                 show_checkmark(app);
             }
         }
@@ -396,14 +417,6 @@ mod tests {
         let mut t = start(Step::Welcome);
         t.click(&row("en_US.UTF-8"));
         assert_eq!(t.app().step(), Step::Keyboard);
-    }
-
-    #[test]
-    fn skipping_changes_nothing() {
-        let mut t = start(Step::Welcome);
-        t.click(&row("de_DE.UTF-8"));
-        t.click("setup_skip");
-        assert_eq!(t.app().language.current, "en_US.UTF-8");
     }
 
     #[test]

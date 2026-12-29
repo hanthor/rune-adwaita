@@ -385,10 +385,6 @@ pub fn apply(app: &mut Setup) {
     }
 }
 
-pub fn can_continue(_: &Setup) -> bool {
-    true
-}
-
 const MAP_PICTURES: [(&str, &[u8]); 2] = [
     ("map", include_bytes!("../data/pictures/bg.png")),
     ("pin", include_bytes!("../data/pictures/pin.png")),
@@ -614,11 +610,11 @@ mod tests {
     }
 
     #[test]
-    fn skipping_sets_nothing() {
+    fn going_back_sets_nothing() {
         let (mut t, backend) = open(None);
         search_for(&mut t, "tokyo");
         t.click("city_0");
-        t.click("setup_skip");
+        t.click("setup_back");
         assert!(backend.set.lock().unwrap().is_empty());
     }
 
