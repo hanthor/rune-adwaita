@@ -626,12 +626,17 @@ impl<A: App> Row<A> for SpinRow<A> {
         };
         let field: El = if base.enabled {
             let (typed_set, step_set) = (set.clone(), set.clone());
-            entry(b, &key, &shown, None, move |app, typed, ev| {
-                match typed.trim().replace(',', ".").parse::<f64>() {
+            entry(
+                b,
+                &key,
+                &shown,
+                None,
+                move |app, typed, ev| match typed.trim().replace(',', ".").parse::<f64>() {
                     Ok(to) if to.is_finite() => typed_set(app, to, ev),
                     _ => {}
-                }
-            })
+                },
+                None,
+            )
             .label(base.info.title.clone())
             .on_step(move |shell: &mut Shell<A>, by: i32, tx| {
                 shell.event(tx, |app, ev| step_set(app, value + step * by as f64, ev));
@@ -657,13 +662,15 @@ impl<A: App> Row<A> for SpinRow<A> {
     }
 }
 
-/// A one-line text field that commits on Enter or when it loses focus.
+/// A one-line text field that commits on Enter or when it loses focus; `activated` runs after
+/// Enter only.
 pub(crate) fn entry<A: App>(
     b: &Build<'_, A>,
     key: &str,
     shown: &str,
     typed: Option<Callback<A, String>>,
     commit: impl Fn(&mut A, String, &mut Event<'_>) + 'static,
+    activated: Option<Action<A>>,
 ) -> El {
     let field = format!("{key}-entry");
     let fresh = TextEdit::new(shown);
@@ -700,7 +707,12 @@ pub(crate) fn entry<A: App>(
                 .entry(key.clone())
                 .or_insert_with(|| TextEdit::new(shown.clone()))
         })
-        .on_submit(move |shell: &mut Shell<A>, tx| commit(shell, tx))
+        .on_submit(move |shell: &mut Shell<A>, tx| {
+            commit(shell, tx);
+            if let Some(activated) = &activated {
+                shell.event(tx, |app, ev| activated(app, ev));
+            }
+        })
         .on_focus_change(move |shell: &mut Shell<A>, focused, tx| {
             if !focused {
                 blur(shell, tx);
@@ -923,6 +935,7 @@ impl<A: App> Row<A> for EntryRow<A> {
                         f(app, typed, ev);
                     }
                 },
+                None,
             )
             .label(info.title.clone())
         } else {

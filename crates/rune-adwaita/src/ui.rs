@@ -2284,15 +2284,18 @@ impl Painting {
                 typing.emit(app, ev, n, "search-changed", None);
             }
         });
-        Box::new(entry.on_apply(move |app: &mut A, typed, ev| {
+        let activated = paint.clone();
+        let entry = entry.on_apply(move |app: &mut A, typed, ev| {
             if typed != paint.string(n, "text") {
                 paint.change(app, ev, n, "text", typed);
                 paint.emit(app, ev, n, "changed", None);
                 paint.emit(app, ev, n, "search-changed", None);
             }
-            paint.emit(app, ev, n, "activate", None);
-        }))
-        .build(b)
+        });
+        let entry = entry.on_activate(move |app: &mut A, ev| {
+            activated.emit(app, ev, n, "activate", None);
+        });
+        Box::new(entry).build(b)
     }
 
     /// The strings of a drop-down.
@@ -3221,6 +3224,32 @@ mod tests {
         );
         assert_eq!(t.app().ui.number("map", "width"), 200.0);
         assert_eq!(t.app().ui.number("map", "height"), 100.0);
+    }
+
+    #[test]
+    fn entries_activate_on_enter_and_not_on_blur() {
+        let ui = Ui::parse([r#"
+            using Gtk 4.0; using Adw 1;
+            template $Panel: Adw.Bin { child: Box {
+              Entry name { activate => $go(); }
+              Button other { label: "Other"; clicked => $other(); }
+            }; }"#])
+        .unwrap();
+        let mut t = crate::testing::Tester::new(
+            Panel {
+                ui,
+                heard: Vec::new(),
+            },
+            (400.0, 300.0),
+        );
+        t.click("name-entry");
+        t.type_text("Ada");
+        t.click("other");
+        assert_eq!(t.app().ui.string("name", "text"), "Ada");
+        assert_eq!(t.app().heard, ["other other clicked"]);
+        t.click("name-entry");
+        t.press(rune::edit::Key::Enter);
+        assert_eq!(t.app().heard, ["other other clicked", "go name activate"]);
     }
 
     #[test]

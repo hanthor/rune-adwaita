@@ -690,6 +690,7 @@ pub struct Entry<A> {
     enabled: bool,
     on_change: Option<Callback<A, String>>,
     on_apply: Callback<A, String>,
+    on_activate: Option<Action<A>>,
 }
 
 impl<A: App> Entry<A> {
@@ -705,6 +706,7 @@ impl<A: App> Entry<A> {
             enabled: true,
             on_change: None,
             on_apply: Rc::new(|_, _, _| {}),
+            on_activate: None,
         }
     }
 
@@ -743,6 +745,12 @@ impl<A: App> Entry<A> {
         self.on_apply = Rc::new(f);
         self
     }
+
+    /// Runs `f` on Enter only, after [`on_apply`](Self::on_apply) (`GtkEntry::activate`).
+    pub fn on_activate(mut self, f: impl Fn(&mut A, &mut Event<'_>) + 'static) -> Self {
+        self.on_activate = Some(Rc::new(f));
+        self
+    }
 }
 
 impl<A: App> Widget<A> for Entry<A> {
@@ -756,6 +764,7 @@ impl<A: App> Widget<A> for Entry<A> {
                 &self.text,
                 self.on_change,
                 move |app, t, ev| f(app, t, ev),
+                self.on_activate,
             );
             field
                 .label(self.label)
@@ -1583,11 +1592,18 @@ impl<A: App> Widget<A> for SpinButton<A> {
         let shown = format!("{value:0digits$}");
         let field = if live {
             let (typed, stepped) = (set.clone(), set.clone());
-            entry(b, &self.key, &shown, None, move |app, text, ev| {
-                if let Ok(to) = text.trim().parse::<u32>() {
-                    typed(app, i64::from(to.clamp(low, high)), ev);
-                }
-            })
+            entry(
+                b,
+                &self.key,
+                &shown,
+                None,
+                move |app, text, ev| {
+                    if let Ok(to) = text.trim().parse::<u32>() {
+                        typed(app, i64::from(to.clamp(low, high)), ev);
+                    }
+                },
+                None,
+            )
             .label(self.label.clone())
             .on_step(move |shell: &mut Shell<A>, by: i32, tx| {
                 shell.event(tx, |app, ev| {
