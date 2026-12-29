@@ -907,7 +907,7 @@ mod tests {
         assert!(t.reads("Paste the code"));
         t.click("prompt_entry-entry");
         t.type_text("abc123");
-        t.click("prompt_continue_button");
+        t.press(adw::rune::edit::Key::Enter);
         assert!(!t.reads("Paste the code"));
         assert_eq!(
             sent(&fake)[2],

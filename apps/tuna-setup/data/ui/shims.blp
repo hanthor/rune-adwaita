@@ -161,7 +161,9 @@ Adw.Dialog agent_input_dialog {
       wrap: true;
     }
 
-    Gtk.Entry prompt_entry {}
+    Gtk.Entry prompt_entry {
+      activate => $prompt_continue();
+    }
 
     Gtk.Box {
       spacing: 12;
