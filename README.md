@@ -77,6 +77,12 @@ It covers the first screen of each page, not hovering, animations or dialogs.
 Tuna Desktop's own settings inside the ones they belong to: the dock, top bar and blur in
 Appearance, window layouts in Multitasking, Caffeine in Power, and so on.
 
+Privacy & Security also has Disk Encryption, which GNOME Settings doesn't: how the disk unlocks,
+the TPM with or without a PIN, the recovery key, the passphrase and Secure Boot. What needs an
+administrator runs as `pkexec tuna-settings --disk-helper`; install
+`apps/tuna-settings/data/org.tunaos.settings.disk.policy` to give the question its own words. It was
+tried in a virtual machine with a software TPM (systemd 255), not on real hardware.
+
 Every panel of GNOME Settings is made here. They follow changes other programs make, and settings
 that aren't installed are hidden.
 

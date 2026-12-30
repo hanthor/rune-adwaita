@@ -12,7 +12,9 @@ mod battery;
 mod bluetooth;
 mod bus;
 mod color;
+mod disk;
 mod displays;
+mod encryption;
 mod hardware;
 mod input;
 mod ipp;
@@ -79,6 +81,7 @@ pub struct Tuna {
     wallpaper: wallpaper::State,
     wellbeing: wellbeing::State,
     color: color::State,
+    encryption: encryption::State,
     /// The open list to pick from, over any other dialog.
     picker: Option<picker::Picker>,
     /// What to delete, once it is confirmed.
@@ -127,6 +130,7 @@ impl Tuna {
             wallpaper: wallpaper::State::default(),
             wellbeing: wellbeing::State::default(),
             color: color::State::default(),
+            encryption: encryption::State::default(),
             picker: None,
             clearing: None,
             window: None,
@@ -210,6 +214,7 @@ impl Tuna {
                 self.bus.follow(&[HOSTNAME]);
                 remote::enter(self);
             }
+            "encryption" => encryption::enter(self),
             "tablet" => {
                 self.bus.follow(&[DISPLAYS]);
                 tablet::enter(self);
@@ -265,6 +270,7 @@ impl Tuna {
         printers::leave(self);
         sound::leave(self);
         read_aloud::leave(self);
+        encryption::leave(self);
     }
 
     /// Changes a setting, and says so if it couldn't.
@@ -452,6 +458,7 @@ impl App for Tuna {
             .dialog(sound::dialog(self))
             .dialog(typing::dialog(self))
             .dialog(access::dialog(self))
+            .dialog(encryption::dialog(self))
             .dialog(picker::dialog(self))
             .dialog(self.window())
             .alert(
@@ -519,6 +526,11 @@ impl App for Tuna {
 
 /// Runs the program. Desktops that build it with their own shell call it too.
 pub fn main() {
+    // Run as the administrator, through polkit: no window, and nothing but the one request. This
+    // has to come first, or `pkexec tuna-settings --disk-helper` would open the app as root.
+    if std::env::args().nth(1).as_deref() == Some(disk::HELPER) {
+        return disk::serve();
+    }
     let first = std::env::args().nth(1).filter(|a| !a.starts_with("--"));
     if let Some(id) = first.as_deref().filter(|id| panels::find(id).is_none()) {
         eprintln!("There is no panel called {id}. These are:");
