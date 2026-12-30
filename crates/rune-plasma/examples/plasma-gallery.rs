@@ -4,9 +4,9 @@
 use rune_plasma::rune::{El, ScrollSpec, col, row};
 use rune_plasma::{
     App, Application, Build, Button, ComboBox, Dialog, Event, FormCard, InlineMessage, MessageKind,
-    PickerList, Scene, Style, SystemLook, TextField, busy_indicator, check_row, combo_row, heading,
-    label, mnemonic, page_header, progress_bar, radio_group, search_field, switch_row, text_row,
-    wide_row, window,
+    PickerList, RadioRow, Scene, Style, SystemLook, TextField, busy_indicator, check_row,
+    combo_row, heading, label, mnemonic, page_header, progress_bar, radio_group, search_field,
+    switch_row, text_row, wide_row, window,
 };
 
 #[derive(Default)]
@@ -79,12 +79,13 @@ impl App for Gallery {
                     .build(b),
             )
             .child(busy_indicator(b, "Working", 22.0));
-        let choices = ["One", "Two"].map(|t| (t.into(), t.into(), format!("Number {t}.")));
+        let choices =
+            ["One", "Two"].map(|t| RadioRow::new(t, t).description(format!("Number {t}.")));
         let radios = radio_group(
             b,
             "radio",
             "Number",
-            &choices,
+            choices,
             &self.radio,
             |a: &mut Self, v, _| a.radio = v,
         );

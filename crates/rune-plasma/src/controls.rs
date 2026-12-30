@@ -12,9 +12,9 @@ use crate::{App, Build, Callback, Event, Shell};
 pub fn radio_button<A: App>(b: &Build<'_, A>, on: bool) -> El {
     let s = Style::of(&b.look);
     let e = row().size(14.0, 14.0).radius(7.0).center().a11y_hidden();
-    let e = e.fill(s.button).border(1.0, s.control_border());
+    let e = marked(e, &s, on);
     match on {
-        true => e.child(el().size(7.0, 7.0).radius(3.5).fill(dot(&s))),
+        true => e.child(el().size(7.0, 7.0).radius(3.5).fill(s.text)),
         false => e,
     }
 }
@@ -23,9 +23,9 @@ pub fn radio_button<A: App>(b: &Build<'_, A>, on: bool) -> El {
 pub fn check_box<A: App>(b: &Build<'_, A>, on: bool) -> El {
     let s = Style::of(&b.look);
     let e = row().size(14.0, 14.0).center().a11y_hidden();
-    let e = e.fill(s.button).border(1.0, s.control_border());
+    let e = marked(e.radius(2.5), &s, on);
     match on {
-        true => e.child(icon("checkmark", 12.0, dot(&s))),
+        true => e.child(icon("checkmark", 12.0, s.text)),
         false => e,
     }
 }
@@ -67,6 +67,16 @@ pub fn check_button<A: App>(
         .child(words)
 }
 
+/// A box that is on has the colour of selected things, as Breeze has it.
+fn marked(e: El, s: &Style, on: bool) -> El {
+    match on {
+        true => e
+            .fill(blend(s.button, s.highlight, 0.33))
+            .border(1.0, s.highlight),
+        false => e.fill(s.button).border(1.0, s.control_border()),
+    }
+}
+
 fn dot(s: &Style) -> Color {
     blend(s.view, s.text, 0.75)
 }
@@ -92,13 +102,11 @@ pub fn progress_bar<A: App>(b: &Build<'_, A>, label: &str, part: f32) -> El {
     let part = part.clamp(0.0, 1.0);
     let groove = el().w_full().h(6.0).radius(3.0);
     let groove = groove.fill(blend(s.window, s.text, 0.06)).a11y_hidden();
-    let fill = el().h(22.0).w_frac(part).radius(11.0).fill(s.highlight);
-    let fill = fill.absolute(0.0, 0.0).a11y_hidden();
+    let fill = el().h(6.0).w_frac(part).radius(3.0).fill(s.highlight);
     let e = row().key("progress").w_full().h(22.0).items_center();
     let e = e.role("progressbar").label(label);
     e.a11y_value(format!("{:.0}%", part * 100.0))
-        .child(groove)
-        .child(fill)
+        .child(groove.child(fill))
 }
 
 /// Something is going on, for as long as it is shown.

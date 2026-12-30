@@ -1,13 +1,14 @@
-//! Breeze's icons. They keep their own colours; the parts that follow the text take the colour
-//! asked for. An icon Breeze doesn't have comes from [`rune_desktop::icon`].
+//! Breeze's icons. [`icon`] draws the ones of buttons and rows: they keep their own colours, and
+//! the parts that follow the text take the colour asked for. [`colourful`] draws the large ones, which are
+//! pictures in many colours. An icon Breeze doesn't have comes from [`rune_desktop::icon`].
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use rune::image::{SvgRasterOptions, svg_rgba_with_options};
+use rune::image::{SvgRasterOptions, raster_rgba_contain, svg_rgba_with_options};
 use rune::{Color, El, Pixels, SurfaceFit, el};
-pub use rune_desktop::icon::{add, add_search_path, lookup};
+pub use rune_desktop::icon::{add, add_search_path, any, is_colorful, lookup};
 
 /// The folders of the theme, by what an icon is for.
 const GROUPS: [&str; 8] = [
@@ -24,12 +25,24 @@ const GROUPS: [&str; 8] = [
 /// The sizes Breeze draws icons in, and `symbolic`, which fits any.
 const SIZES: [&str; 6] = ["16", "22", "24", "32", "48", "64"];
 
+/// Where Breeze has its pictures in colour, the most detailed ones first. Everything smaller, and
+/// all of `actions`, is lines.
+const COLOURFUL: [&str; 7] = [
+    "devices/64",
+    "status/64",
+    "places/64",
+    "mimetypes/64",
+    "apps/48",
+    "categories/32",
+    "preferences/32",
+];
+
 thread_local! {
     static CACHE: RefCell<HashMap<(String, u32, String), Option<Pixels>>> = RefCell::default();
 }
 
 /// The file of the icon `name` that was drawn for `size`, or the closest one.
-fn file(name: &str, size: f32) -> Option<PathBuf> {
+fn drawn_for(name: &str, size: f32) -> Option<PathBuf> {
     if name.is_empty() || name.contains('/') {
         return None;
     }
@@ -40,14 +53,7 @@ fn file(name: &str, size: f32) -> Option<PathBuf> {
         (drawn - size).abs() as i32 * if drawn > size { 2 } else { 1 }
     };
     sizes.sort_by_key(far);
-    let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let dirs = dirs.split(':').filter(|d| !d.is_empty());
-    let roots: Vec<PathBuf> = dirs
-        .chain(["/usr/local/share", "/usr/share"])
-        .map(|d| PathBuf::from(d).join("icons/breeze"))
-        .filter(|d| d.is_dir())
-        .collect();
-    for root in &roots {
+    for root in &roots() {
         for size in sizes.iter().chain(&["symbolic"]) {
             for group in GROUPS {
                 let path = root.join(group).join(size).join(format!("{name}.svg"));
@@ -60,10 +66,53 @@ fn file(name: &str, size: f32) -> Option<PathBuf> {
     None
 }
 
+/// Where Breeze is installed.
+fn roots() -> Vec<PathBuf> {
+    let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
+    let dirs = dirs.split(':').filter(|d| !d.is_empty());
+    dirs.chain(["/usr/local/share", "/usr/share"])
+        .map(|d| PathBuf::from(d).join("icons/breeze"))
+        .filter(|d| d.is_dir())
+        .collect()
+}
+
+fn colourful_file(name: &str) -> Option<PathBuf> {
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    let file = format!("{name}.svg");
+    let roots = roots().into_iter();
+    let mut found = roots.flat_map(|root| COLOURFUL.map(|dir| root.join(dir).join(&file)));
+    found.find(|path| path.is_file())
+}
+
+/// Whether Breeze has a picture in colour called `name`.
+pub fn is_colourful(name: &str) -> bool {
+    colourful_file(name).is_some()
+}
+
+/// Breeze's picture `name` in its own colours, `size` points square. An icon Breeze doesn't have
+/// comes from [`any`], in `color` when it has none of its own.
+pub fn colourful(name: &str, size: f32, color: Color) -> El {
+    let key = (
+        format!("/colourful/{name}"),
+        size.round() as u32,
+        String::new(),
+    );
+    let pixels = cached(key, || {
+        let svg = std::fs::read_to_string(colourful_file(name)?).ok()?;
+        raster(&svg, size)
+    });
+    match pixels {
+        Some(pixels) => shown(&pixels, size),
+        None => any(name, size, color),
+    }
+}
+
 /// The file of `name`, or of the icon it is a kind of: `arrow-left` for `arrow-left-symbolic`.
 fn closest(name: &str, size: f32) -> Option<PathBuf> {
     let plain = name.strip_suffix("-symbolic");
-    file(name, size).or_else(|| file(plain?, size))
+    drawn_for(name, size).or_else(|| drawn_for(plain?, size))
 }
 
 /// `svg` with the text colour of Breeze's style sheet replaced.
@@ -115,6 +164,18 @@ pub fn icon(name: &str, size: f32, color: Color) -> El {
     }
 }
 
+/// The picture in the file `path`, `size` points square: an SVG, PNG or the like.
+pub fn file(path: &str, size: f32) -> Option<El> {
+    let key = (path.to_owned(), size.round() as u32, String::new());
+    let pixels = cached(key, || {
+        let bytes = std::fs::read(path).ok()?;
+        let most = (size * 2.0) as u32;
+        let (w, h, rgba) = raster_rgba_contain(&bytes, most, most, Default::default()).ok()?;
+        Some(Pixels::from_rgba(w, h, rgba))
+    });
+    Some(shown(&pixels?, size))
+}
+
 /// Whether Breeze has an icon called `name`.
 pub fn exists(name: &str) -> bool {
     closest(name, 22.0).is_some()
@@ -153,7 +214,7 @@ mod tests {
 
     #[test]
     fn a_path_is_no_icon_name() {
-        assert_eq!(file("../../../etc/passwd", 16.0), None);
-        assert!(!exists(""));
+        assert_eq!(drawn_for("../../../etc/passwd", 16.0), None);
+        assert!(!exists("") && !is_colourful("") && !is_colourful("/etc/passwd"));
     }
 }

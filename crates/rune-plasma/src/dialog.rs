@@ -22,6 +22,7 @@ pub struct Dialog<A> {
     key: String,
     title: String,
     body: Option<String>,
+    picture: Option<El>,
     content: Option<El>,
     buttons: Vec<Button<A>>,
     close: Option<String>,
@@ -35,6 +36,7 @@ impl<A: App> Dialog<A> {
             key: key.into(),
             title: title.into(),
             body: None,
+            picture: None,
             content: None,
             buttons: Vec::new(),
             close: None,
@@ -45,6 +47,12 @@ impl<A: App> Dialog<A> {
     /// `Kirigami.PromptDialog`: a question in words.
     pub fn text(mut self, body: impl Into<String>) -> Self {
         self.body = Some(body.into());
+        self
+    }
+
+    /// Shows a picture before the words, as `KMessageBox` does.
+    pub fn picture(mut self, picture: El) -> Self {
+        self.picture = Some(picture);
         self
     }
 
@@ -105,7 +113,17 @@ impl<A: App> Dialog<A> {
         if let Some(body) = &self.body {
             let words = text(body.clone()).font(s.body()).color(s.text).wrap();
             let words = words.max_w(most - 2.0 * units::LARGE_SPACING - 2.0);
-            panel = panel.child(el().px(units::LARGE_SPACING).child(words));
+            let line = row().px(units::LARGE_SPACING);
+            panel = panel.child(match self.picture {
+                Some(picture) => line
+                    .w(400.0_f32.min(most))
+                    .items_center()
+                    .gap(units::GRID_UNIT)
+                    .py(units::LARGE_SPACING)
+                    .child(picture)
+                    .child(words.grow(1.0).shrink().min_w(0.0)),
+                None => line.child(words),
+            });
         }
         if let Some(content) = self.content {
             let content = el().pt(13.0).pb(7.0).child(content);

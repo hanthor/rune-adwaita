@@ -43,7 +43,8 @@ pub use controls::{
 pub use dialog::Dialog;
 pub use field::{TextField, search_field};
 pub use form::{
-    FormCard, button_row, check_row, combo_row, radio_group, switch_row, text_row, wide_row,
+    FormCard, RadioRow, button_row, check_row, combo_row, expander_row, radio_group, switch_row,
+    text_row, value_row, wide_row,
 };
 pub use list::{PickerList, center_row};
 pub use message::{InlineMessage, MessageKind, placeholder};

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use rune::{El, col, el, row, text};
+use rune::{Align, El, col, el, row, text};
 
 use crate::controls::{check_box, radio_button, switch};
 use crate::icon::icon;
@@ -118,6 +118,147 @@ fn choice<A: App>(b: &Build<'_, A>, mark: El, title: &str, description: &str) ->
     e.a11y_hidden()
 }
 
+/// A choice of a [`radio_group`].
+#[derive(Default)]
+pub struct RadioRow {
+    id: String,
+    title: String,
+    description: String,
+    icon: Option<El>,
+    badge: String,
+    off: bool,
+}
+
+impl RadioRow {
+    /// A choice that reads `title`.
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Adds a line under the title.
+    pub fn description(mut self, words: impl Into<String>) -> Self {
+        self.description = words.into();
+        self
+    }
+
+    /// Shows a picture between the button and the title.
+    pub fn icon(mut self, icon: El) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Shows a word at the end, unless it is empty.
+    pub fn badge(mut self, word: impl Into<String>) -> Self {
+        self.badge = word.into();
+        self
+    }
+
+    /// Whether it can be chosen.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.off = !enabled;
+        self
+    }
+
+    /// The row, and what is said about it besides its title.
+    fn build<A: App>(self, b: &Build<'_, A>, on: bool) -> (El, String) {
+        let s = Style::of(&b.look);
+        let mark = radio_button(b, on);
+        let Some(icon) = self.icon else {
+            return (
+                choice(b, mark, &self.title, &self.description),
+                self.description,
+            );
+        };
+        let title = text(self.title).font(s.body()).color(s.text);
+        let mut words = col().grow(1.0).shrink().min_w(0.0);
+        words = words.child(title.wrap().w_full());
+        if !self.description.is_empty() {
+            words = words.child(describe(&s, &self.description));
+        }
+        let mut line = row()
+            .w_full()
+            .min_h(52.0)
+            .items_center()
+            .gap(PAD)
+            .px(PAD)
+            .py(units::SMALL_SPACING)
+            .a11y_hidden()
+            .child(mark)
+            .child(icon)
+            .child(words);
+        let more = [&*self.description, &*self.badge];
+        let more = more.into_iter().filter(|more| !more.is_empty());
+        let more = more.collect::<Vec<_>>().join(", ");
+        if !self.badge.is_empty() {
+            let badge = text(self.badge).font(s.body()).color(s.disabled_text);
+            line = line.child(
+                row()
+                    .px(units::LARGE_SPACING)
+                    .py(1.0)
+                    .radius(units::CORNER_RADIUS)
+                    .border(1.0, s.separator())
+                    .fill(s.window)
+                    .child(badge),
+            );
+        }
+        (line, more)
+    }
+}
+
+/// A row with something and its value at the end.
+pub fn value_row<A: App>(b: &Build<'_, A>, icon: El, name: &str, value: &str) -> El {
+    let s = Style::of(&b.look);
+    let name = text(name.to_owned()).font(s.body()).color(s.disabled_text);
+    let value = text(value.to_owned()).font(s.body()).color(s.text);
+    let value = value.wrap().align(Align::End).selectable(true);
+    let value = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .justify_end()
+        .child(value);
+    row()
+        .w_full()
+        .min_h(34.0)
+        .items_center()
+        .gap(PAD)
+        .px(PAD)
+        .py(units::SMALL_SPACING)
+        .child(icon)
+        .child(name)
+        .child(value)
+}
+
+/// A row that shows or hides the ones after it.
+pub fn expander_row<A: App>(
+    b: &Build<'_, A>,
+    key: &str,
+    title: &str,
+    open: bool,
+    f: impl Fn(&mut A, bool, &mut Event<'_>) + 'static,
+) -> El {
+    let s = Style::of(&b.look);
+    let arrow = if open { "arrow-down" } else { "arrow-right" };
+    let words = text(title.to_owned()).font(s.body()).color(s.text);
+    let inside = row()
+        .w_full()
+        .min_h(38.0)
+        .items_center()
+        .gap(units::LARGE_SPACING)
+        .px(PAD)
+        .a11y_hidden()
+        .child(icon(arrow, units::ICON_SMALL, s.text))
+        .child(words);
+    let e = el().key(key.to_owned()).role("button").expanded(open);
+    pressed(b, e.child(inside), (title, ""), move |app, ev| {
+        f(app, !open, ev)
+    })
+}
+
 /// `e` as something to press, called `title`.
 fn pressed<A: App>(
     b: &Build<'_, A>,
@@ -191,31 +332,40 @@ pub fn button_row<A: App>(
     pressed(b, e.child(inside), (title, description), f)
 }
 
-/// Rows with radio buttons, of which one is on. Each choice is an id, a title and a
-/// description. The arrow keys go from one to the next and choose it.
+/// Rows with radio buttons, of which one is on. The arrow keys go from one to the next and
+/// choose it. The key of a row is `key-id`.
 pub fn radio_group<A: App>(
     b: &Build<'_, A>,
     key: &str,
     label: &str,
-    choices: &[(String, String, String)],
+    choices: impl IntoIterator<Item = RadioRow>,
     current: &str,
     f: impl Fn(&mut A, String, &mut Event<'_>) + 'static,
 ) -> El {
     let f = Rc::new(f);
-    let known = choices.iter().any(|(id, ..)| id == current);
-    let rows = choices
-        .iter()
-        .enumerate()
-        .map(|(i, (id, title, description))| {
-            let on = id == current;
-            let inside = choice(b, radio_button(b, on), title, description);
-            let e = el().key(format!("{key}-{id}")).role("radio").checked(on);
-            let e = e.focus_selected(on || (!known && i == 0));
-            let (f, id) = (f.clone(), id.clone());
-            pressed(b, e.child(inside), (title, description), move |app, ev| {
-                f(app, id.clone(), ev)
-            })
-        });
+    let choices: Vec<_> = choices.into_iter().collect();
+    let known = choices.iter().any(|one| one.id == current);
+    let first = choices.iter().position(|one| !one.off);
+    let mut rows = Vec::new();
+    for (i, one) in choices.into_iter().enumerate() {
+        let on = one.id == current;
+        let (f, id) = (f.clone(), one.id.clone());
+        let (title, off) = (one.title.clone(), one.off);
+        let e = el().key(format!("{key}-{id}")).role("radio").checked(on);
+        let (inside, more) = one.build(b, on);
+        if off {
+            let e = e.w_full().label(title).description(more).disabled(true);
+            rows.push(e.opacity(0.5).child(inside));
+            continue;
+        }
+        let e = e.focus_selected(on || (!known && Some(i) == first));
+        rows.push(pressed(
+            b,
+            e.child(inside),
+            (&title, &more),
+            move |app, ev| f(app, id.clone(), ev),
+        ));
+    }
     col()
         .key(key.to_owned())
         .w_full()

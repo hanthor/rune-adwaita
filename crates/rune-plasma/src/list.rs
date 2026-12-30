@@ -14,15 +14,19 @@ const ROW: f32 = 32.0;
 
 /// Scrolls the list called `list` so that the row `id` is in the middle.
 pub fn center_row(ev: &mut Event<'_>, list: &str, id: &str) {
-    ev.tx.scroll_center_in_instant(list.to_owned(), row_key(id));
+    ev.tx
+        .scroll_center_in_instant(list.to_owned(), row_key(list, id));
 }
 
-fn row_key(id: &str) -> String {
-    format!("row-{id}")
+fn row_key(list: &str, id: &str) -> String {
+    format!("{list}-{id}")
 }
 
-fn keys<A>(rows: Rc<[(String, String)]>) -> impl for<'a> Fn(&'a Shell<A>, usize) -> Cow<'a, str> {
-    move |_, i| Cow::Owned(row_key(&rows[i].0))
+fn keys<A>(
+    list: String,
+    rows: Rc<[(String, String)]>,
+) -> impl for<'a> Fn(&'a Shell<A>, usize) -> Cow<'a, str> {
+    move |_, i| Cow::Owned(row_key(&list, &rows[i].0))
 }
 
 /// A framed list of names to choose one from. It builds only the rows on screen, so it can have
@@ -38,7 +42,7 @@ pub struct PickerList<A> {
 
 impl<A: App> PickerList<A> {
     /// A list called `label` with `rows`, each an id and a name. `key` must be unique in the
-    /// window.
+    /// window; that of a row is `key-id`.
     pub fn new(
         key: impl Into<String>,
         label: impl Into<String>,
@@ -75,6 +79,7 @@ impl<A: App> PickerList<A> {
             .grow(1.0)
             .min_h(0.0)
             .padding(1.0)
+            .fill(s.view)
             .border(1.0, s.frame_border());
         if self.rows.is_empty() {
             return frame
@@ -119,7 +124,7 @@ impl<A: App> PickerList<A> {
                 .child(inner.child(label.a11y_hidden()))
         };
         let (own, choose) = (self.key.clone(), self.on_choose);
-        let names = keys(rows.clone());
+        let names = keys(own.clone(), rows.clone());
         let stack = col().key(format!("{own}-rows")).w_full().py(3.0);
         let stack = stack.growth(GrowthSpec::default()).instant_changes();
         let view = col()
@@ -145,7 +150,7 @@ impl<A: App> PickerList<A> {
                     _ => return false,
                 };
                 let id = rows[to].0.clone();
-                tx.scroll_into_view_in(own.clone(), row_key(&id));
+                tx.scroll_into_view_in(own.clone(), row_key(&own, &id));
                 shell.act(tx, |app, ev| choose(app, id, ev));
                 true
             })

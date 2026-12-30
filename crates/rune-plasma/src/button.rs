@@ -67,6 +67,7 @@ pub struct Button<A> {
     only_icon: bool,
     flat: bool,
     text: Option<Color>,
+    tint: Option<Color>,
     large: bool,
     enabled: bool,
     shortcut: Option<String>,
@@ -84,6 +85,7 @@ impl<A: App> Button<A> {
             only_icon: false,
             flat: false,
             text: None,
+            tint: None,
             large: false,
             enabled: true,
             shortcut: None,
@@ -118,6 +120,13 @@ impl<A: App> Button<A> {
     /// Reads in `color`, such as [`Style::negative`] for what destroys.
     pub fn text_color(mut self, color: Color) -> Self {
         self.text = Some(color);
+        self
+    }
+
+    /// Has some of `color` in its frame, as Breeze draws the default button of a window: such
+    /// as [`Style::highlight`] for the usual way on.
+    pub fn tint(mut self, color: Color) -> Self {
+        self.tint = Some(color);
         self
     }
 
@@ -199,7 +208,16 @@ impl<A: App> Button<A> {
                 .min_w(80.0)
                 .min_h(26.0 + more)
         };
-        let e = frame(e, &s, enabled, self.flat);
+        let e = match self.tint.filter(|_| enabled) {
+            Some(color) => e
+                .radius(2.5)
+                .focus_border(s.focus_border())
+                .fill(blend(s.button, color, 0.33))
+                .border(1.0, blend(color, s.text, 0.2))
+                .hover(color.alpha(0.15))
+                .press(color.alpha(0.3)),
+            None => frame(e, &s, enabled, self.flat),
+        };
         let e = e.role("button").label(plain).disabled(!enabled);
         let e = match self.shortcut {
             Some(keys) => e.shortcut_hint(keys),

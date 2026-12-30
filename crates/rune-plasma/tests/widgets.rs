@@ -29,12 +29,16 @@ impl App for Page {
         let off = Button::new("off", "&Off")
             .enabled(false)
             .on_press(|p: &mut Self, _| p.log.push("off".into()));
-        let disks = ["sda", "sdb", "sdc"].map(|d| (d.to_string(), d.to_uppercase(), "Disk".into()));
+        let disks = ["sda", "sdb", "sdc", "sdd"].map(|d| {
+            RadioRow::new(d, d.to_uppercase())
+                .description("Disk")
+                .enabled(d != "sdd")
+        });
         let disks = radio_group(
             b,
             "disk",
             "Disk",
-            &disks,
+            disks,
             &self.disk,
             |p: &mut Self, v, _| p.disk = v,
         );
@@ -120,6 +124,9 @@ fn arrows_choose_a_radio_button() {
     assert_eq!(t.app().disk, "sdb");
     t.press(Key::Down);
     assert_eq!(t.app().disk, "sdc");
+    t.runtime().click("disk-sdd");
+    t.press(Key::Down);
+    assert_ne!(t.app().disk, "sdd", "it can't be chosen");
 }
 
 #[test]
@@ -187,8 +194,8 @@ fn a_long_list_is_walked_with_the_keys() {
         zone: "z1".into(),
         ..Default::default()
     });
-    assert!(!t.has("row-z400"), "only rows on screen are built");
-    t.click("row-z2");
+    assert!(!t.has("zones-z400"), "only rows on screen are built");
+    t.click("zones-z2");
     assert_eq!(t.app().zone, "z2");
     t.runtime().update(|_, tx| tx.focus("zones", true));
     t.settle();
@@ -196,9 +203,9 @@ fn a_long_list_is_walked_with_the_keys() {
     assert_eq!(t.app().zone, "z3");
     t.press(Key::End);
     assert_eq!(t.app().zone, "z499");
-    assert!(t.has("row-z499"));
+    assert!(t.has("zones-z499"));
     t.act(|_, ev| center_row(ev, "zones", "z250"));
-    assert!(t.has("row-z250"));
+    assert!(t.has("zones-z250"));
 }
 
 #[test]
