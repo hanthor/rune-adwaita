@@ -545,7 +545,7 @@ fn summary(t: &Tuna, key: Key) -> String {
 }
 
 /// An accelerator in words, with the modifiers in the usual order.
-fn label(keys: &str) -> String {
+pub fn label(keys: &str) -> String {
     let at = keys.rfind('>').map_or(0, |i| i + 1);
     if keys[at..].is_empty() {
         return "Disabled".into();

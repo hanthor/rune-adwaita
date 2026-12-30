@@ -83,6 +83,11 @@ pub fn seeing(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                     .subtitle("The screen reader reads displayed text as you move the focus"),
             )
             .row(
+                open("read-aloud")
+                    .subtitle("The voice that reads text to you")
+                    .visible(s.has(speech::VOICE)),
+            )
+            .row(
                 ButtonRow::new("screen-reader-configure", "Configure Screen Reader")
                     .end_icon("external-link-symbolic")
                     .enabled(s.bool(a11y_apps::SCREEN_READER))
