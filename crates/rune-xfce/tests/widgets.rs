@@ -224,3 +224,40 @@ fn roles_and_states_are_read() {
     }
     assert!(t.reads("50%"));
 }
+
+struct Disks(String);
+
+impl App for Disks {
+    fn view(&self, b: &mut Build<'_, Self>) -> El {
+        let rows = ["sda", "sdb", "sdc", "sdd"].map(|disk| {
+            ListRow::new(disk, disk)
+                .prefix(rune_xfce::icon::any(
+                    "drive-harddisk",
+                    32.0,
+                    Style::of(b).fg,
+                ))
+                .detail("1 TB")
+                .badge(if disk == "sdc" { "Too small" } else { "" })
+                .enabled(disk != "sdc")
+        });
+        let list = ListBox::new("disk", "Disk", rows)
+            .current(&self.0)
+            .fits()
+            .on_select(|app: &mut Self, id, _| app.0 = id)
+            .build(b);
+        window(b, list)
+    }
+}
+
+#[test]
+fn a_row_that_can_not_be_picked_is_passed_over() {
+    let mut t = Tester::new(Disks(String::new()), (300.0, 300.0));
+    t.click("disk-sdc");
+    assert_eq!(t.app().0, "");
+    t.click("disk-sdb");
+    t.press(Key::Down);
+    assert_eq!(t.app().0, "sdd");
+    t.press(Key::Up);
+    assert_eq!(t.app().0, "sdb");
+    assert!(t.reads("sdc, 1 TB, Too small"));
+}

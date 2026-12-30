@@ -108,6 +108,30 @@ static OWN: RwLock<Vec<(&'static str, &'static str)>> = RwLock::new(Vec::new());
 /// Themes added by [`add_theme`], in order: the name, and the folders in it.
 static THEMES: RwLock<Vec<(&'static str, &'static [&'static str])>> = RwLock::new(Vec::new());
 
+/// Themes added by [`add_colorful_theme`], in order.
+static COLORFUL_THEMES: RwLock<Vec<(&'static str, &'static [&'static str])>> =
+    RwLock::new(Vec::new());
+
+/// Looks for full-colour icons in these `folders` of the icon theme `name`, in order, for
+/// [`any`] and [`picture`]. Name the folder of the size that is drawn first: an icon of 16
+/// points has less in it than one of 48.
+///
+/// ```
+/// rune_desktop::icon::add_colorful_theme("elementary", &["devices/48", "status/48"]);
+/// ```
+pub fn add_colorful_theme(name: &'static str, folders: &'static [&'static str]) {
+    COLORFUL_THEMES
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((name, folders));
+    COLORFUL.with_borrow_mut(HashMap::clear);
+}
+
+/// Whether there is a full-colour icon `name`. [`any`] draws a symbolic one without.
+pub fn is_colorful(name: &str) -> bool {
+    colorful_svg(name, &data_dirs()).is_some()
+}
+
 /// Looks in the icon theme `name` before Adwaita and hicolor, in these `folders` of it, in order.
 /// Themes don't agree on their layout: `actions/22` in Breeze, `actions/symbolic` in elementary.
 ///
@@ -195,8 +219,8 @@ thread_local! {
     static COLORFUL: RefCell<HashMap<(String, u32), Option<Pixels>>> = RefCell::default();
 }
 
-/// The SVG of a full-colour icon: one the app added, or one in its folders, the hicolor theme or
-/// `pixmaps`. GTK draws an icon in its own colours when its name doesn't end in `-symbolic`.
+/// The SVG of a full-colour icon: one the app added, or one in its folders, its colourful themes,
+/// the hicolor theme or `pixmaps`. GTK draws an icon in its own colours when its name doesn't end in `-symbolic`.
 fn colorful_svg(name: &str, dirs: &[PathBuf]) -> Option<Vec<u8>> {
     if name.ends_with("-symbolic") || name.contains('/') {
         return None;
@@ -207,6 +231,14 @@ fn colorful_svg(name: &str, dirs: &[PathBuf]) -> Option<Vec<u8>> {
     }
     let file = format!("{name}.svg");
     let extra = EXTRA.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let themes = COLORFUL_THEMES
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let themes = themes.into_iter().flat_map(|(theme, folders)| {
+        let places = dirs.iter().map(move |d| d.join("icons").join(theme));
+        places.flat_map(|place| folders.iter().map(move |folder| place.join(folder)))
+    });
     let hicolor = dirs.iter().flat_map(|d| {
         let theme = d.join("icons/hicolor/scalable");
         CONTEXTS
@@ -214,7 +246,11 @@ fn colorful_svg(name: &str, dirs: &[PathBuf]) -> Option<Vec<u8>> {
             .into_iter()
             .chain([d.join("pixmaps")])
     });
-    let found = extra.into_iter().chain(hicolor).map(|d| d.join(&file));
+    let found = extra
+        .into_iter()
+        .chain(themes)
+        .chain(hicolor)
+        .map(|d| d.join(&file));
     found
         .into_iter()
         .find(|p| p.is_file())
@@ -518,6 +554,34 @@ mod tests {
         assert!(colorful_svg("distro-logo", &dirs).is_some());
         assert!(colorful_svg("org.example.App-symbolic", &dirs).is_none());
         assert!(colorful_svg("../apps/org.example.App", &dirs).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_colourful_theme_comes_before_hicolor() {
+        let dir = std::env::temp_dir().join(format!("adw-themes-{}", std::process::id()));
+        let write = |folder: &str, name: &str, svg: &str| {
+            let folder = dir.join("icons").join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(name), svg).unwrap();
+        };
+        write(
+            "test-colours/devices/48",
+            "test-drive.svg",
+            "<svg id='48'/>",
+        );
+        write(
+            "test-colours/devices/16",
+            "test-drive.svg",
+            "<svg id='16'/>",
+        );
+        write("hicolor/scalable/devices", "test-drive.svg", "<svg/>");
+        let dirs = [dir.clone()];
+        let found = || String::from_utf8(colorful_svg("test-drive", &dirs).unwrap()).unwrap();
+        assert_eq!(found(), "<svg/>");
+        add_colorful_theme("test-colours", &["devices/48", "devices/16"]);
+        assert_eq!(found(), "<svg id='48'/>");
+        assert!(!is_colorful("test-drive"), "it isn't installed");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

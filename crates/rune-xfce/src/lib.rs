@@ -41,7 +41,7 @@ mod toggle;
 pub use button::{Button, LinkButton};
 pub use dialog::{Dialog, actions};
 pub use entry::Entry;
-pub use list::ListBox;
+pub use list::{ListBox, ListRow};
 pub use menu::ComboBox;
 pub use rune::{self, El};
 pub use rune_desktop::{

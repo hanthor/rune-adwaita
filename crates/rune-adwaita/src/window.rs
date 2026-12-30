@@ -667,4 +667,27 @@ mod tests {
         t.act(|_, ev| ev.close());
         assert_eq!(t.app().0, 1);
     }
+
+    struct Asks(Vec<String>);
+
+    impl App for Asks {
+        fn view(&self, _: &ViewCx) -> Window<Self> {
+            let question = AlertDialog::new("Erase?", "All of it.")
+                .response("back", "Back", crate::ResponseStyle::Default)
+                .response("erase", "Erase", crate::ResponseStyle::Destructive)
+                .response_enabled("erase", !self.0.is_empty())
+                .on_response(|app: &mut Self, id, _| app.0.push(id));
+            Window::new(Page::new("")).alert(Some(question))
+        }
+    }
+
+    #[test]
+    fn a_response_that_is_not_enabled_can_not_be_given() {
+        let mut t = Tester::new(Asks(Vec::new()), (500.0, 400.0));
+        t.click("response-erase");
+        assert!(t.app().0.is_empty());
+        t.click("response-back");
+        t.click("response-erase");
+        assert_eq!(t.app().0, ["back", "erase"]);
+    }
 }
