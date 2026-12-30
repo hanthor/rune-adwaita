@@ -128,6 +128,35 @@ fn recolour(svg: &str, hex: &str) -> String {
     format!("{}{rule}{}", &svg[..at], &svg[at + end..])
 }
 
+/// The icons that the widgets can't do without, for a computer without Breeze.
+fn line_drawing(name: &str, hex: &str) -> Option<String> {
+    const RING: &str = "M14.5 8A6.5 6.5 0 1 1 1.5 8A6.5 6.5 0 1 1 14.5 8";
+    let name = name.strip_suffix("-symbolic").unwrap_or(name);
+    let (ring, lines) = match name {
+        "arrow-down" => ("", "M3 6L8 11L13 6"),
+        "arrow-right" => ("", "M6 3L11 8L6 13"),
+        "checkmark" => ("", "M3 8.5L6.5 12L13 4.5"),
+        "search" => (
+            "",
+            "M10.5 6.5A4 4 0 1 1 2.5 6.5A4 4 0 1 1 10.5 6.5M9.5 9.5L13.5 13.5",
+        ),
+        "password-show-on" => (
+            "",
+            "M1.5 8C4 4 12 4 14.5 8C12 12 4 12 1.5 8M9.5 8A1.5 1.5 0 1 1 6.5 8A1.5 1.5 0 1 1 9.5 8",
+        ),
+        "password-show-off" => ("", "M1.5 8C4 4 12 4 14.5 8C12 12 4 12 1.5 8M3 13L13 3"),
+        "process-working" => ("", "M8 1.5A6.5 6.5 0 1 1 1.5 8"),
+        "emblem-information" => (RING, "M8 7.5V11.5M8 4.5V4.6"),
+        "emblem-success" => (RING, "M5 8.2L7.2 10.4L11 6"),
+        "emblem-error" => (RING, "M5.5 5.5L10.5 10.5M10.5 5.5L5.5 10.5"),
+        "emblem-warning" => ("M8 2L14.5 13.5H1.5Z", "M8 6.5V9.5M8 11.5V11.6"),
+        _ => return None,
+    };
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="none" stroke="{hex}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" d="{ring}{lines}"/></svg>"#
+    ))
+}
+
 fn raster(svg: &str, size: f32) -> Option<Pixels> {
     // Twice the size, for screens with more pixels.
     let across = (size * 2.0).round() as u32;
@@ -155,8 +184,11 @@ pub fn icon(name: &str, size: f32, color: Color) -> El {
     let hex = color.hex()[..7].to_owned();
     let key = (name.to_owned(), size.round() as u32, hex.clone());
     let pixels = cached(key, || {
-        let svg = std::fs::read_to_string(closest(name, size)?).ok()?;
-        raster(&recolour(&svg, &hex), size)
+        let svg = closest(name, size).and_then(|path| std::fs::read_to_string(path).ok());
+        match svg {
+            Some(svg) => raster(&recolour(&svg, &hex), size),
+            None => raster(&line_drawing(name, &hex)?, size),
+        }
     });
     match pixels {
         Some(pixels) => shown(&pixels, size),
@@ -210,6 +242,26 @@ mod tests {
         assert!(new.contains(".ColorScheme-Text { color:#ffffff; }"));
         assert!(new.contains("#da4453"));
         assert!(!new.contains("#232629"));
+    }
+
+    #[test]
+    fn the_widgets_have_their_icons_without_breeze() {
+        for name in [
+            "arrow-down",
+            "arrow-right",
+            "checkmark",
+            "search",
+            "password-show-on",
+            "password-show-off",
+            "process-working-symbolic",
+            "emblem-information",
+            "emblem-success",
+            "emblem-warning",
+            "emblem-error",
+        ] {
+            let svg = line_drawing(name, "#232629").unwrap();
+            assert!(raster(&svg, 16.0).is_some(), "{name}");
+        }
     }
 
     #[test]
