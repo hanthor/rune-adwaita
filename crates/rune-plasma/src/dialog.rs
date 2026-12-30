@@ -54,7 +54,8 @@ impl<A: App> Dialog<A> {
         self
     }
 
-    /// Adds a button at the bottom.
+    /// Adds a button at the bottom. The last one of a question has the keyboard at first, so
+    /// it must be the one that changes nothing.
     pub fn button(mut self, button: Button<A>) -> Self {
         self.buttons.push(button);
         self
@@ -118,7 +119,15 @@ impl<A: App> Dialog<A> {
             let line = row().w_full().justify_end().gap(units::MEDIUM_SPACING);
             let line = line.px(units::LARGE_SPACING);
             let line = line.pt(if prompt { units::LARGE_SPACING } else { 0.0 });
-            let buttons = self.buttons.into_iter().map(|a| a.build(b));
+            let last = self.buttons.len() - 1;
+            let buttons = self.buttons.into_iter().enumerate().map(|(i, a)| {
+                let button = a.build(b);
+                // The safe answer of a question is the last one.
+                match prompt && i == last {
+                    true => button.autofocus(),
+                    false => button,
+                }
+            });
             panel = panel.child(line.pb(7.0).children(buttons));
         }
         let close = b.press(move |app: &mut A, ev: &mut Event<'_>| on_close(app, ev));

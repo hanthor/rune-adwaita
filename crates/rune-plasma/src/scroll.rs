@@ -33,12 +33,22 @@ pub(crate) fn height(key: &str) -> Option<f32> {
 /// `content` in all the room there is, with a bar beside it when it is taller than that.
 /// `key` names the view for `Tx::scroll_to` and the like.
 pub fn scroll_view<A: App>(b: &Build<'_, A>, key: &str, content: El) -> El {
+    scrolled(b, key, content, ScrollSpec::default())
+}
+
+/// A [`scroll_view`] that stays at its end while `content` grows, as a log does, until it is
+/// scrolled up.
+pub fn growing_view<A: App>(b: &Build<'_, A>, key: &str, content: El) -> El {
+    scrolled(b, key, content, ScrollSpec::stick_bottom())
+}
+
+fn scrolled<A: App>(b: &Build<'_, A>, key: &str, content: El, spec: ScrollSpec) -> El {
     let view = col()
         .key(key.to_owned())
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .scroll(ScrollSpec::default())
+        .scroll(spec)
         .overscroll_behavior(OverscrollBehavior::None)
         .child(content);
     with_bar(b, key, view)

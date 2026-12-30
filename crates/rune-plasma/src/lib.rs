@@ -52,7 +52,7 @@ pub use rune_desktop::{
     Action, App, Application, Build, Callback, Event, Handle, Scene, Shell, SystemLook, rune,
     testing,
 };
-pub use scroll::scroll_view;
+pub use scroll::{growing_view, scroll_view};
 pub use style::{Style, units};
 
 /// Plasma's fonts, for text and for code, as [`Application::families`] takes them.
