@@ -22,7 +22,9 @@ pub fn list_column<A: App>(b: &Build<'_, A>, rows: Vec<El>) -> El {
 /// A row of a [`list_column`] around `content`.
 pub fn row_item(content: El) -> El {
     let e = row().w_full().items_center().gap(space::XS);
-    e.min_h(48.0).px(space::M).py(space::XXS).child(content)
+    // iced rounds the middle of a row down, and Rune up.
+    let e = e.min_h(48.0).px(space::M).pt(7.5).pb(8.5);
+    e.child(content)
 }
 
 /// A row with a title and, below it, small text unless that is empty.

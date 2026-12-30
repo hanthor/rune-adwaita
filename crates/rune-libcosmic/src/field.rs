@@ -91,7 +91,8 @@ impl<A: App> TextField<A> {
                     .child(row().padding(space::XXS).mr(space::XXS).child(lock))
                     .child(input)
             }
-            None => e.py(space::XXS).child(input),
+            // COSMIC's line is 1.4 times its text.
+            None => e.h(35.6 * s.text_scale).child(input),
         }
     }
 }

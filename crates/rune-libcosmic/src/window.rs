@@ -5,6 +5,9 @@ use crate::button::Button;
 use crate::controls::divider;
 use crate::style::{Style, blend, space};
 
+/// What libcosmic keeps free at the end of a page, about the width of its scroll bar.
+const SCROLL_BAR: f32 = 7.0;
+
 /// How tall a [`header_bar`] is, for [`rune_desktop::Application::titlebar`].
 pub const HEADER_HEIGHT: f32 = 47.0;
 
@@ -69,10 +72,9 @@ impl<A: App> Button<A> {
 }
 
 impl Style {
-    /// Text for a [`header_bar`]: dimmed while the window has no focus.
-    pub fn header_text<A: App>(&self, b: &Build<'_, A>, words: impl Into<String>) -> El {
-        let color = header_color(b, self).unwrap_or(self.title);
-        self.text(words, self.caption()).color(color)
+    /// Text for a [`header_bar`]. Unlike the buttons, it keeps its colour without the focus.
+    pub fn header_text(&self, words: impl Into<String>) -> El {
+        self.text(words, self.caption())
     }
 }
 
@@ -96,6 +98,7 @@ pub fn question<A: App>(
         .w_full()
         .h_full()
         .padding(space::L)
+        .pr(space::L + SCROLL_BAR)
         .gap(space::S)
         .child(heading)
         .child(divider(b))

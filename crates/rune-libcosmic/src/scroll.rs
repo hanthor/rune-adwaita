@@ -11,6 +11,8 @@ use rune_headless::scroll_bar::{
 use crate::style::Style;
 
 const WIDTH: f32 = 8.0;
+/// What the bar keeps free at its ends.
+const INSET: f32 = 8.0;
 const LEAST: f32 = 16.0;
 
 /// What the scroll bar of a view keeps between frames.
@@ -33,14 +35,14 @@ impl Default for Bar {
 impl Bar {
     fn moved(&self, at: ScrollPos) {
         self.at.set(at);
-        let thumb = thumb_along(at, at.viewport[1], LEAST, 1, 0.0);
+        let thumb = thumb_along(at, at.viewport[1] - 2.0 * INSET, LEAST, 1, 0.0);
         self.thumb.set([0.0, thumb.offset, WIDTH, thumb.length]);
         self.shown.set(if at.max[1] > 0.5 { 1.0 } else { 0.0 });
     }
 }
 
 /// `content` in a view that takes the height there is and scrolls, with COSMIC's scroll bar over
-/// its edge while there is more than fits. `key` must be unique in the window.
+/// its edge while there is more than fits. `content` is never shorter than the view. `key` must be unique in the window.
 pub fn scrollable<A: App>(b: &Build<'_, A>, key: &str, content: El) -> El {
     let s = Style::of(b.look);
     let bars = rune::runtime_slot(HashMap::<String, Rc<Bar>>::new, None);
@@ -57,7 +59,7 @@ pub fn scrollable<A: App>(b: &Build<'_, A>, key: &str, content: El) -> El {
     let thumb = el().absolute(0.0, 0.0).size(WIDTH, 0.0).radius(WIDTH / 2.0);
     let thumb = thumb.fill(s.neutral(6).alpha(0.7)).live_rect(&bar.thumb);
     let track = el()
-        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+        .pin(None, Some(INSET), Some(0.0), Some(INSET))
         .w(WIDTH)
         .radius(WIDTH / 2.0)
         .fill(s.component.alpha(0.7))
@@ -67,7 +69,7 @@ pub fn scrollable<A: App>(b: &Build<'_, A>, key: &str, content: El) -> El {
     let (key, dragged) = (key.to_owned(), bar);
     let track = track.on_drag_any(move |drag, tx| {
         let at = dragged.at.get();
-        let height = at.viewport[1];
+        let height = at.viewport[1] - 2.0 * INSET;
         let to = |top: f32| offset_along(at, height, top, LEAST, 1, 0.0);
         let y = match drag.phase {
             Phase::Down => {

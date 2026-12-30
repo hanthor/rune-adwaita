@@ -27,7 +27,7 @@ impl App for Gallery {
         let s = Style::of(b.look);
         let ask = |app: &mut Self, _: &mut Event<'_>| app.asking = true;
         let quit = Button::standard("quit", "Quit").on_press(ask);
-        let title = row().px(space::XS).child(s.header_text(b, "Gallery"));
+        let title = row().px(space::XS).child(s.header_text("Gallery"));
         let header = header_bar(b, vec![title], vec![quit.build_in_header(b)]);
         if self.asking {
             let stay = |app: &mut Self, _: &mut Event<'_>| app.asking = false;
