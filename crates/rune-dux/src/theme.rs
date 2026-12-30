@@ -30,6 +30,9 @@ pub const RADIUS_M: f32 = 12.0;
 /// The ends of a grouped list.
 pub const RADIUS_L: f32 = 16.0;
 
+/// Dialogs, and what stands by itself.
+pub const RADIUS_XL: f32 = 28.0;
+
 /// An ordinary button.
 pub const BUTTON_S: f32 = 40.0;
 /// The one action of a page.
@@ -64,6 +67,8 @@ pub struct Theme {
     pub on_primary: Color,
     pub primary_container: Color,
     pub on_primary_container: Color,
+    pub secondary_container: Color,
+    pub on_secondary_container: Color,
     pub error: Color,
     pub on_error: Color,
     pub warning: Color,
@@ -90,6 +95,8 @@ impl Theme {
             on_primary: pick(0xffffff, 0x381e72),
             primary_container: pick(0xeaddff, 0x4f378b),
             on_primary_container: pick(0x21005d, 0xeaddff),
+            secondary_container: pick(0xe8def8, 0x4a4458),
+            on_secondary_container: pick(0x1d192b, 0xe8def8),
             error: pick(0xb3261e, 0xf2b8b5),
             on_error: pick(0xffffff, 0x601410),
             warning: pick(0x8a5000, 0xff9800),
@@ -108,6 +115,8 @@ impl Theme {
             };
             theme.primary_container = theme.surface.mix(accent, 0.35);
             theme.on_primary_container = theme.text;
+            theme.secondary_container = theme.surface.mix(accent, 0.2);
+            theme.on_secondary_container = theme.text;
         }
         theme
     }
@@ -214,6 +223,7 @@ mod tests {
                 (t.text_variant, t.surface_high),
                 (t.on_primary, t.primary),
                 (t.on_primary_container, t.primary_container),
+                (t.on_secondary_container, t.secondary_container),
                 (t.on_error, t.error),
                 (t.primary, t.surface_high),
                 (t.warning, t.surface),
