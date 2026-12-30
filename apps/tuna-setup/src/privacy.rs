@@ -5,6 +5,7 @@ use adw::ui::Signal;
 
 use crate::Setup;
 use crate::dbus::{self, Side};
+use crate::i18n::{tr, trf};
 
 const LOCATION: Key = Key {
     schema: "org.gnome.system.location",
@@ -70,12 +71,12 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
         app.privacy.shown = true;
         app.ui.set(LOCATION_SWITCH, "active", true);
         app.ui.set(REPORTING_SWITCH, "active", true);
-        app.ui.set(
-            "privacy/location_privacy_label",
-            "label",
-            "Allows apps to determine your geographical location.",
-        );
     }
+    app.ui.set(
+        "privacy/location_privacy_label",
+        "label",
+        tr("Allows apps to determine your geographical location."),
+    );
     let backend = app.services.privacy.clone();
     app.background(
         ev,
@@ -89,8 +90,9 @@ fn show_reporting(app: &mut Setup, available: bool, os_name: &str) {
     app.ui.set(
         "privacy/reporting_label",
         "label",
-        format!(
-            "Sends technical reports that do not contain personal information. Data is collected by {os_name}."
+        trf(
+            "Sends technical reports that do not contain personal information. Data is collected by %s.",
+            os_name,
         ),
     );
 }
@@ -128,13 +130,13 @@ mod tests {
     }
 
     #[test]
-    fn skipping_leaves_the_settings_alone() {
+    fn going_back_leaves_the_settings_alone() {
         let mut t = start(Step::Privacy);
         t.act(enter);
         t.click("location_switch");
         let settings = t.app().settings.clone();
         let before = settings.bool(LOCATION);
-        t.click("setup_skip");
+        t.click("setup_back");
         assert_eq!(settings.bool(LOCATION), before);
     }
 }

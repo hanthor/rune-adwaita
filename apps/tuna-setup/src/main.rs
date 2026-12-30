@@ -1,100 +1,62 @@
-//! First-login setup for Tuna Desktop, made with rune-adwaita.
+//! Setup for Tuna Desktop, after GNOME Initial Setup, made with rune-adwaita.
 //!
-//! `tuna-setup [--existing-user] [--page ID]` walks through the pages of GNOME Initial Setup and
-//! writes its stamp files when it ends. With `--existing-user` it leaves out what was asked before
-//! the account's first login, as [`Step::after_account`] describes.
+//! `tuna-setup [--existing-user] [--page ID]`. Without `--existing-user` it sets up a new
+//! computer: language, keyboard, network, privacy, time zone and the first account, then logs
+//! that account in. With it, it walks a person through their first login.
 
+mod account;
 mod accounts;
 mod assistant;
 mod dbus;
 mod done;
+mod gdm;
 mod gis;
 mod greeting;
+mod i18n;
+mod intro;
 mod items;
 mod keyboard;
 mod language;
+mod locale;
+mod network;
 mod omp;
 mod osinfo;
+mod parental;
+mod password;
 mod privacy;
+mod software;
 mod stamps;
+mod steps;
 mod timezone;
 
 use std::sync::Arc;
 
+use adw::Preferences;
 use adw::prelude::*;
 use adw::ui::{Signal, Ui, UiApp};
 
 pub use items::Item;
+pub use steps::{Mode, Step};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Welcome,
-    Keyboard,
-    Privacy,
-    Timezone,
-    Accounts,
-    Assistant,
-    Done,
-}
-
-impl Step {
-    pub const ALL: [Step; 7] = [
-        Step::Welcome,
-        Step::Keyboard,
-        Step::Privacy,
-        Step::Timezone,
-        Step::Accounts,
-        Step::Assistant,
-        Step::Done,
-    ];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Step::Welcome => "welcome",
-            Step::Keyboard => "keyboard",
-            Step::Privacy => "privacy",
-            Step::Timezone => "timezone",
-            Step::Accounts => "accounts",
-            Step::Assistant => "assistant",
-            Step::Done => "done",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Step::Welcome => "Welcome",
-            Step::Keyboard => "Typing",
-            Step::Privacy => "Privacy",
-            Step::Timezone => "Time Zone",
-            Step::Accounts => "Connect Your Online Accounts",
-            Step::Assistant => "AI Assistant",
-            Step::Done => "Setup Complete",
-        }
-    }
-
-    /// The pages for an account that already exists. Whatever made the account (the installer or
-    /// GNOME Initial Setup) asked for language, keyboard and time zone. `gis_ran` is whether GNOME
-    /// Initial Setup was that: it asks about privacy too and hands the answers to the account.
-    pub fn after_account(gis_ran: bool) -> Vec<Step> {
-        let mut pages = vec![Step::Accounts, Step::Assistant, Step::Done];
-        if !gis_ran {
-            pages.insert(0, Step::Privacy);
-        }
-        pages
-    }
-
-    pub fn find(id: &str) -> Option<Step> {
-        Step::ALL.into_iter().find(|s| s.id() == id)
-    }
-}
+const COLOR_SCHEME: Key = Key {
+    schema: "org.gnome.desktop.interface",
+    path: None,
+    name: "color-scheme",
+};
 
 pub struct Services {
     pub language: Arc<dyn language::Backend>,
     pub keyboard: Arc<dyn keyboard::Backend>,
+    pub locale: Arc<dyn locale::Backend>,
+    pub network: Arc<dyn network::Backend>,
     pub privacy: Arc<dyn privacy::Backend>,
     pub timezone: Arc<dyn timezone::Backend>,
+    pub software: Arc<dyn software::Backend>,
+    pub account: Arc<dyn account::Backend>,
+    pub password: Arc<dyn password::Backend>,
     pub accounts: Arc<dyn accounts::Backend>,
     pub assistant: Arc<dyn assistant::Backend>,
+    pub login: Arc<dyn gdm::Backend>,
 }
 
 impl Services {
@@ -102,10 +64,16 @@ impl Services {
         Self {
             language: language::system(),
             keyboard: keyboard::system(),
+            locale: locale::system(),
+            network: network::system(),
             privacy: privacy::system(),
             timezone: timezone::system(),
+            software: software::system(),
+            account: account::system(),
+            password: password::system(),
             accounts: accounts::system(),
             assistant: assistant::system(),
+            login: gdm::system(),
         }
     }
 
@@ -114,10 +82,16 @@ impl Services {
         Self {
             language: language::fake(),
             keyboard: keyboard::fake(),
+            locale: locale::fake(),
+            network: network::fake(),
             privacy: privacy::fake(),
             timezone: timezone::fake(),
+            software: software::fake(),
+            account: account::fake(),
+            password: password::fake(),
             accounts: accounts::fake(),
             assistant: assistant::fake(),
+            login: gdm::fake(),
         }
     }
 }
@@ -127,43 +101,80 @@ pub struct Setup {
     pub settings: Settings,
     pub services: Services,
     handle: Option<Handle<Setup>>,
-    step: Step,
+    mode: Mode,
     pages: Vec<Step>,
+    step: Step,
+    /// A page is still working on what Next asked of it.
+    applying: bool,
+    /// Nothing is saved, as under GNOME Initial Setup's `UNDER_JHBUILD`.
+    pub mock: bool,
     pub language: language::State,
     pub keyboard: keyboard::State,
+    pub network: network::State,
     pub privacy: privacy::State,
     pub timezone: timezone::State,
+    pub software: software::State,
+    pub account: account::State,
+    pub password: password::State,
+    pub parental: parental::State,
     pub accounts: accounts::State,
     pub assistant: assistant::State,
+    pub done: done::State,
     finished: bool,
     config_home: std::path::PathBuf,
 }
 
 impl Setup {
-    fn new(settings: Settings, services: Services, handle: Option<Handle<Setup>>) -> Self {
+    fn new(
+        mode: Mode,
+        pages: Vec<Step>,
+        settings: Settings,
+        services: Services,
+        handle: Option<Handle<Setup>>,
+    ) -> Self {
+        let step = pages.first().copied().unwrap_or(Step::Done);
         let mut setup = Self {
-            ui: gis::load()
+            ui: intro::style(account::style(gis::load()))
                 .painter("CcTimezoneMap", timezone::paint_map)
-                .painter("GisBubbleWidget", timezone::paint_bubble),
+                .painter("GisBubbleWidget", timezone::paint_bubble)
+                .painter("GtkLevelBar", password::paint_strength),
             settings,
             services,
             handle,
-            step: Step::Welcome,
-            pages: Step::ALL.to_vec(),
+            mode,
+            pages,
+            step,
+            applying: false,
+            mock: false,
             language: Default::default(),
             keyboard: Default::default(),
+            network: Default::default(),
             privacy: Default::default(),
             timezone: Default::default(),
+            software: Default::default(),
+            account: Default::default(),
+            password: Default::default(),
+            parental: Default::default(),
             accounts: Default::default(),
             assistant: Default::default(),
+            done: Default::default(),
             finished: false,
             config_home: stamps::config_home(),
         };
+        intro::wire(&mut setup.ui);
         language::wire(&mut setup.ui);
         keyboard::wire(&mut setup.ui);
+        network::wire(&mut setup.ui);
+        account::wire(&mut setup.ui);
+        password::wire(&mut setup.ui);
+        parental::wire(&mut setup.ui);
         done::wire(&mut setup.ui);
         setup.show_step();
         setup
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
     }
 
     pub fn step(&self) -> Step {
@@ -178,6 +189,23 @@ impl Setup {
         self.handle.clone()
     }
 
+    /// Shows the language picked on the first page in what code wrote.
+    pub fn relocalize(&mut self) {
+        gis::fill_page_headers(&mut self.ui);
+        self.refresh();
+    }
+
+    /// Looks at what decides which pages show.
+    pub fn start(&mut self, ev: &mut Event<'_>) {
+        // Also without its page, for the offline notice.
+        network::probe(self, ev);
+        if self.pages.contains(&Step::Software) {
+            software::probe(self);
+        }
+        self.enter(ev);
+        self.refresh();
+    }
+
     /// Runs `job` on a thread of its own and hands its result to `then`; without a running app
     /// (tests) both run at once.
     pub fn background<T: Send + 'static>(
@@ -190,17 +218,65 @@ impl Setup {
             Some(handle) => {
                 std::thread::spawn(move || {
                     let result = job();
-                    handle.update(move |s, ev| then(s, result, ev));
+                    handle.update(move |s, ev| {
+                        then(s, result, ev);
+                        s.refresh();
+                    });
                 });
             }
             None => then(self, job(), ev),
         }
     }
 
+    /// Whether this run has something to show on the page. GNOME Initial Setup hides the pages
+    /// that don't apply as it goes.
+    fn shows(&self, step: Step) -> bool {
+        match step {
+            Step::Network => network::shows(self),
+            Step::Software => software::shows(self),
+            Step::Password => !account::enterprise(self),
+            Step::ParentalControls | Step::ParentPassword => account::parental(self),
+            _ => true,
+        }
+    }
+
+    // By position in GNOME's order, so that `--page` can open a page this run would leave out.
+    fn next_step(&self) -> Option<Step> {
+        let at = self.step as usize;
+        let mut later = self.pages.iter().copied().filter(|s| *s as usize > at);
+        later.find(|s| self.shows(*s))
+    }
+
+    fn previous_step(&self) -> Option<Step> {
+        let at = self.step as usize;
+        let mut earlier = self.pages.iter().copied().filter(|s| (*s as usize) < at);
+        earlier.rfind(|s| self.shows(*s))
+    }
+
+    /// Whether the page has what it needs for Next.
+    fn complete(&self) -> bool {
+        match self.step {
+            Step::Network => network::complete(self),
+            Step::Timezone => timezone::complete(self),
+            Step::Account => account::complete(self),
+            Step::Password => password::complete(self),
+            Step::ParentPassword => password::parent_complete(self),
+            Step::Accounts => accounts::complete(self),
+            Step::Assistant => assistant::complete(self),
+            _ => true,
+        }
+    }
+
+    /// Whether the page offers Skip while it isn't complete.
+    fn skippable(&self) -> bool {
+        matches!(self.step, Step::Network | Step::Accounts | Step::Assistant)
+    }
+
     fn go(&mut self, step: Step, ev: &mut Event<'_>) {
         self.step = step;
         self.show_step();
         self.enter(ev);
+        self.refresh();
     }
 
     fn open(&mut self, step: Step) {
@@ -208,76 +284,112 @@ impl Setup {
         self.show_step();
     }
 
-    /// Walks only `pages`, from the first of them.
-    fn limit_to(&mut self, pages: Vec<Step>) {
-        let first = pages[0];
-        self.pages = pages;
-        self.open(first);
-    }
-
-    fn next_step(&self) -> Option<Step> {
-        let at = self.pages.iter().position(|s| *s == self.step)?;
-        self.pages.get(at + 1).copied()
-    }
-
-    fn previous_step(&self) -> Option<Step> {
-        let at = self.pages.iter().position(|s| *s == self.step)?;
-        at.checked_sub(1).map(|i| self.pages[i])
-    }
-
     fn show_step(&mut self) {
         let step = self.step;
         self.ui.set("setup_pages", "visible-child-name", step.id());
-        self.ui.set("setup_title", "label", step.title());
-        self.ui.set(
-            "setup_back",
-            "visible",
-            self.previous_step().is_some() && step != Step::Done,
-        );
-        self.ui.set("setup_skip", "visible", step != Step::Done);
-        self.ui.set("setup_forward", "visible", step != Step::Done);
-        self.refresh_forward();
+        self.refresh();
     }
 
-    pub fn refresh_forward(&mut self) {
-        let can = self.can_continue();
-        self.ui.set("setup_forward", "sensitive", can);
+    /// Brings the header bar up to date, as GNOME Initial Setup's assistant does when a page
+    /// changes its mind.
+    pub fn refresh(&mut self) {
+        self.ui
+            .set("setup_title", "label", i18n::tr(self.step.title()));
+        // The last page and the welcome page have no buttons of the header's own.
+        let own = matches!(self.step, Step::Done | Step::Intro);
+        let complete = self.complete();
+        let skip = !own && !complete && self.skippable();
+        let applying = self.applying;
+        let back = !own && !applying && self.previous_step().is_some();
+        self.ui.set("setup_back", "visible", back);
+        self.ui.set("setup_cancel", "visible", applying);
+        self.ui.set("setup_spinner", "visible", applying);
+        self.ui.set("setup_spinner", "spinning", applying);
+        self.ui.set("setup_skip", "visible", skip);
+        self.ui.set("setup_forward", "visible", !own && !skip);
+        self.ui
+            .set("setup_forward", "sensitive", complete && !applying);
+        network::show_offline(self);
     }
 
     fn enter(&mut self, ev: &mut Event<'_>) {
         match self.step {
+            Step::Intro => {}
             Step::Welcome => language::enter(self, ev),
             Step::Keyboard => keyboard::enter(self, ev),
+            Step::Network => network::enter(self, ev),
             Step::Privacy => privacy::enter(self, ev),
             Step::Timezone => timezone::enter(self, ev),
+            Step::Software => software::enter(self, ev),
+            Step::Account => account::enter(self, ev),
+            Step::Password => password::enter(self, ev, false),
+            Step::ParentalControls => parental::enter(self, ev),
+            Step::ParentPassword => password::enter(self, ev, true),
             Step::Accounts => accounts::enter(self, ev),
             Step::Assistant => assistant::enter(self, ev),
             Step::Done => done::enter(self, ev),
         }
     }
 
-    fn leave(&mut self, apply: bool) {
-        if !apply {
-            if self.step == Step::Assistant {
-                assistant::stop_omp(self);
-            }
-            return;
-        }
+    /// Does what the page asks before going on. False when it goes on later, by
+    /// [`apply_done`](Self::apply_done).
+    fn apply(&mut self, ev: &mut Event<'_>) -> bool {
         match self.step {
             Step::Welcome => language::apply(self),
             Step::Keyboard => keyboard::apply(self),
             Step::Privacy => privacy::apply(self),
             Step::Timezone => timezone::apply(self),
+            Step::Software => software::apply(self),
+            Step::Account => return account::apply(self, ev),
             Step::Accounts => accounts::apply(self),
             Step::Assistant => assistant::apply(self),
-            Step::Done => {}
+            _ => {}
+        }
+        true
+    }
+
+    fn advance(&mut self, ev: &mut Event<'_>) {
+        if self.applying || !self.complete() {
+            return;
+        }
+        // Set first: what goes on later may be done before `apply` returns.
+        self.applying = true;
+        if self.apply(ev) {
+            self.apply_done(ev, true);
+        } else {
+            self.refresh();
         }
     }
 
-    fn advance(&mut self, apply: bool, ev: &mut Event<'_>) {
-        self.leave(apply);
+    fn skip(&mut self, ev: &mut Event<'_>) {
+        if self.step == Step::Assistant {
+            assistant::stop_omp(self);
+        }
+        self.leave_forward(ev);
+    }
+
+    fn leave_forward(&mut self, ev: &mut Event<'_>) {
         if let Some(next) = self.next_step() {
             self.go(next, ev);
+        }
+    }
+
+    /// Ends what [`apply`](Self::apply) put off.
+    pub fn apply_done(&mut self, ev: &mut Event<'_>, ok: bool) {
+        if !std::mem::take(&mut self.applying) {
+            return;
+        }
+        if ok {
+            self.leave_forward(ev);
+        } else {
+            self.refresh();
+        }
+    }
+
+    fn cancel(&mut self) {
+        if std::mem::take(&mut self.applying) {
+            account::cancel(self);
+            self.refresh();
         }
     }
 
@@ -287,20 +399,19 @@ impl Setup {
         }
     }
 
-    pub fn finish(&mut self, ev: &mut Event<'_>) {
-        stamps::write_all_in(&self.config_home);
+    /// Setup is over, though the window may stay.
+    pub fn set_finished(&mut self) {
         self.finished = true;
-        ev.close();
     }
 
-    fn can_continue(&self) -> bool {
-        match self.step {
-            Step::Welcome => language::can_continue(self),
-            Step::Keyboard => keyboard::can_continue(self),
-            Step::Timezone => timezone::can_continue(self),
-            Step::Assistant => assistant::can_continue(self),
-            _ => true,
-        }
+    pub fn write_stamps(&self) {
+        stamps::write_in(&self.config_home, self.mode);
+    }
+
+    pub fn finish(&mut self, ev: &mut Event<'_>) {
+        self.write_stamps();
+        self.finished = true;
+        ev.close();
     }
 }
 
@@ -311,21 +422,28 @@ impl UiApp for Setup {
 
     fn signal(&mut self, signal: &Signal, ev: &mut Event<'_>) {
         match signal.handler.as_str() {
-            "next" => self.advance(true, ev),
-            "skip" => self.advance(false, ev),
+            "next" => self.advance(ev),
+            "skip" => self.skip(ev),
             "previous" => self.back(ev),
+            "cancel_apply" => self.cancel(),
             _ => {
                 let handled = match self.step {
+                    Step::Intro => intro::signal(self, signal, ev),
                     Step::Welcome => language::signal(self, signal, ev),
                     Step::Keyboard => keyboard::signal(self, signal, ev),
+                    Step::Network => network::signal(self, signal, ev),
                     Step::Privacy => privacy::signal(self, signal, ev),
                     Step::Timezone => timezone::signal(self, signal, ev),
+                    Step::Software => software::signal(self, signal, ev),
+                    Step::Account => account::signal(self, signal, ev),
+                    Step::Password | Step::ParentPassword => password::signal(self, signal, ev),
+                    Step::ParentalControls => parental::signal(self, signal, ev),
                     Step::Accounts => accounts::signal(self, signal, ev),
                     Step::Assistant => assistant::signal(self, signal, ev),
                     Step::Done => done::signal(self, signal, ev),
                 };
                 if handled {
-                    self.refresh_forward();
+                    self.refresh();
                 }
             }
         }
@@ -337,32 +455,82 @@ impl App for Setup {
         self.ui.window("window")
     }
 
+    /// GNOME Initial Setup asks libadwaita to prefer light: dark only where the settings ask.
+    fn preferences(&self, mut system: Preferences) -> Preferences {
+        system.dark = self.settings.string(COLOR_SCHEME) == "prefer-dark";
+        system
+    }
+
+    /// GNOME Initial Setup's mnemonics: Alt+N Next, Alt+S Skip and Alt+P Previous. On its network
+    /// and time zone pages Enter goes on too, once they have what they need.
+    fn key(&mut self, key: &adw::rune::edit::KeyEvent, ev: &mut Event<'_>) -> bool {
+        let enter_goes_on = matches!(self.step, Step::Network | Step::Timezone);
+        if key.key == adw::rune::edit::Key::Enter && enter_goes_on && self.complete() {
+            self.advance(ev);
+            return true;
+        }
+        let adw::rune::edit::Key::Text(text) = &key.key else {
+            return false;
+        };
+        if !key.mods.alt {
+            return false;
+        }
+        let shown = |s: &Self, button: &str| s.ui.bool(button, "visible");
+        match text.to_lowercase().as_str() {
+            "n" if shown(self, "setup_forward") => self.advance(ev),
+            "s" if shown(self, "setup_skip") => self.skip(ev),
+            // The welcome page's "_Start Setup".
+            "s" if self.step == Step::Intro => self.leave_forward(ev),
+            "p" if shown(self, "setup_back") => self.back(ev),
+            "c" if matches!(self.step, Step::Password | Step::ParentPassword) => {
+                password::focus_confirm(self, ev);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn closing(&mut self) {
-        if !self.finished {
-            stamps::write_all_in(&self.config_home);
+        // New-account setup that was cut short runs again.
+        if !self.finished && self.mode == Mode::ExistingUser {
+            self.write_stamps();
         }
     }
 }
 
 fn main() {
-    let first = std::env::args()
-        .skip_while(|a| a != "--page")
+    let args: Vec<String> = std::env::args().collect();
+    let mode = if args.iter().any(|a| a == "--existing-user") {
+        Mode::ExistingUser
+    } else {
+        Mode::NewUser
+    };
+    let first = args
+        .iter()
+        .skip_while(|a| *a != "--page")
         .nth(1)
-        .and_then(|id| Step::find(&id));
-    let existing_user = std::env::args().any(|a| a == "--existing-user");
+        .and_then(|id| Step::find(id));
+    // SAFETY: nothing else runs yet. LANGUAGE would override the language picked here.
+    unsafe { std::env::remove_var("LANGUAGE") };
+    let set_up = stamps::done_in(&stamps::config_home());
+    let pages = steps::plan(mode, &steps::Vendor::system(), set_up);
+    i18n::use_language("");
     Application::new("org.tunaos.Setup", "Initial Setup")
-        .size(800.0, 600.0)
+        .size(1024.0, 768.0)
         .run(move |handle| {
             adw::icon::add(ICONS.iter().copied());
-            let mut setup =
-                Setup::new(Settings::system(), Services::system(), Some(handle.clone()));
-            if existing_user && first.is_none() {
-                let gis_ran = setup.config_home.join(stamps::DONE).exists();
-                setup.limit_to(Step::after_account(gis_ran));
-            } else {
-                setup.open(first.unwrap_or(Step::Welcome));
+            let mut setup = Setup::new(
+                mode,
+                pages,
+                Settings::system(),
+                Services::system(),
+                Some(handle.clone()),
+            );
+            setup.mock = std::env::var_os("UNDER_JHBUILD").is_some();
+            if let Some(first) = first {
+                setup.open(first);
             }
-            handle.update(Setup::enter);
+            handle.update(Setup::start);
             setup
         });
 }
@@ -375,67 +543,82 @@ mod tests {
 
     use super::*;
 
-    pub fn start(step: Step) -> Tester<Setup> {
-        let mut setup = Setup::new(Settings::memory(), Services::fake(), None);
-        setup.config_home =
-            std::env::temp_dir().join(format!("tuna-setup-test-{}", std::process::id()));
+    /// A run in `mode` with everything imitated, on `step`.
+    pub fn start_in(mode: Mode, step: Step) -> Tester<Setup> {
+        let pages = steps::plan(mode, &steps::Vendor::default(), false);
+        start_with(mode, pages, step)
+    }
+
+    fn start_with(mode: Mode, pages: Vec<Step>, step: Step) -> Tester<Setup> {
+        let mut setup = Setup::new(mode, pages, Settings::memory(), Services::fake(), None);
+        setup.config_home = std::env::temp_dir().join(format!(
+            "tuna-setup-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         setup.open(step);
-        let mut t = Tester::new(setup, (800.0, 700.0));
-        t.act(|s, ev| s.enter(ev));
+        let mut t = Tester::new(setup, (1024.0, 900.0));
+        t.act(Setup::start);
         t
     }
 
+    /// An existing account, with every personal page to walk, as `--page` can open any of them.
+    pub fn start(step: Step) -> Tester<Setup> {
+        use Step::*;
+        let pages = vec![
+            Welcome, Keyboard, Privacy, Timezone, Accounts, Assistant, Done,
+        ];
+        start_with(Mode::ExistingUser, pages, step)
+    }
+
     #[test]
-    fn every_page_but_the_last_is_skippable() {
-        for step in Step::ALL {
+    fn a_complete_page_offers_next_and_not_skip() {
+        let t = start(Step::Privacy);
+        assert!(t.has("setup_forward"));
+        assert!(!t.has("setup_skip"));
+    }
+
+    #[test]
+    fn online_accounts_and_the_assistant_can_be_skipped() {
+        for step in [Step::Accounts, Step::Assistant] {
             let t = start(step);
-            assert_eq!(t.has("setup_skip"), step != Step::Done, "{}", step.id());
+            assert!(t.has("setup_skip"), "{}", step.id());
+            assert!(!t.has("setup_forward"), "{}", step.id());
         }
     }
 
     #[test]
-    fn next_walks_the_pages_in_order() {
-        let mut t = start(Step::Welcome);
+    fn next_and_skip_walk_a_first_login_in_order() {
+        let mut t = start_in(Mode::ExistingUser, Step::Privacy);
         let mut seen = vec![t.app().step()];
-        while t.has("setup_forward") {
-            t.click("setup_forward");
+        loop {
+            if t.has("setup_forward") {
+                t.click("setup_forward");
+            } else if t.has("setup_skip") {
+                t.click("setup_skip");
+            } else {
+                break;
+            }
             seen.push(t.app().step());
         }
-        assert_eq!(seen, Step::ALL);
-    }
-
-    fn walk(t: &mut Tester<Setup>) -> Vec<Step> {
-        let mut seen = vec![t.app().step()];
-        while t.has("setup_forward") {
-            t.click("setup_forward");
-            seen.push(t.app().step());
-        }
-        seen
+        assert_eq!(
+            seen,
+            steps::plan(Mode::ExistingUser, &steps::Vendor::default(), false)
+        );
     }
 
     #[test]
-    fn an_existing_user_is_not_asked_twice() {
-        for (gis_ran, pages) in [
-            (
-                false,
-                vec![Step::Privacy, Step::Accounts, Step::Assistant, Step::Done],
-            ),
-            (true, vec![Step::Accounts, Step::Assistant, Step::Done]),
-        ] {
-            let mut t = start(Step::Welcome);
-            t.act(|s, ev| {
-                s.limit_to(Step::after_account(gis_ran));
-                s.enter(ev);
-            });
-            assert!(!t.has("setup_back"));
-            assert_eq!(walk(&mut t), pages);
-        }
-    }
-
-    #[test]
-    fn the_last_page_cannot_go_back() {
+    fn the_first_and_last_pages_cannot_go_back() {
         assert!(!start(Step::Done).has("setup_back"));
-        assert!(!start(Step::Welcome).has("setup_back"));
-        assert!(start(Step::Keyboard).has("setup_back"));
+        let first_login = |step| start_in(Mode::ExistingUser, step);
+        assert!(!first_login(Step::Privacy).has("setup_back"));
+        assert!(first_login(Step::Accounts).has("setup_back"));
+    }
+
+    #[test]
+    fn a_page_opened_by_name_leads_on_into_the_run() {
+        let mut t = start_in(Mode::ExistingUser, Step::Keyboard);
+        t.click("setup_forward");
+        assert_eq!(t.app().step(), Step::Privacy);
     }
 }

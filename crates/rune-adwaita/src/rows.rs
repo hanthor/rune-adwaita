@@ -636,6 +636,7 @@ impl<A: App> Row<A> for SpinRow<A> {
                     _ => {}
                 },
                 None,
+                None,
             )
             .label(base.info.title.clone())
             .on_step(move |shell: &mut Shell<A>, by: i32, tx| {
@@ -663,7 +664,7 @@ impl<A: App> Row<A> for SpinRow<A> {
 }
 
 /// A one-line text field that commits on Enter or when it loses focus; `activated` runs after
-/// Enter only.
+/// Enter only, and `left` whenever the focus leaves.
 pub(crate) fn entry<A: App>(
     b: &Build<'_, A>,
     key: &str,
@@ -671,6 +672,7 @@ pub(crate) fn entry<A: App>(
     typed: Option<Callback<A, String>>,
     commit: impl Fn(&mut A, String, &mut Event<'_>) + 'static,
     activated: Option<Action<A>>,
+    left: Option<Action<A>>,
 ) -> El {
     let field = format!("{key}-entry");
     let fresh = TextEdit::new(shown);
@@ -685,7 +687,7 @@ pub(crate) fn entry<A: App>(
     });
     let blur = commit.clone();
     let (key, shown) = (key.to_owned(), shown.to_owned());
-    let changed = key.clone();
+    let (changed, own) = (key.clone(), key.clone());
     let input = text_input(edit, b.style.numeric());
     let input = match typed {
         Some(f) => input.on_input_change(move |shell: &mut Shell<A>, tx| {
@@ -697,7 +699,7 @@ pub(crate) fn entry<A: App>(
         None => input,
     };
     input
-        .key(field)
+        .key(field.clone())
         .single_line()
         .color(b.style.fg)
         .on_edit(move |shell: &mut Shell<A>| {
@@ -709,13 +711,21 @@ pub(crate) fn entry<A: App>(
         })
         .on_submit(move |shell: &mut Shell<A>, tx| {
             commit(shell, tx);
+            // Rune takes the focus away on Enter; in GTK it stays.
+            tx.focus(field.clone(), true);
             if let Some(activated) = &activated {
                 shell.event(tx, |app, ev| activated(app, ev));
             }
         })
         .on_focus_change(move |shell: &mut Shell<A>, focused, tx| {
-            if !focused {
+            if focused {
+                shell.ui.field = Some(own.clone());
+            } else {
+                shell.ui.field.take_if(|field| *field == own);
                 blur(shell, tx);
+                if let Some(left) = &left {
+                    shell.event(tx, |app, ev| left(app, ev));
+                }
             }
         })
 }
@@ -843,8 +853,12 @@ pub struct EntryRow<A> {
     text: String,
     secret: bool,
     autofocus: bool,
+    error: bool,
+    max_length: usize,
     on_change: Option<Callback<A, String>>,
     on_apply: Callback<A, String>,
+    on_activate: Option<Action<A>>,
+    on_leave: Option<Action<A>>,
     suffixes: Vec<Box<dyn Widget<A>>>,
 }
 common!(EntryRow);
@@ -858,10 +872,26 @@ impl<A: App> EntryRow<A> {
             text: String::new(),
             secret: false,
             autofocus: false,
+            error: false,
+            max_length: 0,
             on_change: None,
             suffixes: Vec::new(),
             on_apply: Rc::new(|_, _, _| {}),
+            on_activate: None,
+            on_leave: None,
         }
+    }
+
+    /// Shows that what is typed is wrong (the `error` style class).
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    /// How many characters fit; 0 is as many as wanted.
+    pub fn max_length(mut self, length: usize) -> Self {
+        self.max_length = length;
+        self
     }
 
     /// Adds a widget at the end.
@@ -899,6 +929,19 @@ impl<A: App> EntryRow<A> {
         self.on_apply = Rc::new(f);
         self
     }
+
+    /// Runs `f` on Enter only, after [`on_apply`](Self::on_apply)
+    /// (`AdwEntryRow::entry-activated`).
+    pub fn on_activate(mut self, f: impl Fn(&mut A, &mut Event<'_>) + 'static) -> Self {
+        self.on_activate = Some(Rc::new(f));
+        self
+    }
+
+    /// Runs `f` whenever the focus leaves the field.
+    pub fn on_leave(mut self, f: impl Fn(&mut A, &mut Event<'_>) + 'static) -> Self {
+        self.on_leave = Some(Rc::new(f));
+        self
+    }
 }
 
 /// How far the pencil is from what follows, beside the usual gap.
@@ -920,12 +963,16 @@ impl<A: App> Row<A> for EntryRow<A> {
         let title = text(info.title.clone())
             .font(s.smaller())
             // One that can't be used is dimmed once, not twice.
-            .color(if on { s.dimmed() } else { s.fg })
+            .color(match (on, self.error) {
+                (true, true) => s.destructive,
+                (true, false) => s.dimmed(),
+                (false, _) => s.fg,
+            })
             .a11y_hidden();
         let before_empty = before.is_empty();
         let field = if self.base.enabled {
             let shown = before.clone();
-            entry(
+            let field = entry(
                 b,
                 &info.key,
                 &shown,
@@ -935,9 +982,19 @@ impl<A: App> Row<A> for EntryRow<A> {
                         f(app, typed, ev);
                     }
                 },
-                None,
+                self.on_activate,
+                self.on_leave,
             )
-            .label(info.title.clone())
+            .label(info.title.clone());
+            let field = if self.error {
+                field.color(s.destructive)
+            } else {
+                field
+            };
+            match self.max_length {
+                0 => field,
+                length => field.max_len(length),
+            }
         } else {
             text(before).font(s.body())
         };
@@ -954,7 +1011,10 @@ impl<A: App> Row<A> for EntryRow<A> {
             field
         };
         // An empty field shows its title in the place of the text.
-        let empty = before_empty && !b.ui.edits.contains_key(&info.key);
+        // Rune starts an edit of every hidden text, so what counts then is the focus.
+        let typing = b.ui.edits.contains_key(&info.key)
+            && (!self.secret || b.ui.field.as_ref() == Some(&info.key));
+        let empty = before_empty && !typing;
         let title = if empty { title.font(s.body()) } else { title };
         let mut labels = col().grow(1.0).shrink().min_w(0.0).child(title);
         if !empty {
@@ -972,7 +1032,6 @@ impl<A: App> Row<A> for EntryRow<A> {
         } else {
             field.w_full()
         }));
-        let typing = b.ui.edits.contains_key(&info.key);
         if !typing {
             e = e.child(
                 row()

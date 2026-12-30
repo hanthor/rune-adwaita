@@ -1,0 +1,54 @@
+using Gtk 4.0;
+using Adw 1;
+
+// The popover um-photo-dialog.c makes and hangs on the avatar's button.
+$UmPhotoDialog photo_dialog {}
+
+template $FaceButton: Button {
+  tooltip-text: bind template.name;
+  clicked => $face_chosen();
+
+  styles [
+    "flat",
+    "face-button",
+  ]
+
+  child: Adw.Avatar {
+    size: 72;
+    custom-image: bind template.file;
+  };
+}
+
+// GtkAlertDialogs of the enterprise login.
+Adw.AlertDialog account_error {
+  responses [
+    close: _("_Close"),
+  ]
+
+  response => $account_error_response();
+}
+
+// Stands in for the widget of libmalcontent-ui. Its text is set by parental.rs, from
+// malcontent's own catalog.
+template $MctUserControls: Adw.Bin {
+  child: Box {
+    orientation: vertical;
+    spacing: 24;
+
+    Adw.PreferencesGroup usage {
+      Adw.SwitchRow restrict_web_browsers {
+        use-underline: true;
+      }
+    }
+
+    Adw.PreferencesGroup installation {
+      Adw.SwitchRow restrict_installation {
+        use-underline: true;
+      }
+
+      Adw.ComboRow suitability {
+        use-underline: true;
+      }
+    }
+  };
+}

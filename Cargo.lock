@@ -1628,6 +1628,7 @@ dependencies = [
  "roxmltree",
  "rune-adwaita",
  "serde_json",
+ "sha-crypt",
 ]
 
 [[package]]

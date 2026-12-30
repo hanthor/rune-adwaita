@@ -1,4 +1,8 @@
-use std::path::PathBuf;
+//! The files that say setup has happened, which the systemd units look for.
+
+use std::path::{Path, PathBuf};
+
+use crate::Mode;
 
 pub const DONE: &str = "gnome-initial-setup-done";
 pub const AI_DONE: &str = "gnome-initial-setup-ai-assistant-done";
@@ -13,9 +17,19 @@ pub fn config_home() -> PathBuf {
         .unwrap_or_default()
 }
 
-pub fn write_all_in(folder: &std::path::Path) {
+pub fn done_in(folder: &Path) -> bool {
+    folder.join(DONE).exists()
+}
+
+/// Writes what a run in `mode` has done. New-account setup leaves the other two to the first
+/// login, which is when Online Accounts and the AI Assistant are offered.
+pub fn write_in(folder: &Path, mode: Mode) {
     let _ = std::fs::create_dir_all(folder);
-    for name in [DONE, AI_DONE, ACCOUNTS_DONE] {
+    let names: &[&str] = match mode {
+        Mode::NewUser => &[DONE],
+        Mode::ExistingUser => &[DONE, AI_DONE, ACCOUNTS_DONE],
+    };
+    for name in names {
         if let Err(e) = std::fs::write(folder.join(name), "yes") {
             eprintln!("Unable to create {name}: {e}");
         }
@@ -26,13 +40,29 @@ pub fn write_all_in(folder: &std::path::Path) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_stamp_says_yes() {
-        let folder = std::env::temp_dir().join(format!("tuna-setup-stamps-{}", std::process::id()));
-        write_all_in(&folder);
-        for name in [DONE, AI_DONE, ACCOUNTS_DONE] {
-            assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), "yes");
-        }
+    fn written(mode: Mode, name: &str) -> Vec<String> {
+        let folder =
+            std::env::temp_dir().join(format!("tuna-setup-stamps-{}-{name}", std::process::id()));
+        write_in(&folder, mode);
+        let mut found: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        found.sort();
         let _ = std::fs::remove_dir_all(folder);
+        found
+    }
+
+    #[test]
+    fn a_first_login_writes_every_stamp() {
+        assert_eq!(
+            written(Mode::ExistingUser, "existing"),
+            [AI_DONE, DONE, ACCOUNTS_DONE]
+        );
+    }
+
+    #[test]
+    fn new_account_setup_leaves_the_first_logins_stamps() {
+        assert_eq!(written(Mode::NewUser, "new"), [DONE]);
     }
 }

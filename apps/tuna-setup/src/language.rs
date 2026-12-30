@@ -6,7 +6,7 @@ use gio::glib::prelude::ToVariant;
 
 use crate::dbus::{self, Call, Side};
 use crate::items::matching;
-use crate::{Item, Setup, greeting, osinfo};
+use crate::{Item, Mode, Setup, greeting, i18n, osinfo};
 
 const SHOWN: usize = 8;
 const ACCOUNTS: &str = "org.freedesktop.Accounts";
@@ -66,12 +66,13 @@ fn unicode_locales(listing: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-const COMMON: [&str; 10] = [
-    "de_DE", "en_US", "es_ES", "fr_FR", "ru_RU", "ar_EG", "ja_JP", "zh_CN", "pt_BR", "it_IT",
+/// The languages GNOME Initial Setup lists before "more", with the one in use.
+const COMMON: [&str; 8] = [
+    "en_US", "de_DE", "fr_FR", "es_ES", "zh_CN", "ja_JP", "ru_RU", "ar_EG",
 ];
 
 fn is_common(locale: &str) -> bool {
-    COMMON.iter().any(|c| locale.starts_with(c))
+    COMMON.contains(&locale.split('.').next().unwrap_or(locale))
 }
 
 fn in_parallel(locales: &[&str]) -> Vec<Item> {
@@ -238,6 +239,10 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
 }
 
 pub fn apply(app: &mut Setup) {
+    // New-account setup gives the language to the account as it makes it.
+    if app.mode() == Mode::NewUser {
+        return;
+    }
     let state = &app.language;
     if state.selected.is_empty() || state.selected == state.current {
         return;
@@ -251,24 +256,28 @@ pub fn apply(app: &mut Setup) {
     app.language.current = app.language.selected.clone();
 }
 
-pub fn can_continue(_: &Setup) -> bool {
-    true
-}
-
 fn refresh(app: &mut Setup) {
     let search = app.ui.string(SEARCH, "text");
     let searching = !search.trim().is_empty();
     let state = &app.language;
     let found = matching(&state.languages, &search, &state.current);
-    let hidden = if state.expanded || searching {
-        0
-    } else {
-        found.len().saturating_sub(SHOWN)
-    };
-    let shown: Vec<Item> = found[..found.len() - hidden]
+    let initial = |item: &&Item| is_common(&item.id) || item.id == state.current;
+    // Where none of the common ones is installed, the first few stand in for them.
+    let any_initial = found.iter().any(initial);
+    let all = state.expanded || searching;
+    let shown: Vec<Item> = found
         .iter()
-        .map(|item| (*item).clone())
+        .enumerate()
+        .filter(|(i, item)| {
+            all || if any_initial {
+                initial(item)
+            } else {
+                *i < SHOWN
+            }
+        })
+        .map(|(_, item)| (*item).clone())
         .collect();
+    let hidden = found.len() - shown.len();
     let mut rows: Vec<String> = shown
         .iter()
         .map(|item| format!("{ROW}{}", item.id))
@@ -311,6 +320,27 @@ fn select(app: &mut Setup, locale: String) {
     app.language.selected = locale;
 }
 
+/// A language picked from the list takes effect at once, as in GNOME Initial Setup: the pages
+/// are shown in it, and new-account setup makes it the computer's.
+fn choose(app: &mut Setup, locale: String, ev: &mut adw::Event<'_>) {
+    select(app, locale.clone());
+    if i18n::use_language(&locale) {
+        app.relocalize();
+    }
+    if app.mode() == Mode::NewUser && !app.mock {
+        let system = app.services.locale.clone();
+        app.background(
+            ev,
+            move || system.set_locale(&locale),
+            |_, result, _| {
+                if let Err(e) = result {
+                    eprintln!("Couldn’t set the computer’s language: {e}");
+                }
+            },
+        );
+    }
+}
+
 fn show_logo(ui: &mut Ui) {
     if let Some(logo) = osinfo::logo_name() {
         ui.set("welcome/logo", "icon-name", logo);
@@ -338,9 +368,9 @@ pub fn signal(app: &mut Setup, signal: &Signal, ev: &mut adw::Event<'_>) -> bool
                 .unwrap_or_default()
                 .to_owned();
             if locale == app.language.selected {
-                app.advance(true, ev);
+                app.advance(ev);
             } else {
-                select(app, locale);
+                choose(app, locale, ev);
                 show_checkmark(app);
             }
         }
@@ -396,14 +426,6 @@ mod tests {
         let mut t = start(Step::Welcome);
         t.click(&row("en_US.UTF-8"));
         assert_eq!(t.app().step(), Step::Keyboard);
-    }
-
-    #[test]
-    fn skipping_changes_nothing() {
-        let mut t = start(Step::Welcome);
-        t.click(&row("de_DE.UTF-8"));
-        t.click("setup_skip");
-        assert_eq!(t.app().language.current, "en_US.UTF-8");
     }
 
     #[test]

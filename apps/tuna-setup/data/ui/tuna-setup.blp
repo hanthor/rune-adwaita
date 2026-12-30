@@ -18,6 +18,14 @@ Adw.ApplicationWindow window {
       };
 
       [start]
+      Button setup_cancel {
+        label: _("_Cancel");
+        use-underline: true;
+        visible: false;
+        clicked => $cancel_apply();
+      }
+
+      [start]
       Button setup_back {
         label: _("_Previous");
         use-underline: true;
@@ -36,6 +44,11 @@ Adw.ApplicationWindow window {
       }
 
       [end]
+      Spinner setup_spinner {
+        visible: false;
+      }
+
+      [end]
       Button setup_skip {
         label: _("_Skip");
         use-underline: true;
@@ -43,43 +56,95 @@ Adw.ApplicationWindow window {
       }
     }
 
-    content: Stack setup_pages {
-      transition-type: slide_left_right;
+    [top]
+    $OfflineNotice offline_notice {}
 
-      StackPage {
-        name: "welcome";
-        child: $GisLanguagePage welcome {};
-      }
+    content: ScrolledWindow setup_scroll {
+      hscrollbar-policy: never;
 
-      StackPage {
-        name: "keyboard";
-        child: $GisKeyboardPage keyboard {};
-      }
+      child: Stack setup_pages {
+        transition-type: slide_left_right;
 
-      StackPage {
-        name: "privacy";
-        child: $GisPrivacyPage privacy {};
-      }
+        StackPage {
+          name: "intro";
+          child: $GisWelcomePage intro {};
+        }
 
-      StackPage {
-        name: "timezone";
-        child: $GisTimezonePage timezone {};
-      }
+        StackPage {
+          name: "welcome";
+          child: $GisLanguagePage welcome {};
+        }
 
-      StackPage {
-        name: "accounts";
-        child: $GisOnlineAccountsPage accounts {};
-      }
+        StackPage {
+          name: "keyboard";
+          child: $GisKeyboardPage keyboard {};
+        }
 
-      StackPage {
-        name: "assistant";
-        child: $GisAiAssistantPage assistant {};
-      }
+        StackPage {
+          name: "network";
+          child: $GisNetworkPage network {};
+        }
 
-      StackPage {
-        name: "done";
-        child: $GisSummaryPage done {};
-      }
+        StackPage {
+          name: "privacy";
+          child: $GisPrivacyPage privacy {};
+        }
+
+        StackPage {
+          name: "timezone";
+          child: $GisTimezonePage timezone {};
+        }
+
+        StackPage {
+          name: "software";
+          child: $GisSoftwarePage software {};
+        }
+
+        StackPage {
+          name: "account";
+          child: $GisAccountPage account {};
+        }
+
+        StackPage {
+          name: "password";
+          child: $GisPasswordPage own_password {};
+        }
+
+        StackPage {
+          name: "parental";
+          child: $GisParentalControlsPage parental {};
+        }
+
+        StackPage {
+          name: "parent_password";
+          child: $GisPasswordPage parent_password {};
+        }
+
+        StackPage {
+          name: "accounts";
+          child: $GisOnlineAccountsPage accounts {};
+        }
+
+        StackPage {
+          name: "assistant";
+          child: $GisAiAssistantPage assistant {};
+        }
+
+        StackPage {
+          name: "done";
+          child: $GisSummaryPage done {};
+        }
+      };
     };
   };
+}
+
+Adw.AlertDialog setup_failed {
+  heading: _("Setup Failed");
+
+  responses [
+    close: _("_Close"),
+  ]
+
+  response => $failed_response();
 }

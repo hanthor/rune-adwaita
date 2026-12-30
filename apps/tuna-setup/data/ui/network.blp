@@ -1,0 +1,212 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $NetworkRow: Adw.ActionRow {
+  title: bind template.name;
+  activatable: true;
+  activated => $network_chosen();
+
+  Image {
+    icon-name: "object-select-symbolic";
+    visible: bind template.connected;
+  }
+
+  Spinner {
+    spinning: true;
+    visible: bind template.connecting;
+  }
+
+  Image {
+    icon-name: "network-wireless-encrypted-symbolic";
+    opacity: bind template.locked;
+    visible: bind template.found;
+  }
+
+  Image {
+    icon-name: bind template.strength;
+    visible: bind template.found;
+  }
+}
+
+Adw.Dialog network_dialog {
+  content-width: 400;
+  closed => $network_dialog_closed();
+
+  child: Gtk.Box {
+    orientation: vertical;
+    spacing: 12;
+    margin-top: 24;
+    margin-bottom: 24;
+    margin-start: 24;
+    margin-end: 24;
+
+    Gtk.Label network_dialog_title {
+      wrap: true;
+      justify: center;
+
+      styles [
+        "title-2",
+      ]
+    }
+
+    Gtk.Label network_dialog_text {
+      wrap: true;
+      justify: center;
+    }
+
+    Gtk.Box network_name_box {
+      orientation: vertical;
+      spacing: 6;
+
+      Gtk.Label {
+        label: _("Network Name");
+        xalign: 0;
+
+        styles [
+          "caption-heading",
+        ]
+      }
+
+      Gtk.Entry network_name {
+        tooltip-text: _("Network Name");
+        changed => $network_typed();
+        activate => $network_connect();
+      }
+    }
+
+    Gtk.Box network_security_box {
+      orientation: vertical;
+      spacing: 6;
+
+      Gtk.Label {
+        label: _("Security");
+        xalign: 0;
+
+        styles [
+          "caption-heading",
+        ]
+      }
+
+      Gtk.DropDown network_security {
+        notify::selected => $network_security_chosen();
+      }
+    }
+
+    Gtk.Box network_user_box {
+      orientation: vertical;
+      spacing: 6;
+
+      Gtk.Label {
+        label: _("_Username");
+        use-underline: true;
+        xalign: 0;
+
+        styles [
+          "caption-heading",
+        ]
+      }
+
+      Gtk.Entry network_user {
+        tooltip-text: _("Username");
+        changed => $network_typed();
+        activate => $network_connect();
+      }
+    }
+
+    Gtk.Box network_password_box {
+      orientation: vertical;
+      spacing: 6;
+
+      Gtk.Label {
+        label: _("Password");
+        xalign: 0;
+
+        styles [
+          "caption-heading",
+        ]
+      }
+
+      Gtk.Entry network_password {
+        tooltip-text: _("Password");
+        visibility: false;
+        changed => $network_typed();
+        activate => $network_connect();
+      }
+
+      Gtk.CheckButton network_show_password {
+        label: _("Show Password");
+        toggled => $network_show_password();
+      }
+    }
+
+    Gtk.Box network_domain_box {
+      orientation: vertical;
+      spacing: 6;
+
+      Gtk.Label {
+        label: _("_Domain");
+        use-underline: true;
+        xalign: 0;
+
+        styles [
+          "caption-heading",
+        ]
+      }
+
+      Gtk.Entry network_domain {
+        tooltip-text: _("Domain");
+        changed => $network_typed();
+        activate => $network_connect();
+      }
+
+      Gtk.Label {
+        label: _("Enter the server’s domain to make sure you are talking to the real network. Without it, a fake one could collect your password.");
+        wrap: true;
+        xalign: 0;
+
+        styles [
+          "caption",
+          "dim-label",
+        ]
+      }
+    }
+
+    Gtk.Label network_problem {
+      wrap: true;
+      visible: false;
+
+      styles [
+        "error",
+      ]
+    }
+
+    Gtk.Box {
+      spacing: 12;
+      halign: end;
+
+      Gtk.Button network_cancel_button {
+        label: _("_Cancel");
+        use-underline: true;
+        clicked => $network_dialog_closed();
+      }
+
+      Gtk.Button network_connect_button {
+        label: _("C_onnect");
+        use-underline: true;
+        clicked => $network_connect();
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+  };
+}
+
+Adw.AlertDialog network_failed {
+  heading: _("Connection Failed");
+
+  responses [
+    close: _("_Close"),
+  ]
+}

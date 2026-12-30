@@ -175,7 +175,7 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
 const COLORFUL_PIXELS: u32 = 256;
 
 thread_local! {
-    static COLORFUL: RefCell<HashMap<String, Option<Pixels>>> = RefCell::default();
+    static COLORFUL: RefCell<HashMap<(String, u32), Option<Pixels>>> = RefCell::default();
 }
 
 /// The SVG of a full-colour icon: one the app added, or one in its folders, the hicolor theme or
@@ -204,23 +204,35 @@ fn colorful_svg(name: &str, dirs: &[PathBuf]) -> Option<Vec<u8>> {
         .and_then(|p| std::fs::read(p).ok())
 }
 
-fn colorful_pixels(name: &str) -> Option<Pixels> {
-    if let Some(hit) = COLORFUL.with_borrow(|c| c.get(name).cloned()) {
+/// Pixels across a picture is drawn at, enough for one as wide as a window at 2x.
+const PICTURE_PIXELS: u32 = 2048;
+
+fn colorful_pixels(name: &str, across: u32) -> Option<Pixels> {
+    let key = (name.to_owned(), across);
+    if let Some(hit) = COLORFUL.with_borrow(|c| c.get(&key).cloned()) {
         return hit;
     }
     let pixels = colorful_svg(name, &data_dirs()).and_then(|svg| {
-        let (w, h, rgba) =
-            svg_rgba_with_options(&svg, &SvgRasterOptions::new(COLORFUL_PIXELS)).ok()?;
+        let (w, h, rgba) = svg_rgba_with_options(&svg, &SvgRasterOptions::new(across)).ok()?;
         Some(Pixels::from_rgba(w, h, rgba))
     });
-    COLORFUL.with_borrow_mut(|c| c.insert(name.to_owned(), pixels.clone()));
+    COLORFUL.with_borrow_mut(|c| c.insert(key, pixels.clone()));
     pixels
 }
 
 /// `name` as GTK draws it: in its own colours when it is a full-colour icon, else like
 /// [`symbolic`] in `color`.
 pub fn any(name: &str, size: f32, color: Color) -> El {
-    match colorful_pixels(name) {
+    fitted(colorful_pixels(name, COLORFUL_PIXELS), name, size, color)
+}
+
+/// Like [`any`] for a `GtkPicture`, which is often far wider than an icon.
+pub(crate) fn picture(name: &str, size: f32, color: Color) -> El {
+    fitted(colorful_pixels(name, PICTURE_PIXELS), name, size, color)
+}
+
+fn fitted(pixels: Option<Pixels>, name: &str, size: f32, color: Color) -> El {
+    match pixels {
         Some(pixels) => el()
             .size(size, size)
             .pixels_fit(&pixels, SurfaceFit::Fit)
@@ -237,7 +249,7 @@ pub fn symbolic(name: &str, size: f32, color: Color) -> El {
 /// Like [`symbolic`] with thinner lines, for big pictures (`-gtk-icon-weight`); a full-colour
 /// icon in its own colours.
 pub(crate) fn thin(name: &str, size: f32, color: Color) -> El {
-    match colorful_pixels(name) {
+    match colorful_pixels(name, COLORFUL_PIXELS) {
         Some(_) => any(name, size, color),
         None => draw(load(name, 134), size, color),
     }

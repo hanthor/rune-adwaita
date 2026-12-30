@@ -154,6 +154,8 @@ fn picked<A: App>(
 /// State widgets need while they are being used.
 #[derive(Default)]
 pub(crate) struct UiState {
+    /// The text field with the focus, by widget key.
+    pub(crate) field: Option<String>,
     /// The one open popover, by widget key.
     pub popup: Option<String>,
     pub expanded: HashSet<String>,

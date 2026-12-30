@@ -1,126 +1,124 @@
 #!/usr/bin/env bash
-# Compares GNOME Initial Setup with Tuna Setup, page by page, in the same headless compositor.
+# Compares GNOME Initial Setup's new-account pages with Tuna Setup's, one page at a time, in
+# the same headless sway.
 #
 #   scripts/compare-setup.sh [OUT]
 #
-# STOCK is GNOME Initial Setup 51 (default /usr/libexec/gnome-initial-setup). PATCHED is Ohio's
-# build with the Online Accounts and AI Assistant pages, which it shows only with --existing-user
-# (default ~/src/wt/gis-oa-build/gnome-initial-setup-51.1/b/gnome-initial-setup/gnome-initial-setup).
-# OURS is tuna-setup (default: built here). PAGES="welcome done" compares only those.
-# setup-pages.txt names, per page, the GIS page shown alone through a vendor.conf skip list bind
-# mounted in a user namespace, and the keys that leave GIS's welcome page for it.
-# Sway, grim and wtype run in the podman image SWAY_IMAGE, built from Containerfile.sway-grim
-# when missing; the apps run on the host against its socket. Needs unshare, dbus, the
-# Adwaita fonts and icons, /usr/bin/python3 with PyGObject (MOCK_PYTHON) and Python with Pillow and
-# NumPy (PYTHON). GIS runs with UNDER_JHBUILD=1 in a throwaway home, so nothing is written.
+# It writes /etc/gnome-initial-setup/vendor.conf, so run it as root in a throwaway Fedora 45
+# system, as CI does:
+#
+#   cargo build -p tuna-setup
+#   podman run --rm -v "$PWD:/src" -w /src registry.fedoraproject.org/fedora:45 \
+#     sh -c 'scripts/compare-setup-deps.sh && OURS=target/debug/tuna-setup scripts/compare-setup.sh'
+#
+# Both programs read the same vendor.conf, which leaves only the pages named in setup-pages.txt,
+# and get the same keys. PAGES="account password" compares only those. MAX=5 fails when more
+# than 5% of any page differs. Both run against imitations of the system's services
+# (apps/tuna-settings/dev/mock-services.py) and save nothing (UNDER_JHBUILD=1).
+# The Online Accounts and AI Assistant pages are Ohio's additions, which stock GNOME Initial
+# Setup doesn't have: they are compared only with PATCHED set to Ohio's build of it, in
+# --existing-user mode.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "${1:-target/compare-setup}"
 out=$(realpath "${1:-target/compare-setup}")
 mkdir -p "$out/real" "$out/ours"
-export STOCK=${STOCK:-/usr/libexec/gnome-initial-setup}
-export PATCHED=${PATCHED:-$HOME/src/wt/gis-oa-build/gnome-initial-setup-51.1/b/gnome-initial-setup/gnome-initial-setup}
-if [ -z "${OURS:-}" ]; then
-  cargo build -q --manifest-path "$here/../Cargo.toml" -p tuna-setup
-  OURS=${CARGO_TARGET_DIR:-$here/../target}/debug/tuna-setup
-fi
-export OURS
-export OUT=$out MOCK=$here/../apps/tuna-settings/dev/mock-services.py
-export MOCK_PYTHON=${MOCK_PYTHON:-/usr/bin/python3}
-export SWAY_IMAGE=${SWAY_IMAGE:-localhost/sway-grim}
-podman image exists "$SWAY_IMAGE" || podman build -q -t "$SWAY_IMAGE" -f "$here/Containerfile.sway-grim" "$here"
-export SETTLE=${SETTLE:-8}
-export ALL_PAGES="welcome language keyboard network privacy timezone software account password online_accounts ai_assistant summary"
+STOCK=${STOCK:-/usr/libexec/gnome-initial-setup}
+PATCHED=${PATCHED:-}
+OURS=$(realpath "${OURS:?set OURS to the tuna-setup binary}")
+MOCK=$here/../apps/tuna-settings/dev/mock-services.py
+SETTLE=${SETTLE:-6}
+ALL_PAGES="welcome language keyboard network privacy timezone software account password parental_controls parent_password online_accounts ai_assistant summary"
 export GSETTINGS_BACKEND=memory XDG_CURRENT_DESKTOP=GNOME UNDER_JHBUILD=1
 export GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none GIO_USE_VFS=local
-export MOCK_WITHOUT=org.freedesktop.ModemManager1
+export ADW_DISABLE_PORTAL=1 GDK_DEBUG=no-portals
+export GIS_ALWAYS_SHOW_NETWORK_PAGE=1 MOCK_WITHOUT=org.freedesktop.ModemManager1
+export LANG=en_US.UTF-8 NO_AT_BRIDGE=1
 unset DISPLAY
 
-vendor_conf_showing() { # STOCK_PAGE
-  local page
-  printf '[pages]\nskip='
+pages=$out/pages.txt
+grep -v '^#' "$here/setup-pages.txt" >"$pages.all"
+if [ -n "${PAGES:-}" ]; then
+  for id in $PAGES; do grep "^$id " "$pages.all"; done >"$pages"
+else
+  cp "$pages.all" "$pages"
+fi
+[ -n "$PATCHED" ] || sed -i '/ patched$/d' "$pages"
+
+vendor_conf() { # SHOWN,SHOWN
+  local page skip=
   for page in $ALL_PAGES; do
-    [ "$page" = "$1" ] || printf '%s;' "$page"
+    # The welcome page shows only while the language page is skipped.
+    [ "$page" = welcome ] && continue
+    case ",$1," in *",$page,"*) ;; *) skip+="$page;" ;; esac
   done
-  printf '\n'
+  # A page set that keeps the welcome page leaves language out, so the welcome page shows.
+  printf '[pages]\nskip=%s\n' "$skip"
 }
 
-vendor_conf_mount_script() { # BINARY
-  if [ "$1" = "$PATCHED" ]; then
-    echo 'mount -t tmpfs tmpfs /usr/local && mkdir -p /usr/local/etc/gnome-initial-setup && cp "$1" /usr/local/etc/gnome-initial-setup/vendor.conf && exec "$2" --existing-user'
-  else
-    echo 'mount --bind "$1" /etc/gnome-initial-setup/vendor.conf && exec "$2"'
+# One wtype run for all of a page's keys: each new run is a new virtual keyboard, which loses its
+# first key while the app loads the keymap. wtype's Alt reaches GTK but not Rune, so the pages are
+# walked without mnemonics.
+press() { # RUNTIME KEY,KEY
+  local key args=(-k Shift_L -s 1000)
+  for key in ${2//,/ }; do
+    case $key in
+      wait) args+=(-s 2000) ;;
+      type:*) args+=(-d 30 "${key#type:}") ;;
+      *) args+=(-k "$key") ;;
+    esac
+    args+=(-s 1000)
+  done
+  XDG_RUNTIME_DIR=$1 WAYLAND_DISPLAY=wayland-1 wtype "${args[@]}"
+}
+
+shot() { # real|ours ID SHOWN KEYS BUILD
+  local which=$1 id=$2 shown=$3 keys=$4 run sway mock binary=$STOCK mode=()
+  if [ "$5" = patched ]; then
+    binary=$PATCHED
+    mode=(--existing-user)
   fi
-}
-
-start_sway() { # RUN_DIR NAME
-  printf 'output HEADLESS-1 mode 1960x2600 scale 2\ndefault_border none\noutput * bg #ffffff solid_color\nseat * hide_cursor 100\n' >"$1/sway.conf"
-  podman run -d --rm --name "$2" --userns=keep-id --security-opt label=disable -v "$1:$1" \
-    -e XDG_RUNTIME_DIR="$1" -e WLR_BACKENDS=headless -e WLR_LIBINPUT_NO_DEVICES=1 -e WLR_RENDERER=pixman \
-    "$SWAY_IMAGE" sway -c "$1/sway.conf" >/dev/null
-  for _ in $(seq 50); do
-    [ -S "$1/wayland-1" ] && return
-    sleep .1
-  done
-  echo "sway did not start: podman logs $2" >&2
-  return 1
-}
-
-grab() { # CONTAINER FILE
-  podman exec -e WAYLAND_DISPLAY=wayland-1 "$1" grim "$2"
-}
-
-leave_welcome_page() { # CONTAINER RUN_DIR KEYS
-  local key presses=()
-  for key in ${3//,/ }; do presses+=(-s 300 -k "$key"); done
-  grab "$1" "$2/welcome.png"
-  for _ in 1 2 3; do
-    # A new virtual keyboard loses its first key while GTK loads the keymap.
-    podman exec -e WAYLAND_DISPLAY=wayland-1 "$1" wtype -k Shift_L -s 500 "${presses[@]}"
-    sleep 3
-    grab "$1" "$2/now.png"
-    cmp -s "$2/welcome.png" "$2/now.png" || return 0
-  done
-}
-
-shot() { # real|ours ID STOCK_PAGE BINARY KEYS
-  local which=$1 id=$2 stock_page=$3 binary=$4 keys=$5 run name mock
+  [ "$which" = ours ] && binary=$OURS
   run=$(mktemp -d /tmp/setup-shot.XXXXXX)
-  name=setup-shot-$which-$id-$$
+  chmod 700 "$run"
   mkdir -p "$run/home" "$run/config/gtk-4.0"
   printf '[Settings]\ngtk-font-name=Adwaita Sans 11\ngtk-enable-animations=0\n%s\n' \
     $'gtk-xft-rgba=none\ngtk-xft-hinting=0\ngtk-decoration-layout=:close' \
     >"$run/config/gtk-4.0/settings.ini"
-  vendor_conf_showing "$stock_page" >"$run/vendor.conf"
-  start_sway "$run" "$name" || { rm -rf "$run"; return 1; }
-  local command=("$binary" --page "$id")
-  if [ "$which" = real ]; then
-    command=(unshare --map-root-user --mount sh -c "$(vendor_conf_mount_script "$binary")" sh "$run/vendor.conf" "$binary")
-  fi
+  # Ohio's build of GNOME Initial Setup may read it under /usr/local.
+  for dir in /etc /usr/local/etc; do
+    mkdir -p "$dir/gnome-initial-setup"
+    vendor_conf "$shown" >"$dir/gnome-initial-setup/vendor.conf"
+  done
+  # GNOME Initial Setup's window floats, at 1024x768 cut to the output; give both that window.
+  printf '%s\n' 'output HEADLESS-1 mode 1960x2600 scale 2' 'default_border none' \
+    'default_floating_border none' 'output * bg #ffffff solid_color' 'seat * hide_cursor 100' \
+    'for_window [app_id=".*"] floating enable, resize set width 980 px height 768 px, move position center' \
+    >"$run/sway.conf"
+  XDG_RUNTIME_DIR=$run WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+    sway -c "$run/sway.conf" >"$out/$which/$id.sway.log" 2>&1 &
+  sway=$!
+  for _ in $(seq 100); do [ -S "$run/wayland-1" ] && break; sleep .1; done
   XDG_RUNTIME_DIR=$run WAYLAND_DISPLAY=wayland-1 HOME=$run/home XDG_CONFIG_HOME=$run/config \
-    "$MOCK_PYTHON" "$MOCK" "${command[@]}" >"$OUT/$which/$id.log" 2>&1 &
+    python3 "$MOCK" "$binary" "${mode[@]}" >"$out/$which/$id.log" 2>&1 &
   mock=$!
   sleep "$SETTLE"
-  if [ "$which" = real ] && [ "$keys" != - ]; then leave_welcome_page "$name" "$run" "$keys"; fi
-  grab "$name" "$run/shot.png" 2>>"$OUT/$which/$id.log" && cp "$run/shot.png" "$OUT/$which/$id.png" || echo "$which $id: no picture" >&2
+  if [ "$keys" != - ]; then
+    press "$run" "$keys" 2>>"$out/$which/$id.log"
+    sleep 3
+  fi
+  XDG_RUNTIME_DIR=$run WAYLAND_DISPLAY=wayland-1 grim "$out/$which/$id.png" 2>>"$out/$which/$id.log" ||
+    echo "$which $id: no picture" >&2
   pkill -P "$mock" || true
-  kill "$mock" 2>/dev/null || true
-  podman stop -t0 "$name" >/dev/null 2>&1 || true
+  kill "$mock" "$sway" 2>/dev/null || true
   wait 2>/dev/null || true
+  # A document portal started on the made-up bus leaves a mount behind.
+  umount -l "$run/doc" 2>/dev/null || true
   rm -rf "$run" 2>/dev/null || true
 }
-export -f grab leave_welcome_page shot vendor_conf_showing vendor_conf_mount_script start_sway
 
-pages=$out/pages.txt
-if [ -n "${PAGES:-}" ]; then
-  for id in $PAGES; do grep "^$id " "$here/setup-pages.txt"; done >"$pages"
-else
-  cp "$here/setup-pages.txt" "$pages"
-fi
-while read -r id stock_page flavor keys; do
-  binary=$STOCK
-  [ "$flavor" = patched ] && binary=$PATCHED
-  printf 'real %s %s %s %s\0' "$id" "$stock_page" "$binary" "$keys"
-  printf 'ours %s %s %s -\0' "$id" "$stock_page" "$OURS"
-done <"$pages" | xargs -0 -P"${JOBS:-4}" -I{} bash -c 'shot {}'
-"${PYTHON:-python3}" "$here/compare_images.py" "$pages" "$out"
+while read -r id shown keys build <&3; do
+  shot real "$id" "$shown" "$keys" "$build"
+  shot ours "$id" "$shown" "$keys" "$build"
+done 3<"$pages"
+MAX=${MAX:-} "${PYTHON:-python3}" "$here/compare_images.py" "$pages" "$out"

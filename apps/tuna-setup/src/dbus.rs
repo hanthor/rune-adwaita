@@ -16,28 +16,36 @@ pub struct Call<'a> {
     pub method: &'a str,
 }
 
-fn connection(side: Side) -> Result<gio::DBusConnection, String> {
+fn connection(side: Side) -> Result<gio::DBusConnection, glib::Error> {
     let bus = match side {
         Side::System => gio::BusType::System,
         Side::Session => gio::BusType::Session,
     };
-    gio::bus_get_sync(bus, gio::Cancellable::NONE).map_err(|e| e.message().to_owned())
+    gio::bus_get_sync(bus, gio::Cancellable::NONE)
 }
 
 pub fn call(call: &Call<'_>, args: Option<&Variant>) -> Result<Variant, String> {
-    connection(call.side)?
-        .call_sync(
-            Some(call.name),
-            call.path,
-            call.interface,
-            call.method,
-            args,
-            None,
-            gio::DBusCallFlags::NONE,
-            TIMEOUT_MS,
-            gio::Cancellable::NONE,
-        )
-        .map_err(|e| e.message().to_owned())
+    call_within(call, args, TIMEOUT_MS, None).map_err(|e| e.message().to_owned())
+}
+
+/// [`call`] for what takes its time: it can be given up, and its error tells what kind it is.
+pub fn call_within(
+    call: &Call<'_>,
+    args: Option<&Variant>,
+    timeout_ms: i32,
+    cancellable: Option<&gio::Cancellable>,
+) -> Result<Variant, glib::Error> {
+    connection(call.side)?.call_sync(
+        Some(call.name),
+        call.path,
+        call.interface,
+        call.method,
+        args,
+        None,
+        gio::DBusCallFlags::NONE,
+        timeout_ms,
+        cancellable,
+    )
 }
 
 pub fn property<T: glib::variant::FromVariant>(

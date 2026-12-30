@@ -63,9 +63,13 @@ impl<A: App> StatusPage<A> {
             .center()
             .gap(gap);
         let page = page.px(12.0).py(gap);
-        let page = page
-            .child(crate::icon::thin(&self.icon, icon, s.dimmed()))
-            .child(labels);
+        // libadwaita leaves the icon out, room and all, when there is none.
+        let page = if self.icon.is_empty() {
+            page
+        } else {
+            page.child(crate::icon::thin(&self.icon, icon, s.dimmed()))
+        };
+        let page = page.child(labels);
         match self.button {
             Some(button) => page.child(button.build(b)),
             None => page,

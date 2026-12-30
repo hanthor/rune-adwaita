@@ -1,33 +1,48 @@
 use adw::ui::Ui;
 
-const FILES: [&str; 14] = [
+use crate::i18n;
+
+const FILES: [&str; 26] = [
     include_str!("../data/ui/tuna-setup.blp"),
     include_str!("../data/ui/shims.blp"),
+    include_str!("../data/ui/network.blp"),
+    include_str!("../data/ui/account.blp"),
     include_str!("../data/ui/gis-page-header.ui"),
+    include_str!("../data/ui/gis-welcome-page.ui"),
     include_str!("../data/ui/gis-language-page.ui"),
     include_str!("../data/ui/gis-welcome-widget.ui"),
     include_str!("../data/ui/language-chooser.ui"),
     include_str!("../data/ui/gis-keyboard-page.ui"),
     include_str!("../data/ui/input-chooser.ui"),
+    include_str!("../data/ui/gis-network-page.ui"),
     include_str!("../data/ui/gis-privacy-page.ui"),
     include_str!("../data/ui/gis-timezone-page.ui"),
     include_str!("../data/ui/gis-bubble-widget.ui"),
+    include_str!("../data/ui/gis-software-page.ui"),
+    include_str!("../data/ui/gis-account-page.ui"),
+    include_str!("../data/ui/gis-account-page-local.ui"),
+    include_str!("../data/ui/gis-account-page-enterprise.ui"),
+    include_str!("../data/ui/gis-account-avatar-chooser.ui"),
+    include_str!("../data/ui/gis-password-page.ui"),
+    include_str!("../data/ui/gis-parental-controls-page.ui"),
     include_str!("../data/ui/gis-online-accounts-page.ui"),
     include_str!("../data/ui/gis-ai-assistant-page.ui"),
     include_str!("../data/ui/gis-summary-page.ui"),
+    include_str!("../data/ui/offline.blp"),
 ];
 
 pub fn load() -> Ui {
     let mut ui = Ui::parse(FILES).expect("the interface files are part of the app");
+    ui.translate(|text| Some(i18n::tr(text)).filter(|found| found != text));
     fill_page_headers(&mut ui);
     ui
 }
 
 /// GisPageHeader's C code copies its properties into the labels and icon of its template.
-fn fill_page_headers(ui: &mut Ui) {
+pub fn fill_page_headers(ui: &mut Ui) {
     for header in ui.instances("GisPageHeader") {
-        let title = ui.string(&header, "title");
-        let subtitle = ui.string(&header, "subtitle");
+        let title = i18n::tr(&ui.string(&header, "title"));
+        let subtitle = i18n::tr(&ui.string(&header, "subtitle"));
         let icon = ui.string(&header, "icon-name");
         let show_icon = !icon.is_empty() && ui.get(&header, "show-icon") != Some(false.into());
         ui.set(&format!("{header}/title"), "label", title);
