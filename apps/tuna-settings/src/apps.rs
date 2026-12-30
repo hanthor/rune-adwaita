@@ -546,7 +546,11 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         )
         .group(
             group("Tuna Desktop")
-                .row(switch(t, restore::APPS, "Reopen Apps After Login"))
+                .row(
+                    // Where windows are restored too, Multitasking has the one switch.
+                    switch(t, restore::APPS, "Reopen Apps After Login")
+                        .visible(!t.settings.has(restore::WINDOWS)),
+                )
                 .row(
                     switch(t, app_menu::STORE_PAGES, "Open Store Pages")
                         .subtitle("App Details shows a Flatpak app’s own store page"),

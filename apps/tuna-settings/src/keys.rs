@@ -353,7 +353,10 @@ keys! {
         SHIFT_CLICK "shift-click-action"
         SHIFT_MIDDLE_CLICK "shift-middle-click-action"
     }
-    restore "org.tuna.desktop.session" { APPS "app-restore" }
+    restore "org.tuna.desktop.session" {
+        APPS "app-restore"
+        WINDOWS "restore-windows"
+    }
     color_filter "org.tuna.shell.color-filter" {
         ENABLED "enabled"
         FILTER "filter"
