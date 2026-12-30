@@ -174,7 +174,9 @@ fn locate_with_geoclue() -> Result<Option<(f64, f64)>, String> {
     set_client_property(
         client,
         "DesktopId",
-        "gnome-initial-setup".to_variant().to_variant(),
+        // GNOME Initial Setup asks under this name, which GeoClue's configuration lets through
+        // as a system application, without an agent to ask.
+        "gnome-datetime-panel".to_variant().to_variant(),
     )?;
     set_client_property(
         client,
@@ -250,8 +252,6 @@ fn show_zone(app: &mut Setup, id: &str) {
     app.ui.set(MAP, "zone", zone.id);
     app.ui.set(SEARCH_BUBBLE, "visible", false);
     clear_results(app);
-    // Next was waiting for this.
-    app.refresh();
 }
 
 fn choose_from_search(app: &mut Setup, id: &str) {
@@ -368,11 +368,6 @@ pub fn enter(app: &mut Setup, ev: &mut adw::Event<'_>) {
             detect(s);
         },
     );
-}
-
-/// As in GNOME Initial Setup, Next waits for a time zone.
-pub fn complete(app: &Setup) -> bool {
-    app.timezone.selected.is_some()
 }
 
 pub fn apply(app: &mut Setup) {
@@ -625,15 +620,13 @@ mod tests {
         assert!(backend.set.lock().unwrap().is_empty());
     }
 
+    // Ohio's patch to GNOME Initial Setup, kept here: no location must not stop setup.
     #[test]
-    fn next_waits_for_a_time_zone() {
-        let (mut t, _) = open(None);
-        t.click("setup_forward");
-        assert_eq!(t.app().step(), Step::Timezone);
-        search_for(&mut t, "tokyo");
-        t.click("city_0");
+    fn next_goes_on_without_a_time_zone_and_sets_none() {
+        let (mut t, backend) = open(None);
         t.click("setup_forward");
         assert_ne!(t.app().step(), Step::Timezone);
+        assert!(backend.set.lock().unwrap().is_empty());
     }
 
     #[test]
