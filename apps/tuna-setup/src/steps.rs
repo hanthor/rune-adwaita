@@ -183,14 +183,15 @@ pub fn plan(mode: Mode, vendor: &Vendor, set_up: bool) -> Vec<Step> {
             // Whatever made the account asked for language, keyboard and time zone. New-account
             // setup asked about privacy too, and handed the answers to the account.
             Mode::ExistingUser => match step {
-                Step::Privacy => !set_up,
-                Step::Accounts | Step::Assistant | Step::Done => true,
+                // New-account setup also showed the summary, so it is not shown twice.
+                Step::Privacy | Step::Done => !set_up,
+                Step::Accounts | Step::Assistant => true,
                 _ => false,
             },
         })
         .filter(|&step| match step {
             Step::Intro => language_skipped,
-            // Kept even where `vendor.conf` skips it: it is what saves and ends setup.
+            // Kept even where `vendor.conf` skips it: in new-account setup it is what saves.
             Step::Done => true,
             _ => !vendor.skips(step, mode),
         })
@@ -229,7 +230,7 @@ mod tests {
     #[test]
     fn a_first_login_after_new_account_setup_only_adds_what_it_left_out() {
         let plan = plan(Mode::ExistingUser, &Vendor::default(), true);
-        assert_eq!(ids(&plan), ["accounts", "assistant", "done"]);
+        assert_eq!(ids(&plan), ["accounts", "assistant"]);
     }
 
     #[test]
