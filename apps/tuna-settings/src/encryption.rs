@@ -16,6 +16,8 @@ pub struct State {
     open: Option<Form>,
     /// A new recovery key, until it is written down.
     key: Option<String>,
+    /// What went less than well, until it is read.
+    warning: Option<String>,
     busy: bool,
 }
 
@@ -46,10 +48,9 @@ pub fn enter(t: &mut Tuna) {
     });
 }
 
-/// Nothing typed or shown stays when the page is left.
+/// Nothing typed stays when the page is left. A new recovery key stays until it is written down.
 pub fn leave(t: &mut Tuna) {
     t.encryption.open = None;
-    t.encryption.key = None;
 }
 
 fn secure_boot_is_on(t: &Tuna) -> bool {
@@ -82,7 +83,10 @@ fn send(t: &mut Tuna, request: Request, done: &'static str) {
                     if answer.unlock.is_some() {
                         t.encryption.unlock = answer.unlock;
                     }
-                    t.encryption.key = answer.key;
+                    if answer.key.is_some() {
+                        t.encryption.key = answer.key;
+                    }
+                    t.encryption.warning = answer.warning;
                     if !done.is_empty() {
                         ev.toast(done);
                     }
@@ -248,7 +252,7 @@ fn startup(t: &Tuna, computer: &Computer, page: Page<Tuna>) -> Page<Tuna> {
     page.group(group)
 }
 
-/// The recovery key, or what a change asks for.
+/// The recovery key, a warning, or what a change asks for.
 pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
     if let Some(key) = &t.encryption.key {
         let lines: Vec<_> = key.split('-').collect();
@@ -270,10 +274,27 @@ pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
                         ev.toast("Copied");
                     }),
             );
+        let done = PreferencesGroup::new().row(
+            ButtonRow::new("recovery-done", "I Have Written It Down")
+                .suggested()
+                .on_activated(|t: &mut Tuna, _| t.encryption.key = None),
+        );
+        // Escape or a click outside must not lose a key that is shown only once.
         return Some(
-            Dialog::preferences("Recovery Key", [group])
+            Dialog::preferences("Recovery Key", [group, done])
                 .size(460.0, 0.0)
-                .on_close(|t: &mut Tuna, _| t.encryption.key = None),
+                .on_close(|_: &mut Tuna, _| {}),
+        );
+    }
+    if let Some(warning) = &t.encryption.warning {
+        let group = PreferencesGroup::new().description(warning.clone()).row(
+            ButtonRow::new("warning-done", "OK")
+                .on_activated(|t: &mut Tuna, _| t.encryption.warning = None),
+        );
+        return Some(
+            Dialog::preferences("Before You Restart", [group])
+                .size(460.0, 0.0)
+                .on_close(|t: &mut Tuna, _| t.encryption.warning = None),
         );
     }
     t.encryption.open.as_ref().map(|form| asking(t, form))
@@ -492,11 +513,12 @@ mod tests {
     }
 
     #[test]
-    fn the_recovery_key_goes_when_the_page_does() {
+    fn the_recovery_key_stays_until_it_is_written_down() {
         let mut t = start(true, None);
         t.act(|t, _| t.encryption.key = Some("abcd-efgh".into()));
-        assert!(t.reads("abcd-efgh"));
         t.act(|t, _| leave(t));
+        assert!(t.reads("abcd-efgh"));
+        t.click("recovery-done");
         assert!(!t.reads("abcd-efgh"));
     }
 }

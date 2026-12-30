@@ -89,6 +89,8 @@ pub struct Answer {
     pub unlock: Option<Unlock>,
     /// The new recovery key.
     pub key: Option<String>,
+    /// What went less than well, for people.
+    pub warning: Option<String>,
 }
 
 impl Answer {
@@ -97,7 +99,7 @@ impl Answer {
             .unlock
             .as_ref()
             .map(|u| json!({ "chip": u.chip, "recovery": u.recovery }));
-        json!({ "unlock": unlock, "key": self.key })
+        json!({ "unlock": unlock, "key": self.key, "warning": self.warning })
     }
 
     fn from_json(value: &Value) -> Self {
@@ -108,6 +110,7 @@ impl Answer {
                 recovery: unlock["recovery"].as_bool().unwrap_or_default(),
             }),
             key: value["key"].as_str().map(str::to_owned),
+            warning: value["warning"].as_str().map(str::to_owned),
         }
     }
 }
@@ -290,16 +293,38 @@ fn secure_boot() -> Result<Answer, String> {
         .output()
         .map_err(|e| e.to_string())?;
     if done.status.success() {
-        Ok(Answer::default())
+        Ok(Answer {
+            warning: warnings(&done.stderr),
+            ..Answer::default()
+        })
     } else {
         Err(last_line(&done.stderr))
     }
+}
+
+/// The lines the Secure Boot tool warns with.
+fn warnings(said: &[u8]) -> Option<String> {
+    let said = String::from_utf8_lossy(said);
+    let lines: Vec<_> = said
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("Warning: "))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 fn last_line(said: &[u8]) -> String {
     let said = String::from_utf8_lossy(said);
     let line = said.lines().rev().find(|l| !l.trim().is_empty());
     line.unwrap_or("Something went wrong.").trim().to_owned()
+}
+
+/// The key slot in what `cryptsetup open --test-passphrase --verbose` says.
+fn slot(said: &str) -> Option<String> {
+    let rest = said.split_once("Key slot ")?.1;
+    let slot = rest.split_whitespace().next()?;
+    slot.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| slot.to_owned())
 }
 
 /// A password in a file only the administrator can read, in memory, removed when dropped.
@@ -438,11 +463,25 @@ impl Disk {
                 _ => last_line(&done.stderr),
             });
         }
-        let said = String::from_utf8_lossy(&done.stdout);
-        let slot = said
-            .split_once("Key slot ")
-            .and_then(|(_, rest)| rest.split_whitespace().next());
-        Ok(slot.unwrap_or_default().to_owned())
+        // Which slot it is decides what may be removed, so not knowing is a failure.
+        slot(&String::from_utf8_lossy(&done.stdout))
+            .ok_or_else(|| "Couldn’t tell which key this is, so nothing was changed.".to_owned())
+    }
+
+    /// Ohio's Secure Boot tool notes a disk whose chip key it has to seal again after a restart.
+    /// Once the key is set up or removed here, that note is stale.
+    fn forget_reseal(&self) {
+        let done = Command::new("cryptsetup")
+            .args(["luksUUID", self.path()])
+            .output();
+        if let Ok(done) = done {
+            let uuid = String::from_utf8_lossy(&done.stdout);
+            let uuid = uuid.trim();
+            if !uuid.is_empty() {
+                let note = Path::new("/var/lib/dakota-secure-boot/tpm-reseal").join(uuid);
+                let _ = std::fs::remove_file(note);
+            }
+        }
     }
 
     fn enrol(&self, args: &[&str], pin: Option<&str>) -> Result<String, String> {
@@ -493,10 +532,13 @@ impl Disk {
                         "--wipe-slot=tpm2",
                         "--tpm2-device=auto",
                         "--tpm2-pcrs=7",
+                        // A policy file left on the disk is not picked up by itself.
+                        "--tpm2-pcrlock=",
                         &with_pin,
                     ],
                     pin.as_deref(),
                 )?;
+                self.forget_reseal();
             }
             Request::Disable { secret } => {
                 let secret = Secret::new(&secret)?;
@@ -508,6 +550,7 @@ impl Disk {
                     );
                 }
                 self.enrol(&["--wipe-slot=tpm2"], None)?;
+                self.forget_reseal();
             }
             Request::Recovery { secret } => {
                 let secret = Secret::new(&secret)?;
@@ -547,6 +590,7 @@ impl Disk {
         Ok(Answer {
             unlock: Some(self.slots()?.unlock()),
             key,
+            warning: None,
         })
     }
 }
@@ -596,6 +640,15 @@ mod tests {
     }
 
     #[test]
+    fn what_the_tools_say_is_read() {
+        assert_eq!(slot("Key slot 2 unlocked.\n"), Some("2".into()));
+        assert_eq!(slot("Command successful.\n"), None);
+        let said = b"noise\nWarning: one\nWarning: two\n";
+        assert_eq!(warnings(said).as_deref(), Some("one\ntwo"));
+        assert_eq!(warnings(b"updated x\n"), None);
+    }
+
+    #[test]
     fn requests_and_answers_cross() {
         for request in [
             Request::Status,
@@ -618,6 +671,7 @@ mod tests {
                 recovery: true,
             }),
             key: Some("abc".into()),
+            warning: Some("careful".into()),
         };
         assert_eq!(Answer::from_json(&answer.to_json()), answer);
     }
