@@ -3,7 +3,8 @@
 use rune_pantheon::rune::{El, col, row};
 use rune_pantheon::{
     App, Build, Button, ButtonStyle, CheckButton, DropDown, Entry, Expander, HeaderLabel, Label,
-    ListBox, LogView, MessageDialog, Placeholder, ProgressBar, RadioButton, SystemLook, window,
+    ListBox, ListRow, LogView, MessageDialog, Placeholder, ProgressBar, RadioButton, SystemLook,
+    window,
 };
 
 #[derive(Default)]
@@ -11,7 +12,7 @@ struct Gallery {
     name: String,
     password: String,
     shown: bool,
-    row: Option<usize>,
+    row: String,
     size: usize,
     asking: bool,
     dark: bool,
@@ -63,10 +64,18 @@ impl App for Gallery {
             .on_toggle(|g: &mut Self, on, _| g.dark = on);
         let choices = [("btrfs", "btrfs"), ("xfs", "xfs")].map(|(i, l)| (i.into(), l.into()));
         let pick = DropDown::new("pick", "Filesystem", choices).current("xfs");
-        let rows: Vec<String> = (1..100).map(|i| format!("Row {i}")).collect();
-        let list = ListBox::new("rows", "Rows", rows)
-            .selected(self.row)
-            .on_select(|g: &mut Self, row, _| g.row = Some(row));
+        let disk = |id: &str, name: &str| ListRow::new(id, name).icon("drive-harddisk");
+        let rows = [
+            disk("sda", "Fast disk").detail("1 TB, NVMe"),
+            disk("sdb", "Slow disk")
+                .detail("4 TB, SATA")
+                .badge("In use"),
+            disk("sdc", "Old disk").detail("8 GB").enabled(false),
+        ];
+        let list = ListBox::new("rows", "Disks", rows)
+            .current(&self.row)
+            .fits()
+            .on_select(|g: &mut Self, row, _| g.row = row);
         let more = Label::new("What was hidden.").dim().build(b);
         let left = col()
             .grow(1.0)
@@ -102,7 +111,7 @@ impl App for Gallery {
                     .build(b),
             )
             .child(LogView::new("log", "Log", "one\ntwo\nthree").build(b))
-            .child(list.build(b));
+            .child(rune_pantheon::Style::new(b.look).card(list.build(b)));
         if self.asking {
             let close = |g: &mut Self, _: &mut rune_pantheon::Event<'_>| g.asking = false;
             MessageDialog::new("sure", "dialog-warning", "Erase the disk?", warning)

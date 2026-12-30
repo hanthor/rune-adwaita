@@ -155,6 +155,11 @@ impl Style {
         self.type_(REM, 400.0, 15.0).mono()
     }
 
+    /// What a page says under its title.
+    pub fn large(&self) -> TextStyle {
+        self.type_(1.2 * REM, 400.0, 19.0)
+    }
+
     /// Pango's `<small>`.
     pub fn small(&self) -> TextStyle {
         self.type_(REM / 1.2, 400.0, 13.0)
@@ -224,6 +229,20 @@ impl Style {
             std::f32::consts::PI,
             [(0.0, self.light(0.2)), (1.0, self.light(0.0))],
         )
+    }
+
+    /// Puts `content` on a surface of its own (`.card`), cut off at its round corners.
+    pub fn card(&self, content: El) -> El {
+        let inside = rune::col()
+            .w_full()
+            .min_h(0.0)
+            .grow(1.0)
+            .shrink()
+            .clip_rounded(WINDOW_RADIUS - 1.0);
+        let e = rune::col().w_full().min_h(0.0).px(1.0).py(1.0);
+        let e = e.radius(WINDOW_RADIUS).fill(self.view);
+        self.lifted(e.border(1.0, self.border))
+            .child(inside.child(content))
     }
 
     /// A popover's surface.

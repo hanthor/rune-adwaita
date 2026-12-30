@@ -10,17 +10,17 @@ pub struct MessageDialog<A> {
     key: String,
     primary: String,
     secondary: String,
-    icon: &'static str,
+    icon: String,
     content: Option<El>,
     buttons: Vec<Button<A>>,
     on_close: Action<A>,
 }
 
 impl<A: App> MessageDialog<A> {
-    /// A dialog with a status icon such as `dialog-warning`. `key` must be unique in the window.
+    /// A dialog with an icon such as `dialog-warning`. `key` must be unique in the window.
     pub fn new(
         key: impl Into<String>,
-        icon: &'static str,
+        icon: impl Into<String>,
         primary: impl Into<String>,
         secondary: impl Into<String>,
     ) -> Self {
@@ -28,7 +28,7 @@ impl<A: App> MessageDialog<A> {
             key: key.into(),
             primary: primary.into(),
             secondary: secondary.into(),
-            icon,
+            icon: icon.into(),
             content: None,
             buttons: Vec::new(),
             on_close: Rc::new(|_, _| {}),
@@ -66,7 +66,7 @@ impl<A: App> MessageDialog<A> {
         let message = row()
             .w_full()
             .gap(12.0)
-            .child(icon::status(self.icon, 48.0, &s))
+            .child(icon::colorful(&self.icon, 48.0, &s))
             .child(words);
         let close = self.on_close;
         Dialog {

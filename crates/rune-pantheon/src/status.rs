@@ -46,7 +46,7 @@ impl Placeholder {
         }
         let e = row().px(12.0).py(12.0).gap(12.0).items_start();
         match self.icon {
-            Some(name) => e.child(icon::status(name, 32.0, &s)).child(words),
+            Some(name) => e.child(icon::colorful(name, 32.0, &s)).child(words),
             None => e.pl(21.0).child(words),
         }
     }
