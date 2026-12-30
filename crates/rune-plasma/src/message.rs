@@ -1,4 +1,4 @@
-use rune::{Align, Color, El, LiveRegion, col, row, text};
+use rune::{Align, Color, El, LiveRegion, col, el, row, text};
 
 use crate::icon::icon;
 use crate::style::{Style, blend, units};
@@ -52,32 +52,36 @@ impl<A: App> InlineMessage<A> {
     pub fn build(self, b: &Build<'_, A>) -> El {
         let s = Style::of(&b.look);
         let (color, name) = match self.kind {
-            MessageKind::Information => (s.highlight, "data-information"),
-            MessageKind::Positive => (s.positive, "data-success"),
-            MessageKind::Warning => (s.neutral, "data-warning"),
-            MessageKind::Error => (s.negative, "data-error"),
+            MessageKind::Information => (s.highlight, "emblem-information"),
+            MessageKind::Positive => (s.positive, "emblem-success"),
+            MessageKind::Warning => (s.neutral, "emblem-warning"),
+            MessageKind::Error => (s.negative, "emblem-error"),
         };
         let live = match self.kind {
             MessageKind::Error => LiveRegion::Assertive,
             _ => LiveRegion::Polite,
         };
         let words = text(self.text).font(s.body()).color(s.text).wrap();
+        let words = words.w_full().live_region(live);
+        // The icon stays at the first lines of a long message.
+        let words = col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(30.0)
+            .justify_center()
+            .child(words);
+        let picture = icon(name, units::ICON_SMALL_MEDIUM, s.text);
         let line = row()
             .w_full()
-            .min_h(units::ICON_SMALL_MEDIUM)
-            .items_center()
             .gap(units::LARGE_SPACING)
-            .child(icon(name, units::ICON_SMALL_MEDIUM, s.text))
-            .child(words.grow(1.0).shrink().min_w(0.0).live_region(live));
-        let pad = if self.header {
-            9.0
-        } else {
-            units::LARGE_SPACING
-        };
+            .child(el().pt(units::SMALL_SPACING).child(picture))
+            .child(words);
+        let side = if self.header { 8.0 } else { 9.0 };
         let mut e = col()
             .w_full()
-            .px(units::LARGE_SPACING)
-            .py(pad)
+            .px(side)
+            .py(5.0)
             .gap(units::SMALL_SPACING)
             .fill(s.message_fill(color))
             .child(line);
@@ -87,7 +91,7 @@ impl<A: App> InlineMessage<A> {
             e = e.child(row.children(buttons));
         }
         if self.header {
-            return e.pb(pad + 1.0).border_sides([0.0, 0.0, 1.0, 0.0], color);
+            return e.pb(6.0).border_sides([0.0, 0.0, 1.0, 0.0], color);
         }
         e.radius(units::CORNER_RADIUS).border(1.0, color)
     }

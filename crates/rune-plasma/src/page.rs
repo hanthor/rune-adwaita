@@ -1,4 +1,4 @@
-use rune::{El, col, el, row, text};
+use rune::{Align, El, col, el, row, text};
 
 use crate::button::forget_letters;
 use crate::scroll::{height, scroll_view};
@@ -45,9 +45,10 @@ pub fn page_header<A: App>(b: &Build<'_, A>, small: &str, title: Option<&str>) -
         .w_full()
         .padding(units::LARGE_SPACING)
         .gap(units::SMALL_SPACING)
+        .items_center()
         .child(small.truncate());
     if let Some(title) = title {
-        words = words.child(heading(b, 1, title));
+        words = words.child(heading(b, 1, title).align(Align::Center));
     }
     let line = el().w_full().h(1.0).fill(s.header_line());
     col().w_full().fill(s.header).child(words).child(line)

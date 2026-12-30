@@ -37,7 +37,9 @@ mod scroll;
 mod style;
 
 pub use button::{Button, mnemonic};
-pub use controls::{ComboBox, busy_indicator, check_box, progress_bar, radio_button, switch};
+pub use controls::{
+    ComboBox, busy_indicator, check_box, check_button, progress_bar, radio_button, switch,
+};
 pub use dialog::Dialog;
 pub use field::{TextField, search_field};
 pub use form::{

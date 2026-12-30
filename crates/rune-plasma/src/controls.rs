@@ -30,6 +30,43 @@ pub fn check_box<A: App>(b: &Build<'_, A>, on: bool) -> El {
     }
 }
 
+/// A check box with its label beside it, outside of a card.
+pub fn check_button<A: App>(
+    b: &Build<'_, A>,
+    key: &str,
+    label: &str,
+    on: bool,
+    f: impl Fn(&mut A, bool, &mut Event<'_>) + 'static,
+) -> El {
+    let s = Style::of(&b.look);
+    let f = Rc::new(f);
+    let again = f.clone();
+    let press = b.press(move |app, ev| f(app, !on, ev));
+    let again = b.press(move |app, ev| again(app, !on, ev));
+    let words = text(label.to_owned()).font(s.body()).color(s.text).wrap();
+    let words = el()
+        .key(key.to_owned())
+        .shrink()
+        .min_w(0.0)
+        .px(2.0)
+        .py(1.0)
+        .radius(1.0)
+        .role("checkbox")
+        .checked(on)
+        .label(label.to_owned())
+        .focusable(b.enabled)
+        .disabled(!b.enabled)
+        .focus_fill(s.highlight.alpha(0.05))
+        .focus_ring(1.0, 0.0, s.highlight.alpha(0.3))
+        .on_press(press)
+        .child(words.a11y_hidden());
+    row()
+        .items_center()
+        .gap(units::SMALL_SPACING)
+        .child(check_box(b, on).on_press(again).focusable(false))
+        .child(words)
+}
+
 fn dot(s: &Style) -> Color {
     blend(s.view, s.text, 0.75)
 }

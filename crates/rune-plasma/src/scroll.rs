@@ -11,7 +11,7 @@ use crate::{App, Build, Shell};
 /// How wide a bar is.
 const BAR: f32 = 14.0;
 /// How tall the button at an end of a bar is.
-const END: f32 = 15.0;
+const END: f32 = 14.0;
 const LEAST_THUMB: f32 = 26.0;
 /// How far a button scrolls.
 const STEP: f32 = 60.0;
@@ -71,6 +71,7 @@ fn bar(s: &Style, key: &str, at: ScrollPos) -> El {
             .fill(s.button)
             .hover(s.highlight.alpha(0.15))
             .press(s.highlight.alpha(0.3))
+            .border_sides([1.0, 0.0, 1.0, 0.0], line)
             .child(arrow(up, blend(s.view, s.text, 0.62)))
             .on_press(move |tx: &mut Tx| tx.scroll_to(own.clone(), 0.0, to.clamp(0.0, max)))
     };

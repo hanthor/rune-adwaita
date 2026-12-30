@@ -77,9 +77,10 @@ impl<A: App> Dialog<A> {
         let s = Style::of(&b.look);
         let prompt = self.body.is_some();
         let on_close = self.on_close;
-        let title = text(self.title.clone()).font(s.heading(2)).color(s.text);
-        let title = title.wrap().grow(1.0).shrink().role("heading");
-        let mut head = row().w_full().items_center().gap(units::LARGE_SPACING);
+        let title = text(self.title.clone()).font(s.heading(1)).color(s.text);
+        let title = title.wrap().role("heading");
+        let head = row().w_full().items_center().justify_between();
+        let mut head = head.gap(units::LARGE_SPACING);
         head = head.child(title);
         if let Some(label) = self.close {
             let f = on_close.clone();
@@ -106,6 +107,7 @@ impl<A: App> Dialog<A> {
             panel = panel.child(el().px(units::LARGE_SPACING).child(words));
         }
         if let Some(content) = self.content {
+            let content = el().pt(13.0).pb(7.0).child(content);
             // Only a dialog taller than the window needs to scroll.
             panel = match b.height < 26.0 * units::GRID_UNIT {
                 true => panel.child(scroll_view(b, &format!("{}-view", self.key), content)),

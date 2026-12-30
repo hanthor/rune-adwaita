@@ -96,19 +96,21 @@ impl<A: App> PickerList<A> {
             let inner = row()
                 .w_full()
                 .h(ROW - 2.0)
-                .px(9.0)
+                .px(8.0)
                 .items_center()
-                .gap(units::LARGE_SPACING)
+                .gap(units::MEDIUM_SPACING)
                 .fill(fill);
             let inner = match on {
-                true => inner.child(icon("checkmark", units::ICON_SMALL, fg)),
+                true => inner.child(icon("checkmark", units::ICON_SMALL_MEDIUM, fg)),
                 false => inner.hover(s.highlight.alpha(0.2)),
             };
             let label = text(name.clone()).font(s.body()).color(fg).truncate();
+            // The bigger icon makes the row that is on taller.
+            let above = if on { 3.0 } else { 1.0 };
             el().w_full()
-                .h(ROW)
+                .h(ROW - 2.0 + 2.0 * above)
                 .px(2.0)
-                .py(1.0)
+                .py(above)
                 .role("option")
                 .label(name)
                 .a11y_selected(on)
@@ -118,7 +120,7 @@ impl<A: App> PickerList<A> {
         };
         let (own, choose) = (self.key.clone(), self.on_choose);
         let names = keys(rows.clone());
-        let stack = col().key(format!("{own}-rows")).w_full().py(4.0);
+        let stack = col().key(format!("{own}-rows")).w_full().py(3.0);
         let stack = stack.growth(GrowthSpec::default()).instant_changes();
         let view = col()
             .key(self.key.clone())

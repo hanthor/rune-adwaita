@@ -93,7 +93,7 @@ pub fn wide_row<A: App>(b: &Build<'_, A>, label: &str, content: El) -> El {
 
 /// A row with a combo box under its label. `card` is how wide the card is.
 pub fn combo_row<A: App>(b: &mut Build<'_, A>, label: &str, combo: ComboBox<A>, card: f32) -> El {
-    let combo = combo.build(b, card - 2.0 * PAD - 2.0);
+    let combo = combo.build(b, card - 2.0 * PAD - 6.0);
     wide_row(b, label, combo)
 }
 
@@ -106,8 +106,8 @@ fn choice<A: App>(b: &Build<'_, A>, mark: El, title: &str, description: &str) ->
     let e = col()
         .w_full()
         .px(PAD)
-        .pt(14.0)
-        .pb(13.0)
+        .pt(15.0)
+        .pb(if description.is_empty() { 15.0 } else { 12.0 })
         .gap(7.0)
         .child(line);
     let e = match description.is_empty() {

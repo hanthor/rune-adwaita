@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use rune::image::{SvgRasterOptions, svg_rgba_with_options};
 use rune::{Color, El, Pixels, SurfaceFit, el};
-pub use rune_desktop::icon::{add, add_search_path};
+pub use rune_desktop::icon::{add, add_search_path, lookup};
 
 /// The folders of the theme, by what an icon is for.
 const GROUPS: [&str; 8] = [
@@ -60,6 +60,12 @@ fn file(name: &str, size: f32) -> Option<PathBuf> {
     None
 }
 
+/// The file of `name`, or of the icon it is a kind of: `arrow-left` for `arrow-left-symbolic`.
+fn closest(name: &str, size: f32) -> Option<PathBuf> {
+    let plain = name.strip_suffix("-symbolic");
+    file(name, size).or_else(|| file(plain?, size))
+}
+
 /// `svg` with the text colour of Breeze's style sheet replaced.
 fn recolour(svg: &str, hex: &str) -> String {
     let class = ".ColorScheme-Text";
@@ -100,7 +106,7 @@ pub fn icon(name: &str, size: f32, color: Color) -> El {
     let hex = color.hex()[..7].to_owned();
     let key = (name.to_owned(), size.round() as u32, hex.clone());
     let pixels = cached(key, || {
-        let svg = std::fs::read_to_string(file(name, size)?).ok()?;
+        let svg = std::fs::read_to_string(closest(name, size)?).ok()?;
         raster(&recolour(&svg, &hex), size)
     });
     match pixels {
@@ -111,7 +117,7 @@ pub fn icon(name: &str, size: f32, color: Color) -> El {
 
 /// Whether Breeze has an icon called `name`.
 pub fn exists(name: &str) -> bool {
-    file(name, 22.0).is_some()
+    closest(name, 22.0).is_some()
 }
 
 /// The triangle of combo boxes and scroll bars, 9 points wide.
@@ -119,9 +125,9 @@ pub(crate) fn arrow(up: bool, color: Color) -> El {
     let hex = color.hex()[..7].to_owned();
     let key = (format!("/arrow-{up}"), 9, hex.clone());
     let path = if up {
-        "M1 6.5h7L4.5 3z"
+        "M0.5 6.5h8L4.5 2.7z"
     } else {
-        "M1 3h7L4.5 6.5z"
+        "M0.5 3h8L4.5 6.8z"
     };
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" width="9" height="9"><path fill="{hex}" d="{path}"/></svg>"#

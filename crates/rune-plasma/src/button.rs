@@ -179,7 +179,8 @@ impl<A: App> Button<A> {
             true => (label, picture),
             false => (picture, label),
         };
-        let mut e = row().key(self.key).center().gap(units::SMALL_SPACING);
+        let gap = if has_both { 2.0 } else { 0.0 };
+        let mut e = row().key(self.key).center().gap(gap);
         for part in [first, second].into_iter().flatten() {
             e = e.child(part);
         }
@@ -187,8 +188,16 @@ impl<A: App> Button<A> {
             e.size(26.0, 26.0)
         } else {
             let more = if self.large { 8.0 } else { 0.0 };
-            let side = if has_both { 13.0 } else { 11.0 };
-            e.px(side + more).min_w(80.0).min_h(26.0 + more)
+            // The icon is closer to its edge than the label.
+            let (left, right) = match (has_both, self.icon_after) {
+                (false, _) => (11.0, 11.0),
+                (true, false) => (11.0, 14.5),
+                (true, true) => (14.5, 11.0),
+            };
+            e.pl(left + more)
+                .pr(right + more)
+                .min_w(80.0)
+                .min_h(26.0 + more)
         };
         let e = frame(e, &s, enabled, self.flat);
         let e = e.role("button").label(plain).disabled(!enabled);

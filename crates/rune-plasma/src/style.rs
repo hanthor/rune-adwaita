@@ -145,7 +145,8 @@ impl Style {
 
     fn sized(&self, scale: f32, line: f32) -> TextStyle {
         let zoom = self.look.text_scale;
-        TextStyle::new(BODY * scale * zoom, 400.0).lh(line * zoom)
+        // Qt rounds the size of its fonts to whole pixels.
+        TextStyle::new((BODY * scale * zoom).round(), 400.0).lh(line * zoom)
     }
 
     /// The general font.
@@ -158,6 +159,14 @@ impl Style {
         TextStyle {
             weight: 700.0,
             ..self.body()
+        }
+    }
+
+    /// A `Kirigami.Heading` of the primary type.
+    pub fn primary(&self, level: u8) -> TextStyle {
+        TextStyle {
+            weight: 600.0,
+            ..self.heading(level)
         }
     }
 
