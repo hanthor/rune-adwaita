@@ -35,6 +35,7 @@ mod entry;
 pub mod icon;
 mod label;
 mod list;
+mod scroll;
 mod status;
 mod style;
 mod toggle;
@@ -44,12 +45,13 @@ pub use button::{Button, ButtonStyle, LinkButton};
 pub use dialog::{Dialog, MessageDialog};
 pub use entry::Entry;
 pub use label::{HeaderLabel, Label};
-pub use list::{DropDown, ListBox};
+pub use list::{DropDown, ListBox, ListRow};
 pub use rune_desktop;
 pub use rune_desktop::{
     Action, App, Application, Build, Callback, Event, Handle, Shell, SystemLook,
 };
 pub use rune_desktop::{rune, testing};
+pub use scroll::scrolled;
 pub use status::{Expander, LogView, Placeholder, ProgressBar};
 pub use style::{HEADER_HEIGHT, Style};
 pub use toggle::{CheckButton, RadioButton};

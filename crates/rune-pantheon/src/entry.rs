@@ -112,11 +112,7 @@ impl<A: App> Entry<A> {
         let s = Style::new(b.look);
         let font = s.body();
         let on_change = self.on_change;
-        // Rune keeps a field that was once secret so. One that shows a password is another field.
-        let key = match self.secret {
-            Some(false) => format!("{}-shown", self.key),
-            _ => self.key,
-        };
+        let key = self.key;
         // An icon makes it a point higher. GTK then rounds the place of the text down, and Rune up.
         let high = self.search || self.end.is_some();
         let mut field = b
@@ -135,8 +131,8 @@ impl<A: App> Entry<A> {
                 ..CaretStyle::default()
             })
             .offset(0.0, if high { -1.0 } else { 0.0 });
-        if self.secret == Some(true) {
-            field = field.secure();
+        if let Some(hidden) = self.secret {
+            field = field.secure().revealed(!hidden);
         }
         if let Some(f) = self.on_submit {
             field = field.on_submit(b.press(move |app, ev| f(app, ev)));
@@ -217,13 +213,17 @@ mod tests {
     }
 
     #[test]
-    fn a_password_is_read_out_only_when_it_shows() {
+    fn a_password_that_shows_is_the_same_field_and_never_read_out() {
         let mut t = Tester::new(Login::default(), (300.0, 200.0));
         t.click("password");
         t.type_text("hunter2");
         assert_eq!(t.app().password, "hunter2");
         assert!(!t.reads("hunter2"));
         t.click("show");
-        assert!(t.reads("hunter2"));
+        assert!(!t.reads("hunter2"));
+        t.click("password");
+        t.press(crate::rune::Key::End);
+        t.type_text("!");
+        assert_eq!(t.app().password, "hunter2!");
     }
 }
