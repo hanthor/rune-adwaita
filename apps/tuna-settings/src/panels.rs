@@ -5,9 +5,9 @@ use adw::prelude::*;
 use crate::art::Illustration;
 use crate::keys::*;
 use crate::{
-    Tuna, access, appearance, apps, battery, bluetooth, color, displays, hardware, mouse, network,
-    online, printers, privacy, proxy, read_aloud, remote, sharing, system, tablet, tuna, typing,
-    users, wellbeing, wwan,
+    Tuna, access, appearance, apps, battery, bluetooth, color, displays, encryption, hardware,
+    mouse, network, online, printers, privacy, proxy, read_aloud, remote, sharing, system, tablet,
+    tuna, typing, users, wellbeing, wwan,
 };
 
 /// One panel, or a page inside one.
@@ -309,6 +309,12 @@ pub const SECTIONS: &[&[Panel]] = &[
             "Privacy & Security",
             "org.gnome.Settings-privacy-symbolic",
             privacy::panel,
+        ),
+        sub(
+            "privacy",
+            "encryption",
+            "Disk Encryption",
+            encryption::panel,
         ),
         sub(
             "privacy",

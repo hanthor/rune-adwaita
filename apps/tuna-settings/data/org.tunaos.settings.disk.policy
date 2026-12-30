@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Tuna Desktop</vendor>
+  <vendor_url>https://github.com/hanthor/rune-adwaita</vendor_url>
+  <action id="org.tunaos.settings.disk">
+    <description>See and change how the disk is unlocked</description>
+    <message>Authentication is required to see or change disk encryption</message>
+    <icon_name>org.gnome.Settings</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/tuna-settings</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--disk-helper</annotate>
+  </action>
+</policyconfig>
