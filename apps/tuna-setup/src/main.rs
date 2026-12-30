@@ -368,8 +368,10 @@ impl Setup {
     }
 
     fn leave_forward(&mut self, ev: &mut Event<'_>) {
-        if let Some(next) = self.next_step() {
-            self.go(next, ev);
+        match self.next_step() {
+            Some(next) => self.go(next, ev),
+            // A run without a summary page ends after its last page.
+            None => self.finish(ev),
         }
     }
 
@@ -604,6 +606,15 @@ mod tests {
             seen,
             steps::plan(Mode::ExistingUser, &steps::Vendor::default(), false)
         );
+    }
+
+    #[test]
+    fn a_first_login_after_new_account_setup_ends_without_a_second_summary() {
+        let pages = steps::plan(Mode::ExistingUser, &steps::Vendor::default(), true);
+        let mut t = start_with(Mode::ExistingUser, pages, Step::Assistant);
+        t.click("setup_skip");
+        assert!(t.app().finished());
+        assert_eq!(t.app().step(), Step::Assistant);
     }
 
     #[test]

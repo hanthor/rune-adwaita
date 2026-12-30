@@ -115,9 +115,10 @@ Tuna Setup is GNOME Initial Setup 51.1 remade, with what Tuna Desktop adds to it
 - `tuna-setup` sets up a new computer: language, keyboard, Wi-Fi, privacy, time zone,
   third-party repositories, the first account (local or enterprise), its password and parental
   controls. It makes the account and logs it in through GDM.
-- `tuna-setup --existing-user` is a first login, and asks nothing twice: Online Accounts, AI
-  Assistant and Done. An account that didn't go through new-account setup (the installer made
-  it) is asked about privacy first; language, keyboard and time zone were asked already.
+- `tuna-setup --existing-user` is a first login, and asks nothing twice: Online Accounts and AI
+  Assistant. An account that didn't go through new-account setup (the installer made it) is
+  asked about privacy first and gets Done at the end; language, keyboard and time zone were
+  asked already.
 
 `vendor.conf` leaves pages out as it does for GNOME Initial Setup, `UNDER_JHBUILD=1` saves
 nothing, and `--page ID` opens a page. The text is translated with GNOME Initial Setup's own
