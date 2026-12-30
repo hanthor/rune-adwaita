@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use rune::{Cursor, El, col, el, row};
+use rune::{Cursor, El, col, el, row, text};
 use rune_desktop::{Action, App, Build, Event};
 
 use crate::controls::{divider, icon};
@@ -68,6 +68,9 @@ pub struct PickRow<A> {
     key: String,
     title: String,
     detail: Option<String>,
+    prefix: Option<El>,
+    badge: String,
+    enabled: bool,
     selected: bool,
     on_press: Action<A>,
 }
@@ -84,6 +87,9 @@ impl<A: App> PickRow<A> {
             key: key.into(),
             title: title.into(),
             detail: None,
+            prefix: None,
+            badge: String::new(),
+            enabled: true,
             selected,
             on_press: Rc::new(f),
         }
@@ -92,6 +98,24 @@ impl<A: App> PickRow<A> {
     /// Small text below the title.
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into()).filter(|d| !d.is_empty());
+        self
+    }
+
+    /// A picture before the title.
+    pub fn prefix(mut self, picture: El) -> Self {
+        self.prefix = Some(picture);
+        self
+    }
+
+    /// A word in a pill at the end, unless that is empty.
+    pub fn badge(mut self, badge: impl Into<String>) -> Self {
+        self.badge = badge.into();
+        self
+    }
+
+    /// Whether it can be chosen. The arrow keys pass over one that can't.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
         self
     }
 }
@@ -105,26 +129,43 @@ pub fn pick_list<A: App>(b: &Build<'_, A>, label: &str, rows: Vec<PickRow<A>>) -
         let mut words = col().grow(1.0).shrink().min_w(0.0).gap(space::XXXS);
         words = words.child(s.text(r.title.clone(), s.body()));
         if let Some(detail) = &r.detail {
-            words = words.child(s.text(detail.clone(), s.caption()));
+            let quiet = s.fg.alpha(0.75);
+            words = words.child(s.text(detail.clone(), s.caption()).color(quiet));
         }
         let mark = match r.selected {
-            true => icon(b, "emblem-ok-symbolic", 16.0),
+            true => tick(b),
             false => el().w(16.0),
         };
         let round = |on: bool| if on { RADIUS } else { 0.0 };
         let (top, bottom) = (round(i == 0), round(i == last));
-        let e = row_item(words.a11y_hidden())
-            .key(r.key)
-            .gap(space::S)
-            .child(mark);
+        let mut content = row().w_full().items_center().gap(space::S);
+        content = content.children(r.prefix.map(El::a11y_hidden));
+        content = content.child(words.a11y_hidden());
+        if !r.badge.is_empty() {
+            let badge = text(r.badge.clone()).font(s.caption()).color(s.fg);
+            let pill = row().px(space::XXS).py(2.0).radius(RADIUS + 2.0);
+            content = content.child(pill.fill(s.fg.alpha(0.12)).child(badge).a11y_hidden());
+        }
+        let content = content.child(mark);
+        let content = if r.enabled {
+            content
+        } else {
+            content.opacity(0.5)
+        };
+        let e = row_item(content).key(r.key);
         let e = e.corners([top, top, bottom, bottom]).role("option");
         let e = e.label(r.title).a11y_selected(r.selected);
         let e = e.fill(if r.selected { s.selected } else { s.component });
-        let e = e.press_fill(crate::style::blend(s.component, s.neutral(2), 0.5));
-        let e = match r.detail {
-            Some(detail) => e.description(detail),
-            None => e,
+        let more = [r.detail.unwrap_or_default(), r.badge];
+        let more = more.into_iter().filter(|more| !more.is_empty());
+        let e = match more.collect::<Vec<_>>().join(", ") {
+            none if none.is_empty() => e,
+            more => e.description(more),
         };
+        if !r.enabled {
+            return e.disabled(true);
+        }
+        let e = e.press_fill(crate::style::blend(s.component, s.neutral(2), 0.5));
         let f = r.on_press;
         e.cursor(Cursor::Pointer)
             .focusable(true)
@@ -133,4 +174,13 @@ pub fn pick_list<A: App>(b: &Build<'_, A>, label: &str, rows: Vec<PickRow<A>>) -
     });
     let list = list_column(b, rows.collect());
     list.role("listbox").label(label.to_owned()).focus_group()
+}
+
+/// The mark of the chosen row. Not every icon theme has the one of COSMIC.
+fn tick<A: App>(b: &Build<'_, A>) -> El {
+    let names = ["emblem-ok-symbolic", "object-select-symbolic"];
+    let found = names
+        .into_iter()
+        .find(|name| rune_desktop::icon::lookup(name).is_some());
+    icon(b, found.unwrap_or(names[1]), 16.0)
 }

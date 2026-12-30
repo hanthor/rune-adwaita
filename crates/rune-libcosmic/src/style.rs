@@ -1,12 +1,44 @@
+use std::path::PathBuf;
+
 use rune::{Color, El, TextStyle, text};
 use rune_desktop::SystemLook;
 
 /// The interface and the monospace font of COSMIC.
 pub const FAMILIES: (&str, &str) = ("Open Sans", "Noto Sans Mono");
 
-/// Makes COSMIC's fonts available, whether or not they are installed, and finds the emblems of
-/// the icon theme. Call it before the app runs.
+/// COSMIC's icon theme, and where its icons are in it.
+const ICONS: &str = "Cosmic";
+const FOLDERS: &[&str] = &[
+    "scalable/actions",
+    "scalable/status",
+    "scalable/devices",
+    "scalable/places",
+    "scalable/mimetypes",
+    "scalable/emblems",
+    "scalable/categories",
+    "scalable/apps",
+];
+
+/// Whether COSMIC's own icon theme has `name`. Without it the icon of another theme is drawn,
+/// which may not go with the rest.
+pub fn has_icon(name: &str) -> bool {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let home = var("XDG_DATA_HOME").map(PathBuf::from);
+    let home = home.or_else(|| Some(PathBuf::from(var("HOME")?).join(".local/share")));
+    let system = var("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let mut places = home.into_iter().chain(std::env::split_paths(&system));
+    places.any(|place| {
+        let theme = place.join("icons").join(ICONS);
+        FOLDERS
+            .iter()
+            .any(|folder| theme.join(folder).join(format!("{name}.svg")).is_file())
+    })
+}
+
+/// Makes COSMIC's fonts available, whether or not they are installed, and finds its icons and
+/// the emblems of Adwaita. Call it before the app runs.
 pub fn init() {
+    rune_desktop::icon::add_theme(ICONS, FOLDERS);
     rune_desktop::icon::add_theme("Adwaita", &["symbolic/emblems"]);
     for font in [
         include_bytes!("../fonts/OpenSans-Regular.ttf").as_slice(),
@@ -163,6 +195,11 @@ impl Style {
     /// The title of a section.
     pub fn heading(&self) -> TextStyle {
         self.font(14.0, 21.0, 700.0)
+    }
+
+    /// The title of a dialog.
+    pub fn title3(&self) -> TextStyle {
+        self.font(24.0, 36.0, 400.0)
     }
 
     /// Ordinary text.

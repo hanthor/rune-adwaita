@@ -28,6 +28,7 @@
 
 mod button;
 mod controls;
+mod dialog;
 mod field;
 mod list;
 mod scroll;
@@ -38,11 +39,13 @@ mod window;
 
 pub use button::{Button, ButtonKind};
 pub use controls::{card, checkbox, divider, icon, progress, radio, toggler};
+pub use dialog::Dialog;
 pub use field::TextField;
 pub use list::{PickRow, described_row, list_column, pick_list, row_item, section, settings_item};
+pub use rune;
 pub use rune_desktop;
 pub use scroll::scrollable;
-pub use style::{FAMILIES, RADIUS, Style, init, space};
+pub use style::{FAMILIES, RADIUS, Style, has_icon, init, space};
 pub use window::{HEADER_HEIGHT, header_bar, question, window};
 
 /// What a view needs.
