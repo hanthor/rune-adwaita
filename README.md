@@ -6,6 +6,8 @@ instead of GTK. Write the interface in Rust, or bring the `.blp` or `.ui` files 
 | | |
 |---|---|
 | `crates/rune-adwaita` | The library (`use adw::prelude::*`) |
+| `crates/rune-desktop` | What the toolkits of other desktops share: the app shell, icons, tests |
+| `crates/rune-dux`, `-plasma`, `-libcosmic`, `-xfce`, `-pantheon` | Those toolkits, at work |
 | `crates/rune-blueprint` | Reads Blueprint and GtkBuilder files; no Rune or GTK in it |
 | `crates/adw-preview` | Shows such files in a window, and says what in them isn't covered |
 | `apps/tuna-settings` | The pilot: a settings app for Tuna Desktop |

@@ -105,11 +105,28 @@ static EXTRA: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 /// Icons added by [`add`].
 static OWN: RwLock<Vec<(&'static str, &'static str)>> = RwLock::new(Vec::new());
 
+/// Themes added by [`add_theme`], in order: the name, and the folders in it.
+static THEMES: RwLock<Vec<(&'static str, &'static [&'static str])>> = RwLock::new(Vec::new());
+
+/// Looks in the icon theme `name` before Adwaita and hicolor, in these `folders` of it, in order.
+/// Themes don't agree on their layout: `actions/22` in Breeze, `actions/symbolic` in elementary.
+///
+/// ```
+/// rune_desktop::icon::add_theme("breeze", &["actions/22", "devices/22", "status/22"]);
+/// ```
+pub fn add_theme(name: &'static str, folders: &'static [&'static str]) {
+    THEMES
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((name, folders));
+    CACHE.with_borrow_mut(HashMap::clear);
+}
+
 /// Adds icons that are part of the app itself, as names with their SVG. They come before the
 /// themes, so that an app looks the same everywhere.
 ///
 /// ```
-/// adw::icon::add([("my-app-symbolic", r#"<svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg>"#)]);
+/// rune_desktop::icon::add([("my-app-symbolic", r#"<svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg>"#)]);
 /// ```
 pub fn add(icons: impl IntoIterator<Item = (&'static str, &'static str)>) {
     OWN.write().unwrap_or_else(|e| e.into_inner()).extend(icons);
@@ -227,13 +244,13 @@ pub fn any(name: &str, size: f32, color: Color) -> El {
 }
 
 /// Like [`any`] for a `GtkPicture`, which is often far wider than an icon.
-pub(crate) fn picture(name: &str, size: f32, color: Color) -> El {
+pub fn picture(name: &str, size: f32, color: Color) -> El {
     fitted(colorful_pixels(name, PICTURE_PIXELS), name, size, color)
 }
 
 /// The picture called `name` in the size its SVG asks for, no wider than `most`. `None` when
 /// the app has no such picture or it says no size.
-pub(crate) fn natural_picture(name: &str, most: f32) -> Option<El> {
+pub fn natural_picture(name: &str, most: f32) -> Option<El> {
     let svg = colorful_svg(name, &data_dirs())?;
     let (width, height) = svg_size(&String::from_utf8_lossy(&svg))?;
     let scale = (most / width).min(1.0);
@@ -274,7 +291,7 @@ pub fn symbolic(name: &str, size: f32, color: Color) -> El {
 
 /// Like [`symbolic`] with thinner lines, for big pictures (`-gtk-icon-weight`); a full-colour
 /// icon in its own colours.
-pub(crate) fn thin(name: &str, size: f32, color: Color) -> El {
+pub fn thin(name: &str, size: f32, color: Color) -> El {
     match colorful_pixels(name, COLORFUL_PIXELS) {
         Some(_) => any(name, size, color),
         None => draw(load(name, 134), size, color),
@@ -449,9 +466,22 @@ fn find(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
             .iter()
             .find_map(|c| exists(theme.join(size).join(c).join(&file)))
     };
-    icons
-        .iter()
-        .find_map(|i| in_theme(&i.join("Adwaita"), "symbolic"))
+    let themes = THEMES.read().unwrap_or_else(|e| e.into_inner());
+    let added = themes.iter().find_map(|(theme, folders)| {
+        let mut places = folders.iter().flat_map(|f| {
+            icons
+                .iter()
+                .map(|i| i.join(theme).join(f).join(&file))
+                .collect::<Vec<_>>()
+        });
+        places.find_map(exists)
+    });
+    added
+        .or_else(|| {
+            icons
+                .iter()
+                .find_map(|i| in_theme(&i.join("Adwaita"), "symbolic"))
+        })
         .or_else(|| {
             icons.iter().find_map(|i| {
                 let hicolor = i.join("hicolor");

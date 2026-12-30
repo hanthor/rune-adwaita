@@ -1,0 +1,11 @@
+[package]
+name = "rune-desktop"
+description = "What the desktop toolkits on the Rune UI framework share: the app shell, widget state, icons and tests"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+rust-version.workspace = true
+
+[dependencies]
+roxmltree = "0.21"
+rune = { workspace = true }

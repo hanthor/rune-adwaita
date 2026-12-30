@@ -41,7 +41,6 @@ mod controls;
 mod dialog;
 #[cfg(feature = "gsettings")]
 pub mod gsettings;
-pub mod icon;
 mod page;
 mod rows;
 mod status;
@@ -62,6 +61,7 @@ pub use rows::{
     SliderRow, SpinRow, SwitchRow,
 };
 pub use rune;
+pub use rune_desktop::icon;
 pub use status::StatusPage;
 pub use style::{Accent, ButtonLayout, Preferences, Style};
 pub use widgets::{
