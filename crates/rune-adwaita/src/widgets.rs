@@ -483,6 +483,7 @@ impl<A: App> Widget<A> for Spinner {
 /// How far along something is, or how full.
 pub struct ProgressBar {
     fraction: f32,
+    label: String,
 }
 
 impl ProgressBar {
@@ -493,7 +494,16 @@ impl ProgressBar {
         } else {
             0.0
         };
-        Self { fraction }
+        Self {
+            fraction,
+            label: String::new(),
+        }
+    }
+
+    /// What a screen reader says it is the progress of. It isn't drawn.
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = label.into();
+        self
     }
 }
 
@@ -507,7 +517,8 @@ impl<A: App> Widget<A> for ProgressBar {
             .h(8.0)
             .radius(4.0)
             .fill(s.trough())
-            .role("progressbar");
+            .role("progressbar")
+            .label(self.label);
         let bar = bar.range_value(done as f64, 0.0, 1.0);
         bar.child(fill).child(el().w(0.0).grow(left))
     }
