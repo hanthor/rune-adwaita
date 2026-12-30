@@ -195,6 +195,7 @@ pub struct ActionRow<A> {
     prefix: Option<Box<dyn Widget<A>>>,
     suffixes: Vec<Suffix<A>>,
     bold: bool,
+    error: bool,
     below: Option<Box<dyn Widget<A>>>,
     on_activated: Option<Action<A>>,
 }
@@ -208,6 +209,7 @@ impl<A: App> ActionRow<A> {
             prefix: None,
             suffixes: Vec::new(),
             bold: false,
+            error: false,
             below: None,
             on_activated: None,
         }
@@ -216,6 +218,12 @@ impl<A: App> ActionRow<A> {
     /// Shows the subtitle as the value of what the title names (`.property`).
     pub fn property(mut self) -> Self {
         self.base.property = true;
+        self
+    }
+
+    /// Shows that something is wrong, with everything in the row in red (`.error`).
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
         self
     }
 
@@ -283,7 +291,14 @@ impl<A: App> Row<A> for ActionRow<A> {
         self.base.enabled
     }
 
-    fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+    fn build(mut self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        if std::mem::take(&mut self.error) {
+            let outer = b.style.fg;
+            b.style.fg = b.style.destructive;
+            let row = self.build(b);
+            b.style.fg = outer;
+            return row;
+        }
         let s = b.style;
         let prefix = self.prefix.map(|w| w.build(b));
         let e = self.base.layout(b);
@@ -1353,6 +1368,7 @@ pub struct ExpanderRow<A> {
     prefix: Option<Box<dyn Widget<A>>>,
     toggle: Option<(bool, Callback<A, bool>)>,
     rows: Vec<Box<dyn Row<A>>>,
+    open: Option<(bool, Callback<A, bool>)>,
 }
 common!(ExpanderRow);
 
@@ -1365,7 +1381,15 @@ impl<A: App> ExpanderRow<A> {
             prefix: None,
             toggle: None,
             rows: Vec::new(),
+            open: None,
         }
+    }
+
+    /// Lets the app say whether the rows inside show, and hear when that should change.
+    /// Otherwise the window keeps track of it.
+    pub fn open(mut self, open: bool, f: impl Fn(&mut A, bool, &mut Event<'_>) + 'static) -> Self {
+        self.open = Some((open, Rc::new(f)));
+        self
     }
 
     /// Any widget before the title.
@@ -1419,7 +1443,23 @@ impl<A: App> Row<A> for ExpanderRow<A> {
         let key = self.base.info.key.clone();
         // Off, there is nothing to set.
         let off = matches!(self.toggle, Some((false, _)));
-        let open = b.ui.expanded.contains(&key) && !off;
+        let open = match &self.open {
+            Some((open, _)) => *open,
+            None => b.ui.expanded.contains(&key),
+        } && !off;
+        let of = key.clone();
+        let told = self.open.map(|(_, f)| f);
+        let set_open = Rc::new(
+            move |app: &mut A, open: bool, ev: &mut Event<'_>| match &told {
+                Some(f) => f(app, open, ev),
+                None if open => {
+                    ev.ui.expanded.insert(of.clone());
+                }
+                None => {
+                    ev.ui.expanded.remove(&of);
+                }
+            },
+        );
         let outer = b.corners;
         if open {
             b.corners = [outer[0], outer[1], 0.0, 0.0];
@@ -1441,15 +1481,11 @@ impl<A: App> Row<A> for ExpanderRow<A> {
                 .label(title)
                 .checked(active);
             let toggle = toggle.key(format!("{key}-enable")).radius(13.0);
-            let of = key.clone();
+            let set_open = set_open.clone();
             header = header.child(if self.base.enabled && b.enabled {
                 toggle.focusable(true).on_press(b.press(move |app, ev| {
                     // Turning it on shows what can be set.
-                    if active {
-                        ev.ui.expanded.remove(&of);
-                    } else {
-                        ev.ui.expanded.insert(of.clone());
-                    }
+                    set_open(app, !active, ev);
                     f(app, !active, ev);
                 }))
             } else {
@@ -1466,9 +1502,9 @@ impl<A: App> Row<A> for ExpanderRow<A> {
         });
         let header = self
             .base
-            .pressable(header.expanded(open), "button", b, move |_, ev| {
-                if !off && !ev.ui.expanded.remove(&key) {
-                    ev.ui.expanded.insert(key.clone());
+            .pressable(header.expanded(open), "button", b, move |app, ev| {
+                if !off {
+                    set_open(app, !open, ev);
                 }
             });
         let mut e = col().w_full().child(header);

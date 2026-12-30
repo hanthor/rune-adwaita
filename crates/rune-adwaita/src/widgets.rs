@@ -321,6 +321,47 @@ const AVATARS: [(u32, u32, u32); 14] = [
     (0xd8d7d3, 0xc0bfbc, 0x6e6d71),
 ];
 
+type Known = HashMap<(PathBuf, u32, bool), (SystemTime, Option<Pixels>)>;
+
+/// The picture in a file, `size` wide and high at twice the resolution. It is read again when
+/// the file changes. `cover` crops it to a square; otherwise all of it shows.
+fn picture_of(file: &Path, size: f32, cover: bool) -> Option<Pixels> {
+    thread_local!(static KNOWN: RefCell<Known> = RefCell::default());
+    let changed = std::fs::metadata(file).ok()?.modified().ok()?;
+    let px = size as u32 * 2;
+    let read = || {
+        let bytes = std::fs::read(file).ok()?;
+        if cover {
+            let rgba = rune::raster_rgba_cover(&bytes, px, Default::default()).ok()?;
+            return Some(Pixels::from_rgba(px, px, rgba));
+        }
+        // Rune has a function for drawings and one for photos, and each refuses the other's.
+        let (w, h, rgba) = rune::raster_rgba_contain(&bytes, px, px, Default::default())
+            .or_else(|_| rune::svg_rgba_with_options(&bytes, &rune::SvgRasterOptions::new(px)))
+            .ok()?;
+        Some(Pixels::from_rgba(w, h, rgba))
+    };
+    KNOWN.with_borrow_mut(|known| {
+        let key = (file.to_owned(), px, cover);
+        match known.get(&key) {
+            Some((when, picture)) if *when == changed => picture.clone(),
+            _ => {
+                let picture = read();
+                known.insert(key, (changed, picture.clone()));
+                picture
+            }
+        }
+    })
+}
+
+/// All of the picture in a file, centred in a square (a `GtkImage` or `GtkPicture` with one).
+/// `None` when it can't be read.
+pub(crate) fn file_picture(file: &Path, size: f32) -> Option<El> {
+    let picture = picture_of(file, size, false)?;
+    let square = el().size(size, size).min_w(size).min_h(size);
+    Some(square.pixels_fit(&picture, SurfaceFit::Fit))
+}
+
 /// Someone's initials in a circle, in a colour that follows from the name (`AdwAvatar`).
 pub struct Avatar {
     size: f32,
@@ -345,30 +386,6 @@ impl Avatar {
         self
     }
 
-    /// The picture in a file. It is read again when the file changes.
-    fn photo(file: &Path, size: f32) -> Option<Pixels> {
-        type Known = HashMap<(PathBuf, u32), (SystemTime, Option<Pixels>)>;
-        thread_local!(static KNOWN: RefCell<Known> = RefCell::default());
-        let changed = std::fs::metadata(file).ok()?.modified().ok()?;
-        let px = size as u32 * 2;
-        let read = || {
-            let bytes = std::fs::read(file).ok()?;
-            let rgba = rune::raster_rgba_cover(&bytes, px, Default::default()).ok()?;
-            Some(Pixels::from_rgba(px, px, rgba))
-        };
-        KNOWN.with_borrow_mut(|known| {
-            let key = (file.to_owned(), px);
-            match known.get(&key) {
-                Some((when, picture)) if *when == changed => picture.clone(),
-                _ => {
-                    let picture = read();
-                    known.insert(key, (changed, picture.clone()));
-                    picture
-                }
-            }
-        })
-    }
-
     /// `g_str_hash`, so a name gets the colour it has in GTK apps.
     fn color(name: &str) -> (u32, u32, u32) {
         let hash = |h: u32, b: u8| h.wrapping_mul(33).wrapping_add(b as i8 as u32);
@@ -390,7 +407,7 @@ impl Avatar {
 impl<A: App> Widget<A> for Avatar {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let photo = self.image.as_deref();
-        if let Some(photo) = photo.and_then(|file| Self::photo(file, self.size)) {
+        if let Some(photo) = photo.and_then(|file| picture_of(file, self.size, true)) {
             return el()
                 .size(self.size, self.size)
                 .min_w(self.size)

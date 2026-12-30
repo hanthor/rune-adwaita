@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 /// A titled card of rows (`AdwPreferencesGroup`).
 pub struct PreferencesGroup<A> {
+    name: Option<String>,
     title: Option<String>,
     description: Option<String>,
     suffix: Option<Box<dyn Widget<A>>>,
@@ -24,6 +25,7 @@ pub struct PreferencesGroup<A> {
 impl<A: App> Default for PreferencesGroup<A> {
     fn default() -> Self {
         Self {
+            name: None,
             title: None,
             description: None,
             suffix: None,
@@ -41,6 +43,12 @@ impl<A: App> PreferencesGroup<A> {
     /// An empty group. A group with nothing visible in it isn't drawn.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Tells the group apart from others beside it that have no title and no rows.
+    pub(crate) fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     /// Text above the card.
@@ -152,7 +160,9 @@ impl<A: App> PreferencesGroup<A> {
             };
             group = group.child(header);
         }
-        let mut body = col().w_full().gap(if self.separate { 12.0 } else { 6.0 });
+        // A group of a file has nothing between what is in it.
+        let gap = if self.name.is_some() { 0.0 } else { 6.0 };
+        let mut body = col().w_full().gap(if self.separate { 12.0 } else { gap });
         let lists = if self.separate {
             self.rows.into_iter().map(|r| vec![r]).collect()
         } else {
@@ -441,10 +451,8 @@ impl<A: App> Widget<A> for PreferencesGroup<A> {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
         let outer = std::mem::replace(&mut b.corners, [CARD_RADIUS; 4]);
         let first = || self.rows.first().map(|r| r.info().key);
-        let key = format!(
-            "group-{}",
-            self.title.clone().or_else(first).unwrap_or_default()
-        );
+        let name = self.name.clone().or_else(|| self.title.clone());
+        let key = format!("group-{}", name.or_else(first).unwrap_or_default());
         let group = (*self).build(key, b);
         b.corners = outer;
         group
