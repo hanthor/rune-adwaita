@@ -173,8 +173,11 @@ impl Theme {
     }
 }
 
+/// Added on both sides of a word in a box: Qt rounds the width of words up.
+pub(crate) const ROUNDED: f32 = 0.25;
+
 /// Part of the way from one opaque colour to another, in sRGB as Qt does it.
-fn blend(from: Color, to: Color, part: f32) -> Color {
+pub(crate) fn blend(from: Color, to: Color, part: f32) -> Color {
     use rune::Color as C;
     let [a, b] = [from, to].map(|c| c.premul_srgb(1.0));
     let mix = |i: usize| ((a[i] + (b[i] - a[i]) * part) * 255.0).round() as u8;

@@ -101,8 +101,10 @@ impl<A: App> Button<A> {
             .key(self.key)
             .center()
             .h(height)
+            // Half a point is rounded up, not down, without it.
+            .pb(1.0)
             .min_w(58.0)
-            .px(if self.tall { SPACE_XL } else { SPACE_L })
+            .px(ROUNDED + if self.tall { SPACE_XL } else { SPACE_L })
             .radius(height / 2.0)
             .fill(fill)
             .role("button")

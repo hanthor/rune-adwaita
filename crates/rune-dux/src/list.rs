@@ -148,6 +148,7 @@ impl<A: App> ListItem<A> {
             .items_center()
             .gap(SPACE_M)
             .min_h(LIST_ITEM)
+            .pb(1.0)
             .px(SPACE_L)
             .corners(self.place.corners())
             .fill(fill)

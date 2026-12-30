@@ -104,6 +104,7 @@ impl<A: App> TextField<A> {
             .h(FIELD.max(t.sp(17.0) + 2.0 * SPACE_S))
             .items_center()
             .px(SPACE_M)
+            .pb(1.0)
             .radius(RADIUS_XS)
             .fill(t.surface_high)
             .border(1.0, edge)

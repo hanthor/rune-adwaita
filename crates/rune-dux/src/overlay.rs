@@ -66,7 +66,7 @@ impl<A: App> Overlay<A> {
             .role(self.role)
             .label(self.title)
             .scrim(el().fill(t.surface.alpha(self.scrim)))
-            .layer_box(col().center())
+            .layer_box(col().center().pb(1.0))
             .content(panel);
         dialog = match self.on_close {
             Some(close) => dialog.on_close_tx(b.press(move |app, ev| close(app, ev))),

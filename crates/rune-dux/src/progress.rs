@@ -56,7 +56,7 @@ pub fn key_hint<A: App>(b: &Build<'_, A>, key: &str, what: &str) -> El {
         .items_center()
         .child(
             row()
-                .px(SPACE_S)
+                .px(SPACE_S + ROUNDED)
                 .py(SPACE_XS)
                 .radius(RADIUS_XS)
                 .fill(t.surface_high)

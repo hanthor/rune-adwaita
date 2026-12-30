@@ -50,7 +50,7 @@ impl<A: App> ComboBox<A> {
     /// Draws it.
     pub fn build(self, b: &mut Build<'_, A>) -> El {
         let t = Theme::new(b.look);
-        let height = 26.0_f32.max(t.sp(17.0) + 9.0);
+        let height = 25.0_f32.max(t.sp(17.0) + 8.0);
         let popup = format!("{}-list", self.key);
         let known = self.options.contains(&self.text);
         let typed = self.on_change.clone();
@@ -64,13 +64,14 @@ impl<A: App> ComboBox<A> {
             .label(self.label.clone())
             .no_focus_ring();
         let arrow = row()
-            .w(22.0)
+            .w(18.0)
             .h_full()
             .center()
-            .radius(RADIUS_XS)
-            .hover(t.text.alpha(0.08))
+            .fill(blend(t.surface_high, t.text, 0.08))
+            .hover(blend(t.surface_high, t.text, 0.16))
             .focus_ring(1.5, -1.5, t.primary)
-            .child(chevron(t.text));
+            .child(chevron(t.text_variant));
+        let edge = blend(t.surface, Color::BLACK, 0.3);
 
         let toggle = popup.clone();
         let picked = self.on_change;
@@ -150,13 +151,15 @@ impl<A: App> ComboBox<A> {
             .w(self.width)
             .h(height)
             .items_center()
+            .padding(1.0)
             .pl(SPACE_XS)
             .radius(2.0)
-            .fill(t.surface)
-            .border(1.0, t.outline_variant)
+            .fill(t.surface_low)
+            .border(1.0, edge)
             .focus_ring_for(self.key, 1.5, -1.5, t.primary)
             .focus_ring_always()
             .child(input)
+            .child(el().w(1.0).h_full().fill(edge))
             .child(button)
     }
 }
