@@ -580,16 +580,15 @@ pub fn offline(app: &Setup) -> bool {
     app.network.look.as_ref().is_some_and(|l| !l.online)
 }
 
-/// Says so on the pages that need the network while there is none.
+/// The same words as in Ohio's patch to GNOME Initial Setup (tuna-os/ohio#511).
+const OFFLINE_TEXT: &str = "No internet connection. Online accounts, AI sign-in and automatic \
+                            location will not work until you connect. You can still finish setup.";
+
+/// Says so above every page while there is no connection. No page is held back by it.
 pub fn show_offline(app: &mut Setup) {
-    let text = match app.step() {
-        Step::Accounts => "You’re offline. Connect to a network to add accounts.",
-        Step::Assistant => "You’re offline. Connect to a network to sign in to an assistant.",
-        _ => "",
-    };
-    let shown = !text.is_empty() && offline(app);
+    let shown = offline(app);
     if shown {
-        app.ui.set(OFFLINE, "title", tr(text));
+        app.ui.set(OFFLINE, "title", tr(OFFLINE_TEXT));
     }
     app.ui.set(OFFLINE, "revealed", shown);
 }
@@ -1414,22 +1413,15 @@ mod tests {
     }
 
     #[test]
-    fn the_offline_notice_shows_where_the_network_is_needed() {
-        for step in [Step::Accounts, Step::Assistant, Step::Privacy] {
+    fn the_offline_notice_shows_on_every_page_until_connected() {
+        for step in [Step::Accounts, Step::Assistant, Step::Privacy, Step::Done] {
             let mut t = start(step);
             assert!(!t.app().ui.bool(OFFLINE, "revealed"));
             let fake = Arc::new(with(look(30, None, vec![])));
             install(&mut t, &fake);
             assert!(offline(t.app()));
-            assert_eq!(
-                t.app().ui.bool(OFFLINE, "revealed"),
-                step != Step::Privacy,
-                "{}",
-                step.id()
-            );
-            if step == Step::Accounts {
-                assert!(t.reads("You’re offline. Connect to a network to add accounts."));
-            }
+            assert!(t.app().ui.bool(OFFLINE, "revealed"), "{}", step.id());
+            assert!(t.reads(OFFLINE_TEXT));
             now(&mut t, &fake, look(ACTIVATED, Some("Home"), vec![]));
             assert!(!t.app().ui.bool(OFFLINE, "revealed"));
         }
