@@ -12,7 +12,9 @@ mod battery;
 mod bluetooth;
 mod bus;
 mod color;
+mod disk;
 mod displays;
+mod encryption;
 mod hardware;
 mod input;
 mod insta360;
@@ -82,6 +84,7 @@ pub struct Tuna {
     webcam: webcam::State,
     wellbeing: wellbeing::State,
     color: color::State,
+    encryption: encryption::State,
     /// The open list to pick from, over any other dialog.
     picker: Option<picker::Picker>,
     /// What to delete, once it is confirmed.
@@ -131,6 +134,7 @@ impl Tuna {
             webcam: webcam::State::default(),
             wellbeing: wellbeing::State::default(),
             color: color::State::default(),
+            encryption: encryption::State::default(),
             picker: None,
             clearing: None,
             window: None,
@@ -204,6 +208,7 @@ impl Tuna {
                 self.bus.follow(&[HOSTNAME]);
                 remote::enter(self);
             }
+            "encryption" => encryption::enter(self),
             "tablet" => {
                 self.bus.follow(&[DISPLAYS]);
                 tablet::enter(self);
@@ -261,6 +266,7 @@ impl Tuna {
         sound::leave(self);
         read_aloud::leave(self);
         webcam::leave(self);
+        encryption::leave(self);
     }
 
     /// Changes a setting, and says so if it couldn't.
@@ -448,6 +454,7 @@ impl App for Tuna {
             .dialog(sound::dialog(self))
             .dialog(typing::dialog(self))
             .dialog(access::dialog(self))
+            .dialog(encryption::dialog(self))
             .dialog(picker::dialog(self))
             .dialog(self.window())
             .alert(
@@ -500,6 +507,10 @@ impl App for Tuna {
 }
 
 fn main() {
+    // Run as the administrator, through polkit: no window, and nothing but the one request.
+    if std::env::args().nth(1).as_deref() == Some(disk::HELPER) {
+        return disk::serve();
+    }
     if std::env::args().nth(1).as_deref() == Some(webcam::WATCH) {
         return webcam::watch();
     }

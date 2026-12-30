@@ -75,7 +75,7 @@ pub const WORDS: &[(&str, &str, &str)] = &[
     (
         "privacy",
         "Control access to your data and hardware, device security",
-        "privacy;screen;lock;private;usage;recent;history;files;temporary;tmp;trash;purge;retain;diagnostics;crash;location;gps;camera;photos;video;webcam;recording;security;firmware;thunderbolt",
+        "privacy;screen;lock;private;usage;recent;history;files;temporary;tmp;trash;purge;retain;diagnostics;crash;location;gps;camera;photos;video;webcam;recording;security;firmware;thunderbolt;encryption;disk;passphrase;password;tpm;pin;luks;recovery;secure boot",
     ),
     (
         "search",
