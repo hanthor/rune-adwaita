@@ -27,6 +27,11 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     page.group(
         group("System")
             .row(part("screen-lock", "screen-lock", "Automatic screen lock"))
+            .row(
+                open("encryption")
+                    .icon("channel-secure-symbolic")
+                    .subtitle("Unlocking the disk, recovery key and Secure Boot"),
+            )
             .row(part(
                 "location",
                 "location-access",
