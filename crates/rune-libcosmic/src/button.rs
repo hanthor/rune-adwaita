@@ -25,6 +25,8 @@ pub struct Button<A> {
     key: String,
     label: String,
     kind: ButtonKind,
+    icon: Option<String>,
+    autofocus: bool,
     on_press: Option<Action<A>>,
 }
 
@@ -35,6 +37,8 @@ impl<A: App> Button<A> {
             key,
             label,
             kind,
+            icon: None,
+            autofocus: false,
             on_press: None,
         }
     }
@@ -62,6 +66,18 @@ impl<A: App> Button<A> {
     /// Accent text at the size of its label, for a web page.
     pub fn link(key: impl Into<String>, label: impl Into<String>) -> Self {
         Self::new(key, label, ButtonKind::Link)
+    }
+
+    /// A symbolic icon before the label (`leading_icon`).
+    pub fn icon(mut self, name: impl Into<String>) -> Self {
+        self.icon = Some(name.into());
+        self
+    }
+
+    /// Has the focus when its page or dialog opens.
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
     }
 
     /// Runs `f` when it is pressed.
@@ -93,7 +109,8 @@ impl<A: App> Button<A> {
         let label = text(self.label.clone()).font(s.label()).truncate();
         // The disabled colours: half of each.
         let half = |c: Color| c.alpha(c.a * 0.5);
-        let label = label.color(if live { fg } else { half(fg) });
+        let ink = if live { fg } else { half(fg) };
+        let label = label.color(ink);
         let px = if self.kind == ButtonKind::Link {
             0.0
         } else {
@@ -101,7 +118,18 @@ impl<A: App> Button<A> {
         };
         let e = row().key(self.key).h(32.0).px(px).center().radius(16.0);
         let e = e.role("button").label(self.label).disabled(!live);
+        let e = match self.icon {
+            Some(name) => e
+                .gap(space::XXS)
+                .child(rune_desktop::icon::symbolic(&name, 16.0, ink)),
+            None => e,
+        };
         let e = e.child(label.a11y_hidden());
+        let e = if self.autofocus && live {
+            e.autofocus()
+        } else {
+            e
+        };
         match self.on_press.filter(|_| live) {
             Some(f) => e
                 .fill(fill)

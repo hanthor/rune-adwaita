@@ -11,6 +11,7 @@ struct Form {
     choice: usize,
     asking: bool,
     done: u32,
+    card: bool,
 }
 
 impl App for Form {
@@ -22,16 +23,38 @@ impl App for Form {
             let page = question(b, "Leave?", el(), vec![leave.build(b)], dismiss);
             return window(b, header, page);
         }
+        if self.card {
+            let dismiss = |app: &mut Self, _: &mut Event<'_>| app.card = false;
+            let stay = Button::standard("stay", "Stay").on_press(dismiss);
+            let erase = Button::destructive("erase", "Erase").icon("user-trash-symbolic");
+            let erase = erase.on_press(|app: &mut Self, _| app.done += 1);
+            Dialog::new("Erase?", "It is gone then.")
+                .urgent()
+                .icon(el().size(40.0, 40.0))
+                .answers([stay.autofocus().build(b), erase.build(b)])
+                .on_close(dismiss)
+                .build(b);
+        }
         let rows = (0..20).map(|i| {
             let row = PickRow::new(format!("row-{i}"), format!("Row {i}"), self.choice == i, {
                 move |app: &mut Self, _: &mut Event<'_>| app.choice = i
             });
-            row.detail("More about it")
+            let row = row.detail("More about it");
+            match i {
+                1 => row
+                    .prefix(icon(b, "user-trash-symbolic", 24.0))
+                    .badge("Full")
+                    .enabled(false),
+                _ => row,
+            }
         });
         let list = pick_list(b, "Rows", rows.collect());
         let page = col().w_full().h_full().children([
             TextField::new("name", "Name", &self.name)
+                .search()
+                .invalid(self.name == "x")
                 .on_input(|app: &mut Self, text, _| app.name = text)
+                .on_enter(|app: &mut Self, _| app.done += 1)
                 .build(b),
             TextField::new("secret", "Secret", &self.secret)
                 .secret(true)
@@ -90,10 +113,13 @@ fn what_is_typed_reaches_the_app_and_a_secret_is_not_read() {
 fn the_keyboard_chooses_a_row() {
     let mut t = form();
     t.act(|_, ev| ev.focus("row-0"));
-    t.press(Key::Down);
+    // The second can't be chosen.
     t.press(Key::Down);
     t.press(Key::Enter);
     assert_eq!(t.app().choice, 2);
+    t.click("row-1");
+    assert_eq!(t.app().choice, 2);
+    assert!(t.reads("Full"));
     // The last one is out of view until it is scrolled to.
     t.act(|_, ev| ev.focus("row-19"));
     t.press(Key::Enter);
@@ -123,4 +149,28 @@ fn escape_answers_a_question_with_no() {
     assert!(t.app().asking && t.reads("Leave?"));
     t.press(Key::Escape);
     assert!(!t.app().asking);
+}
+
+#[test]
+fn a_dialog_has_the_focus_on_its_first_answer() {
+    let mut t = form();
+    t.act(|app, _| app.card = true);
+    assert!(t.reads("Erase?") && t.reads("It is gone then."));
+    t.press(Key::Enter);
+    assert_eq!((t.app().card, t.app().done), (false, 0));
+    t.act(|app, _| app.card = true);
+    t.press(Key::Escape);
+    assert!(!t.app().card);
+    t.act(|app, _| app.card = true);
+    t.click("erase");
+    assert_eq!(t.app().done, 1);
+}
+
+#[test]
+fn enter_in_a_field_goes_on() {
+    let mut t = form();
+    t.click("name");
+    t.type_text("x");
+    t.press(Key::Enter);
+    assert_eq!(t.app().done, 1);
 }
