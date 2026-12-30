@@ -129,7 +129,8 @@ the rows and dialogs it builds are templates in the `.blp` files. The parental c
 written here, since GNOME's is a widget of libmalcontent-ui.
 
 What is Tuna's own: the AI Assistant and Online Accounts pages, a notice when the computer is
-offline, and pages that scroll under a fixed header on small screens.
+offline, a Time Zone page that lets you go on without a location, and pages that scroll under a
+fixed header on small screens.
 
 It hasn't been run against a real AccountsService, realmd, NetworkManager, GDM, goa-daemon or
 geoclue; their D-Bus calls are checked with imitations. `libpwquality` judges passwords when it

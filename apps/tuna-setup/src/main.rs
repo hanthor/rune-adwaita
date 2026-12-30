@@ -257,7 +257,6 @@ impl Setup {
     fn complete(&self) -> bool {
         match self.step {
             Step::Network => network::complete(self),
-            Step::Timezone => timezone::complete(self),
             Step::Account => account::complete(self),
             Step::Password => password::complete(self),
             Step::ParentPassword => password::parent_complete(self),
@@ -462,7 +461,7 @@ impl App for Setup {
     }
 
     /// GNOME Initial Setup's mnemonics: Alt+N Next, Alt+S Skip and Alt+P Previous. On its network
-    /// and time zone pages Enter goes on too, once they have what they need.
+    /// and time zone pages Enter goes on too, once Next would.
     fn key(&mut self, key: &adw::rune::edit::KeyEvent, ev: &mut Event<'_>) -> bool {
         let enter_goes_on = matches!(self.step, Step::Network | Step::Timezone);
         if key.key == adw::rune::edit::Key::Enter && enter_goes_on && self.complete() {
