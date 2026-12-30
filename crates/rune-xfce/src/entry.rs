@@ -139,6 +139,8 @@ impl<A: App> Entry<A> {
             .items_center()
             .gap(6.0)
             .px(9.0)
+            // GTK rounds the middle up.
+            .pb(1.0)
             .radius(5.0)
             .fill(if enabled { s.base } else { s.insensitive_bg })
             .border(1.0, if self.invalid { s.error } else { s.borders })
@@ -155,7 +157,7 @@ impl<A: App> Entry<A> {
                 .size(16.0, 24.0)
                 .hover_fill(Color::TRANSPARENT)
                 .on_press(b.press(move |app, ev| f(app, ev)))
-                .child(icon::symbolic(name, 16.0, tint(true)))
+                .child(icon::symbolic(name, 16.0, tint(enabled)))
         };
         match self.kind {
             Kind::Text => e = e.child(field),

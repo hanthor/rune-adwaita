@@ -1,5 +1,7 @@
 //! Labels, and widgets that only show something.
 
+use std::sync::Once;
+
 use rune::{Color, El, GridTrack, col, el, row, text};
 use rune_desktop::{App, Build, icon};
 
@@ -27,7 +29,8 @@ pub fn bold<A: App>(b: &Build<'_, A>, words: impl Into<String>) -> El {
 
 /// Small text.
 pub fn small<A: App>(b: &Build<'_, A>, words: impl Into<String>) -> El {
-    label(b, words).font(Style::of(b).small())
+    let words = label(b, words).font(Style::of(b).small());
+    words.mt(1.0).mb(-1.0)
 }
 
 /// Text of a fixed width that can be selected.
@@ -47,7 +50,7 @@ pub fn error<A: App>(b: &Build<'_, A>, words: impl Into<String>) -> El {
 
 /// A warning sign and what it is about.
 pub fn warning<A: App>(b: &Build<'_, A>, words: impl Into<String>) -> El {
-    let sign = icon::symbolic("dialog-warning-symbolic", 16.0, Style::of(b).fg);
+    let sign = sign(Style::of(b).look.high_contrast, Style::of(b).fg);
     row()
         .w_full()
         .items_center()
@@ -56,16 +59,39 @@ pub fn warning<A: App>(b: &Build<'_, A>, words: impl Into<String>) -> El {
         .child(label(b, words).grow(1.0).shrink().min_w(0.0))
 }
 
+/// The orange triangle of `dialog-warning`, or the plain one where contrast is what counts.
+fn sign(plain: bool, fg: Color) -> El {
+    const SIZE: f32 = 16.0;
+    if plain {
+        return icon::symbolic("dialog-warning-symbolic", SIZE, fg);
+    }
+    static ADDED: Once = Once::new();
+    ADDED.call_once(|| icon::add([("rune-xfce-warning", WARNING)]));
+    icon::any("rune-xfce-warning", SIZE, fg)
+}
+
+const WARNING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+<path d="M8 1.5 15 14.5H1z" fill="#f57900" stroke="#ce5c00" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M8 3 13.6 13.6H2.4z" fill="#f8a24b"/>
+<path d="M7.2 6h1.6v4H7.2zM7.2 11h1.6v1.5H7.2z" fill="#2e3436"/>
+</svg>"##;
+
 /// A line around `content`, with `title` in it (`GtkFrame`).
 pub fn frame<A: App>(b: &Build<'_, A>, title: impl Into<String>, content: El) -> El {
     let title = title.into();
-    let border = Style::of(b).borders;
+    let s = Style::of(b);
+    // The line runs through the middle of the title, which hides it.
+    let line = s.body().line_height;
+    let border = col()
+        .pin(Some(0.0), Some((line / 2.0).ceil()), Some(0.0), Some(0.0))
+        .border(1.0, s.borders);
     col()
         .w_full()
         .role("group")
         .label(title.clone())
-        .child(label(b, title))
-        .child(col().w_full().border(1.0, border).child(content))
+        .child(border)
+        .child(row().child(label(b, title).fill(s.bg)))
+        .child(col().w_full().px(1.0).pt(1.0).pb(1.0).child(content))
 }
 
 /// Rows of two columns, the first as wide as its widest cell (`GtkGrid`).

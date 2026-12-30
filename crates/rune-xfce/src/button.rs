@@ -182,7 +182,8 @@ impl<A: App> Button<A> {
                 Color::TRANSPARENT
             })
             .a11y_hidden();
-        e.px(17.0).child(shine).child(words)
+        // GTK rounds the middle up.
+        e.px(17.0).pb(1.0).child(shine).child(words)
     }
 }
 

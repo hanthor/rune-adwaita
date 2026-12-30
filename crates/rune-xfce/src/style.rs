@@ -86,7 +86,9 @@ impl Style {
 
     /// Text.
     pub fn body(&self) -> TextStyle {
-        self.font(self.sp(BASE), 400.0)
+        // GTK also rounds the advance of each letter: at this size for the most part down, and
+        // up where the text is small.
+        self.font(self.sp(BASE), 400.0).tracking(-0.18)
     }
 
     /// Text in bold (`<b>`).
@@ -101,17 +103,17 @@ impl Style {
 
     /// Text under something (`<small>`).
     pub fn small(&self) -> TextStyle {
-        self.font(self.sp(BASE / 1.2), 400.0)
+        self.font(self.sp(BASE / 1.2), 400.0).tracking(0.15)
     }
 
     /// Text of a fixed width (`.monospace`).
     pub fn mono(&self) -> TextStyle {
-        self.body().mono()
+        self.body().mono().tracking(0.0)
     }
 
     /// Small text of a fixed width (`<small><tt>`).
     pub fn small_mono(&self) -> TextStyle {
-        self.small().mono()
+        self.small().mono().tracking(0.31)
     }
 
     /// `fg` where it says less (`.dim-label`).

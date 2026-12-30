@@ -15,6 +15,7 @@ fn mark(s: &Style, on: bool, round: bool, enabled: bool) -> El {
         .key("mark")
         .size(16.0, 16.0)
         .mx(4.0)
+        .mb(1.0)
         .radius(if round { 8.0 } else { 3.0 })
         .a11y_hidden();
     if !enabled {
@@ -26,7 +27,7 @@ fn mark(s: &Style, on: bool, round: bool, enabled: bool) -> El {
         };
     }
     if on {
-        let top = s.selected.mix(Color::WHITE, 0.12);
+        let top = s.selected.mix(Color::WHITE, 0.08);
         let border = c(0x3584e4, 0x1b6acb);
         let border = if s.look.accent.is_some() {
             s.selected
