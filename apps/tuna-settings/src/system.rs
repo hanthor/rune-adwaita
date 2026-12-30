@@ -25,6 +25,8 @@ pub struct State {
     pub languages: Vec<Item>,
     /// Whether people can log in with SSH, once known; none when there is no server.
     pub ssh: Option<bool>,
+    /// Whether updates are installed automatically; none when the system has no timer for it.
+    pub auto_updates: Option<bool>,
     facts: about::Facts,
     /// The version of GNOME Shell.
     shell: String,
@@ -76,6 +78,29 @@ pub fn refresh(t: &mut Tuna) {
     t.bus.background(ask, |t, said, _| {
         t.system.ssh = said.and_then(|s| ssh_state(&s))
     });
+    let mut enabled = Command::new("systemctl");
+    enabled.args(["is-enabled", AUTO_UPDATES]);
+    // As above: "disabled" comes with a failing status.
+    let ask = move || {
+        enabled
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .ok()
+    };
+    t.bus.background(ask, |t, said, _| {
+        t.system.auto_updates = said.and_then(|s| unit_state(&s))
+    });
+}
+
+/// The timer behind Automatic Updates, shipped by the system image.
+const AUTO_UPDATES: &str = "tuna-update.timer";
+
+fn unit_state(said: &str) -> Option<bool> {
+    match said.trim() {
+        "enabled" | "enabled-runtime" => Some(true),
+        "disabled" => Some(false),
+        _ => None,
+    }
 }
 
 /// What the server is called by most systems, and by Debian's.
@@ -173,6 +198,26 @@ pub fn updates_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             })
     };
     page.group(
+        PreferencesGroup::new().row(
+            SwitchRow::new("updates-automatic", "Automatic Updates")
+                .subtitle("Install app and system updates in the background. System updates take effect after a restart.")
+                .active(t.system.auto_updates == Some(true))
+                .visible(t.system.auto_updates.is_some())
+                .on_toggle(|t: &mut Tuna, on, _| {
+                    // systemctl asks for a password by itself, through the desktop.
+                    let way = if on { "enable" } else { "disable" };
+                    let mut command = Command::new("systemctl");
+                    command.args([way, "--now", AUTO_UPDATES]);
+                    run(t, command, |t, done, ev| {
+                        if done.is_none() {
+                            ev.toast("Couldn’t switch Automatic Updates");
+                        }
+                        refresh(t);
+                    });
+                }),
+        ),
+    )
+    .group(
         PreferencesGroup::new()
             .row(
                 SwitchRow::new(id(updates::ENABLED), "Show Waiting Updates")
@@ -888,6 +933,14 @@ mod tests {
         assert_eq!(to(1, 2), Some([2024, 2, 29, 8, 5]));
         assert_eq!(to(3, 20), Some([2024, 1, 31, 20, 5]));
         assert_eq!(to(1, 13), None);
+    }
+
+    #[test]
+    fn timer_states() {
+        assert_eq!(unit_state("enabled\n"), Some(true));
+        assert_eq!(unit_state("disabled\n"), Some(false));
+        assert_eq!(unit_state("masked\n"), None);
+        assert_eq!(unit_state("not-found\n"), None);
     }
 
     #[test]
