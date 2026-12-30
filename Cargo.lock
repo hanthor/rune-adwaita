@@ -1625,6 +1625,7 @@ name = "tuna-setup"
 version = "0.1.0"
 dependencies = [
  "gio",
+ "qrcode",
  "roxmltree",
  "rune-adwaita",
  "serde_json",

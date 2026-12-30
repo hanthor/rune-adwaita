@@ -23,10 +23,13 @@ mod omp;
 mod osinfo;
 mod parental;
 mod password;
+mod phone;
 mod privacy;
+mod qr;
 mod software;
 mod stamps;
 mod steps;
+mod tailscale;
 mod timezone;
 
 use std::sync::Arc;
@@ -57,6 +60,8 @@ pub struct Services {
     pub accounts: Arc<dyn accounts::Backend>,
     pub assistant: Arc<dyn assistant::Backend>,
     pub login: Arc<dyn gdm::Backend>,
+    pub tailscale: Arc<dyn tailscale::Backend>,
+    pub phone: Arc<dyn phone::Backend>,
 }
 
 impl Services {
@@ -74,6 +79,8 @@ impl Services {
             accounts: accounts::system(),
             assistant: assistant::system(),
             login: gdm::system(),
+            tailscale: tailscale::system(),
+            phone: phone::system(),
         }
     }
 
@@ -92,6 +99,8 @@ impl Services {
             accounts: accounts::fake(),
             assistant: assistant::fake(),
             login: gdm::fake(),
+            tailscale: tailscale::fake(),
+            phone: phone::fake(),
         }
     }
 }
@@ -119,6 +128,8 @@ pub struct Setup {
     pub parental: parental::State,
     pub accounts: accounts::State,
     pub assistant: assistant::State,
+    pub tailscale: tailscale::State,
+    pub phone: phone::State,
     pub done: done::State,
     finished: bool,
     config_home: std::path::PathBuf,
@@ -137,7 +148,8 @@ impl Setup {
             ui: intro::style(account::style(gis::load()))
                 .painter("CcTimezoneMap", timezone::paint_map)
                 .painter("GisBubbleWidget", timezone::paint_bubble)
-                .painter("GtkLevelBar", password::paint_strength),
+                .painter("GtkLevelBar", password::paint_strength)
+                .painter("QrCode", qr::paint),
             settings,
             services,
             handle,
@@ -157,6 +169,8 @@ impl Setup {
             parental: Default::default(),
             accounts: Default::default(),
             assistant: Default::default(),
+            tailscale: Default::default(),
+            phone: Default::default(),
             done: Default::default(),
             finished: false,
             config_home: stamps::config_home(),
@@ -235,6 +249,8 @@ impl Setup {
             Step::Network => network::shows(self),
             Step::Software => software::shows(self),
             Step::Password => !account::enterprise(self),
+            Step::Tailscale => tailscale::shows(self),
+            Step::Phone => phone::shows(self),
             Step::ParentalControls | Step::ParentPassword => account::parental(self),
             _ => true,
         }
@@ -262,16 +278,26 @@ impl Setup {
             Step::ParentPassword => password::parent_complete(self),
             Step::Accounts => accounts::complete(self),
             Step::Assistant => assistant::complete(self),
+            Step::Tailscale => tailscale::complete(self),
+            Step::Phone => phone::complete(self),
             _ => true,
         }
     }
 
     /// Whether the page offers Skip while it isn't complete.
     fn skippable(&self) -> bool {
-        matches!(self.step, Step::Network | Step::Accounts | Step::Assistant)
+        matches!(
+            self.step,
+            Step::Network | Step::Accounts | Step::Tailscale | Step::Phone | Step::Assistant
+        )
     }
 
     fn go(&mut self, step: Step, ev: &mut Event<'_>) {
+        match self.step {
+            Step::Tailscale => tailscale::stop(self),
+            Step::Phone => phone::stop(self),
+            _ => {}
+        }
         self.step = step;
         self.show_step();
         self.enter(ev);
@@ -309,6 +335,12 @@ impl Setup {
         self.ui
             .set("setup_forward", "sensitive", complete && !applying);
         network::show_offline(self);
+        // Both pages say what a missing connection means for them.
+        match self.step {
+            Step::Tailscale => tailscale::sync(self),
+            Step::Phone => phone::sync(self),
+            _ => {}
+        }
     }
 
     fn enter(&mut self, ev: &mut Event<'_>) {
@@ -326,6 +358,8 @@ impl Setup {
             Step::ParentPassword => password::enter(self, ev, true),
             Step::Accounts => accounts::enter(self, ev),
             Step::Assistant => assistant::enter(self, ev),
+            Step::Tailscale => tailscale::enter(self, ev),
+            Step::Phone => phone::enter(self, ev),
             Step::Done => done::enter(self, ev),
         }
     }
@@ -441,6 +475,8 @@ impl UiApp for Setup {
                     Step::ParentalControls => parental::signal(self, signal, ev),
                     Step::Accounts => accounts::signal(self, signal, ev),
                     Step::Assistant => assistant::signal(self, signal, ev),
+                    Step::Tailscale => tailscale::signal(self, signal, ev),
+                    Step::Phone => phone::signal(self, signal, ev),
                     Step::Done => done::signal(self, signal, ev),
                 };
                 if handled {
@@ -567,7 +603,7 @@ mod tests {
     pub fn start(step: Step) -> Tester<Setup> {
         use Step::*;
         let pages = vec![
-            Welcome, Keyboard, Privacy, Timezone, Accounts, Assistant, Done,
+            Welcome, Keyboard, Privacy, Timezone, Accounts, Tailscale, Phone, Assistant, Done,
         ];
         start_with(Mode::ExistingUser, pages, step)
     }

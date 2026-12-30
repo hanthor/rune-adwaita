@@ -2,7 +2,7 @@ use adw::ui::Ui;
 
 use crate::i18n;
 
-const FILES: [&str; 26] = [
+const FILES: [&str; 28] = [
     include_str!("../data/ui/tuna-setup.blp"),
     include_str!("../data/ui/shims.blp"),
     include_str!("../data/ui/network.blp"),
@@ -29,6 +29,8 @@ const FILES: [&str; 26] = [
     include_str!("../data/ui/gis-ai-assistant-page.ui"),
     include_str!("../data/ui/gis-summary-page.ui"),
     include_str!("../data/ui/offline.blp"),
+    include_str!("../data/ui/tailscale.blp"),
+    include_str!("../data/ui/phone.blp"),
 ];
 
 pub fn load() -> Ui {
@@ -63,7 +65,8 @@ mod tests {
     fn every_class_is_drawn() {
         let ui = super::load()
             .painter("CcTimezoneMap", |_| adw::rune::el())
-            .painter("GisBubbleWidget", |_| adw::rune::el());
+            .painter("GisBubbleWidget", |_| adw::rune::el())
+            .painter("QrCode", |_| adw::rune::el());
         assert!(ui.unsupported().is_empty(), "{:?}", ui.unsupported());
     }
 

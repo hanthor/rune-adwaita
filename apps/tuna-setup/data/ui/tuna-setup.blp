@@ -126,6 +126,16 @@ Adw.ApplicationWindow window {
         }
 
         StackPage {
+          name: "tailscale";
+          child: $TailscalePage tailscale {};
+        }
+
+        StackPage {
+          name: "phone";
+          child: $PhonePage phone {};
+        }
+
+        StackPage {
           name: "assistant";
           child: $GisAiAssistantPage assistant {};
         }

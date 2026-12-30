@@ -1,0 +1,59 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $PhoneRow: Adw.ActionRow {
+  activatable: true;
+
+  [prefix]
+  Gtk.Image icon {
+    icon-name: "phone-symbolic";
+  }
+
+  [suffix]
+  Gtk.Image {
+    icon-name: "go-next-symbolic";
+  }
+}
+
+template $PhonePage: $GisPage {
+  Adw.PreferencesPage {
+    Adw.PreferencesGroup phone_header_group {
+      $GisPageHeader header {
+        margin-top: 24;
+        title: _("Your Phone");
+        subtitle: _("Pair your phone to see its notifications and battery here, send files and share the clipboard. This is optional.");
+        icon-name: "phone-symbolic";
+      }
+    }
+
+    Adw.PreferencesGroup phone_app_group {
+      title: _("1. Get KDE Connect on Your Phone");
+      description: _("Scan to download it, then connect the phone to the same network as this computer.");
+
+      $QrCode phone_code {}
+    }
+
+    Adw.PreferencesGroup phone_devices {
+      title: _("2. Choose Your Phone");
+      description: _("Pairing opens in Valent, which shows a key to compare with the one on your phone.");
+    }
+
+    Adw.PreferencesGroup phone_status_group {
+      Gtk.Box {
+        orientation: vertical;
+        spacing: 12;
+
+        Adw.Spinner phone_spinner {
+          visible: false;
+          height-request: 24;
+        }
+
+        Gtk.Label phone_status {
+          visible: false;
+          wrap: true;
+          justify: center;
+        }
+      }
+    }
+  }
+}
