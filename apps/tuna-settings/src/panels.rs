@@ -6,8 +6,8 @@ use crate::art::Illustration;
 use crate::keys::*;
 use crate::{
     Tuna, access, appearance, apps, battery, bluetooth, color, displays, hardware, mouse, network,
-    online, printers, privacy, proxy, remote, sharing, system, tablet, tuna, typing, users,
-    wellbeing, wwan,
+    online, printers, privacy, proxy, read_aloud, remote, sharing, system, tablet, tuna, typing,
+    users, wellbeing, wwan,
 };
 
 /// One panel, or a page inside one.
@@ -296,6 +296,7 @@ pub const SECTIONS: &[&[Panel]] = &[
             access::pointing,
         ),
         sub("accessibility", "zoom", "Zoom", access::zoom),
+        sub("seeing", "read-aloud", "Read Aloud", read_aloud::page),
         sub("seeing", "cursor-size", "Cursor Size", access::cursor_size),
         page(
             "privacy",
@@ -376,6 +377,7 @@ pub const TUNA: &[&str] = &[
     "blur-popups",
     "blur-apps",
     "extensions",
+    "read-aloud",
     "clipboard",
     "app-access",
     "updates",
