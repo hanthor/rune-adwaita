@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use rune::{Color, El, row, text};
-use rune_desktop::{Action, App, Build, Event};
+use rune_desktop::{Action, App, Build, Event, icon};
 
 use crate::theme::*;
 
@@ -21,6 +21,8 @@ pub enum ButtonKind {
 pub struct Button<A> {
     key: String,
     label: String,
+    icon: Option<String>,
+    expanded: Option<bool>,
     kind: ButtonKind,
     tall: bool,
     enabled: bool,
@@ -34,6 +36,8 @@ impl<A: App> Button<A> {
         Self {
             key: key.into(),
             label: label.into(),
+            icon: None,
+            expanded: None,
             kind: ButtonKind::Filled,
             tall: false,
             enabled: true,
@@ -51,6 +55,23 @@ impl<A: App> Button<A> {
     /// [`ButtonKind::Tonal`].
     pub fn tonal(self) -> Self {
         self.kind(ButtonKind::Tonal)
+    }
+
+    /// Puts the symbolic icon `name` before the words.
+    pub fn icon(mut self, name: impl Into<String>) -> Self {
+        self.icon = Some(name.into());
+        self
+    }
+
+    /// Says that it shows and hides more below it, and whether that is `open`.
+    pub fn expands(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
+        let arrow = if open {
+            "pan-down-symbolic"
+        } else {
+            "pan-end-symbolic"
+        };
+        self.icon(arrow)
     }
 
     /// Large, for the one action of a page.
@@ -89,7 +110,7 @@ impl<A: App> Button<A> {
         let (fill, content) = match kind {
             _ if !enabled => (t.disabled_fill(), t.disabled_text()),
             ButtonKind::Filled => (t.primary, t.on_primary),
-            ButtonKind::Tonal => (t.surface_high, t.text),
+            ButtonKind::Tonal => (t.secondary_container, t.on_secondary_container),
             ButtonKind::Destructive => (t.error, t.on_error),
         };
         let height = if self.tall { BUTTON_M } else { BUTTON_S };
@@ -109,14 +130,21 @@ impl<A: App> Button<A> {
             .fill(fill)
             .role("button")
             .label(self.label)
-            .child(
-                text(shown)
-                    .font(t.label())
-                    .color(content)
-                    .nowrap()
-                    .truncate()
-                    .a11y_hidden(),
-            );
+            .gap(SPACE_S);
+        if let Some(name) = self.icon {
+            e = e.child(icon::symbolic(&name, t.sp(16.0), content));
+        }
+        e = e.child(
+            text(shown)
+                .font(t.label())
+                .color(content)
+                .nowrap()
+                .truncate()
+                .a11y_hidden(),
+        );
+        if let Some(open) = self.expanded {
+            e = e.expanded(open);
+        }
         if let Some(on) = self.pressed {
             e = e.role("checkbox").checked(on);
         }

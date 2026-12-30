@@ -16,6 +16,9 @@ struct Form {
     name: String,
     zone: String,
     asking: bool,
+    place: String,
+    entered: u32,
+    shown: bool,
 }
 
 impl App for Form {
@@ -44,6 +47,18 @@ impl App for Form {
         let zone = ComboBox::new("zone", "Zone", &self.zone, zones)
             .on_change(|s: &mut Self, text, _| s.zone = text)
             .build(b);
+        let places = ["one", "two", "three"].map(|id| ListItem::new(id, id).enabled(id != "two"));
+        let places = places
+            .into_iter()
+            .fold(RadioList::new("place", "Place"), RadioList::item)
+            .current(Some(&self.place))
+            .on_select(|s: &mut Self, id, _| s.place = id)
+            .build(b);
+        let secret = TextField::new("secret", "Secret", "")
+            .labelled()
+            .password(self.shown, "Show", |s: &mut Self, _| s.shown = true)
+            .on_enter(|s: &mut Self, _| s.entered += 10)
+            .build(b);
         if self.asking {
             let close = Button::new("close", "Close")
                 .on_press(|s: &mut Self, _| s.asking = false)
@@ -53,12 +68,15 @@ impl App for Form {
                 .build(b, [close.autofocus()]);
         }
         let parts = [go.build(b), off.build(b), agree.build(b), items, name, zone];
-        page(b).child(col().children(parts)).child(text("end"))
+        let more = [places, secret];
+        page(b)
+            .child(col().children(parts).children(more))
+            .child(text("end"))
     }
 }
 
 fn form() -> Tester<Form> {
-    Tester::new(Form::default(), (600.0, 700.0))
+    Tester::new(Form::default(), (600.0, 900.0))
 }
 
 #[test]
@@ -142,4 +160,24 @@ fn an_overlay_takes_the_window_until_escape() {
     form.act(|app, _| app.asking = true);
     form.press(Key::Enter);
     assert!(!form.app().asking, "the safe button has the focus");
+}
+
+#[test]
+fn arrows_pick_in_a_radio_list() {
+    let mut form = form();
+    form.click("place-one");
+    form.press(Key::Down);
+    assert_eq!(form.app().place, "three", "what can't be used is skipped");
+    form.press(Key::Home);
+    assert_eq!(form.app().place, "one");
+}
+
+#[test]
+fn a_password_can_be_shown_and_entered() {
+    let mut form = form();
+    form.click("secret-show");
+    assert!(form.app().shown);
+    form.click("secret");
+    form.press(Key::Enter);
+    assert_eq!(form.app().entered, 10);
 }
