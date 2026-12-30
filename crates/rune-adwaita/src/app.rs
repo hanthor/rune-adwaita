@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use rune::edit::KeyEvent;
-use rune::{AppHandle, AppSpec, Cx, El, TextEdit, Titlebar, Tx};
+use rune::{AppHandle, AppSpec, CloseResponse, Cx, El, TextEdit, Titlebar, Tx};
 
 use crate::style::{HEADER_HEIGHT, Preferences, Style};
 use crate::window::Window;
@@ -31,6 +31,13 @@ pub trait App: Sized + 'static {
     /// Runs at the start of a frame, for housekeeping. True redraws.
     fn poll(&mut self) -> bool {
         false
+    }
+
+    /// Whether the window may close when the desktop or its close button asks for it. An app
+    /// that says no can ask the user first and call [`Event::close`] afterwards, which doesn't
+    /// come here.
+    fn may_close(&mut self, _ev: &mut Event<'_>) -> bool {
+        true
     }
 
     /// Runs as the window closes.
@@ -228,6 +235,19 @@ impl<A: App> Shell<A> {
         self.event(tx, f);
     }
 
+    fn may_close(&mut self, tx: &mut Tx) -> bool {
+        let mut may = true;
+        self.event(tx, |app, ev| may = app.may_close(ev));
+        may
+    }
+
+    /// What the close button in the header does.
+    pub(crate) fn ask_to_close(&mut self, tx: &mut Tx) {
+        if self.may_close(tx) {
+            tx.close_window();
+        }
+    }
+
     /// The Rune view of the app.
     pub fn view(&self, cx: &mut Cx<Self>) -> El {
         let style = Style::new(self.app.preferences(Preferences::system(cx)));
@@ -402,6 +422,10 @@ impl<A: App> Application<A> {
         let app = rune::App::new(spec)
             .app_id(self.id)
             .titlebar(Titlebar::new(HEADER_HEIGHT).controls(false).own_frame(true))
+            .on_close_request(|s, tx| match s.may_close(tx) {
+                true => CloseResponse::Close,
+                false => CloseResponse::Defer,
+            })
             .on_close(|s, _| s.app.closing());
         let handle = Handle(app.handle());
         app.init(move || Shell::new(init(handle))).run();

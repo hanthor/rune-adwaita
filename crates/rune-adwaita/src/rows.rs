@@ -198,6 +198,8 @@ pub struct ActionRow<A> {
     error: bool,
     below: Option<Box<dyn Widget<A>>>,
     on_activated: Option<Action<A>>,
+    /// What pressing it sets: the role of that and whether it is on.
+    sets: Option<(&'static str, bool)>,
 }
 common!(ActionRow);
 
@@ -212,7 +214,15 @@ impl<A: App> ActionRow<A> {
             error: false,
             below: None,
             on_activated: None,
+            sets: None,
         }
+    }
+
+    /// Tells a screen reader that the row is a check box, or one of several to pick from,
+    /// and whether it is on. The box in the row should then be hidden from it.
+    pub(crate) fn sets(mut self, radio: bool, on: bool) -> Self {
+        self.sets = Some((if radio { "radio" } else { "checkbox" }, on));
+        self
     }
 
     /// Shows the subtitle as the value of what the title names (`.property`).
@@ -357,10 +367,12 @@ impl<A: App> Row<A> for ActionRow<A> {
         if let Some(below) = self.below {
             e = col().w_full().child(e).child(below.build(b));
         }
+        let (role, e) = match self.sets {
+            Some((role, on)) => (role, e.checked(on)),
+            None => ("button", e),
+        };
         match self.on_activated {
-            Some(f) => self
-                .base
-                .pressable(e, "button", b, move |app, ev| f(app, ev)),
+            Some(f) => self.base.pressable(e, role, b, move |app, ev| f(app, ev)),
             None => self.base.named(e.role("group")),
         }
     }

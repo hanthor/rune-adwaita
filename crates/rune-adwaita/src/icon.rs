@@ -231,6 +231,32 @@ pub(crate) fn picture(name: &str, size: f32, color: Color) -> El {
     fitted(colorful_pixels(name, PICTURE_PIXELS), name, size, color)
 }
 
+/// The picture called `name` in the size its SVG asks for, no wider than `most`. `None` when
+/// the app has no such picture or it says no size.
+pub(crate) fn natural_picture(name: &str, most: f32) -> Option<El> {
+    let svg = colorful_svg(name, &data_dirs())?;
+    let (width, height) = svg_size(&String::from_utf8_lossy(&svg))?;
+    let scale = (most / width).min(1.0);
+    let pixels = colorful_pixels(name, PICTURE_PIXELS)?;
+    let picture = el().size(width * scale, height * scale);
+    Some(picture.pixels_fit(&pixels, SurfaceFit::Fit).a11y_hidden())
+}
+
+/// The `width` and `height` of an SVG, when both are in pixels.
+fn svg_size(svg: &str) -> Option<(f32, f32)> {
+    let root = svg.split_once("<svg")?.1.split('>').next()?;
+    let number = |name: &str| {
+        let value = root
+            .split_once(&format!(" {name}=\""))?
+            .1
+            .split('"')
+            .next()?;
+        let value: f32 = value.trim_end_matches("px").parse().ok()?;
+        (value > 0.0).then_some(value)
+    };
+    Some((number("width")?, number("height")?))
+}
+
 fn fitted(pixels: Option<Pixels>, name: &str, size: f32, color: Color) -> El {
     match pixels {
         Some(pixels) => el()
@@ -437,6 +463,17 @@ fn find(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_says_its_size() {
+        let svg = r#"<?xml version="1.0"?><svg xmlns="x" width="450" height="260px" fill="none">"#;
+        assert_eq!(svg_size(svg), Some((450.0, 260.0)));
+        assert_eq!(svg_size(r#"<svg width="100%" height="2">"#), None);
+        assert_eq!(
+            svg_size(r#"<svg viewBox="0 0 1 1" stroke-width="3">"#),
+            None
+        );
+    }
 
     #[test]
     fn full_colour_icons_are_found_where_gtk_looks() {

@@ -186,8 +186,12 @@ type Translator = Rc<dyn Fn(&str) -> Option<String>>;
 /// How wide GTK takes a letter to be for `max-width-chars`, of the size of the font.
 const CHAR_WIDTH: f32 = 0.6;
 
+/// The property that has what `accessibility { label: … }` says in a file. An app can set it too.
+const ACCESSIBLE_LABEL: &str = "accessible-label";
+
 /// The properties whose text in a file is shown to people, and so is translated.
-const TRANSLATED: [&str; 7] = [
+const TRANSLATED: [&str; 8] = [
+    ACCESSIBLE_LABEL,
     "button-label",
     "description",
     "label",
@@ -752,6 +756,10 @@ impl TreeBuilder {
                 n.slots.remove(name);
                 n.props.insert(name.clone(), (value.clone(), scope));
             }
+        }
+        for (_, label) in o.accessibility.iter().filter(|(name, _)| name == "label") {
+            let props = &mut self.tree.nodes[node].props;
+            props.insert(ACCESSIBLE_LABEL.into(), (label.clone(), scope));
         }
         for c in &o.children {
             let child = self.object(&c.object, scope, Some(node));
@@ -1396,7 +1404,13 @@ impl Painting {
     /// A widget that fills the space it is given.
     fn fill<A: UiApp>(&self, n: NodeId, b: &mut Build<'_, A>) -> El {
         let e = self.draw(n, b);
-        self.margins(n, e).w_full().grow(1.0).shrink().min_h(0.0)
+        let e = self.margins(n, e).w_full();
+        let around = col().w_full().grow(1.0).shrink().min_h(0.0);
+        match self.string(n, "valign").as_str() {
+            "center" => around.justify_center().child(e.shrink()),
+            "end" => around.justify_end().child(e.shrink()),
+            _ => e.grow(1.0).shrink().min_h(0.0),
+        }
     }
 
     fn margins(&self, n: NodeId, e: El) -> El {
@@ -1605,6 +1619,11 @@ impl Painting {
                 let from_file = std::path::Path::new(&file);
                 if let Some(picture) = crate::widgets::file_picture(from_file, size) {
                     picture
+                } else if let Some(picture) = (class == "GtkPicture" && asked <= 0.0)
+                    .then(|| crate::icon::natural_picture(&name, b.pane))
+                    .flatten()
+                {
+                    picture
                 } else if class == "GtkPicture" {
                     crate::icon::picture(&name, size, self.color(n, &s))
                 } else {
@@ -1633,7 +1652,7 @@ impl Painting {
             }
             "GtkProgressBar" => {
                 let bar = Box::new(ProgressBar::new(self.num(n, "fraction", 0.0)));
-                Widget::<A>::build(bar, b)
+                Widget::<A>::build(bar, b).label(self.name(n))
             }
             "GtkLevelBar" => {
                 let (low, high) = (self.num(n, "min-value", 0.0), self.num(n, "max-value", 1.0));
@@ -1902,6 +1921,14 @@ impl Painting {
                             .justify_center()
                             .child(self.child(c, Flow::Down, b)),
                     ),
+                    Some(c)
+                        if self.node(c).base() == "AdwClamp"
+                            && self
+                                .inner(c)
+                                .is_some_and(|c| self.string(c, "valign") == "center") =>
+                    {
+                        scroll.child(self.child(c, Flow::Down, b).grow(1.0))
+                    }
                     Some(c) => scroll.child(self.child(c, Flow::Down, b)),
                     None => scroll,
                 }
@@ -2049,7 +2076,7 @@ impl Painting {
 
     /// The accessible name of a control that has no text of its own.
     fn name(&self, n: NodeId) -> String {
-        let own = [self.string(n, "tooltip-text"), self.string(n, "label")];
+        let own = [ACCESSIBLE_LABEL, "tooltip-text", "label"].map(|p| self.string(n, p));
         if let Some(own) = own.into_iter().find(|s| !s.is_empty()) {
             return own;
         }
@@ -2078,6 +2105,26 @@ impl Painting {
         } else {
             s.fg
         }
+    }
+
+    /// Whether a widget is as wide as the window lets it be, and not as it would like to be.
+    fn stretched(&self, n: NodeId) -> bool {
+        let mut at = Some(n);
+        while let Some(n) = at {
+            if !matches!(self.string(n, "halign").as_str(), "" | "fill") {
+                return false;
+            }
+            at = self.node(n).parent;
+            let Some(parent) = at.map(|p| self.node(p)) else {
+                break;
+            };
+            let across = parent.base() == "GtkBox"
+                && self.string(at.unwrap_or(n), "orientation") != "vertical";
+            if across && !self.expands(n, "hexpand") {
+                return false;
+            }
+        }
+        true
     }
 
     fn label(&self, n: NodeId, s: &Style) -> El {
@@ -2110,6 +2157,17 @@ impl Painting {
         let em = font.size;
         let color = if small { s.dimmed() } else { self.color(n, s) };
         let e = text(self.text(n, shown)).font(font).color(color);
+        let title = [
+            LabelStyle::Title1,
+            LabelStyle::Title2,
+            LabelStyle::Title3,
+            LabelStyle::Title4,
+        ];
+        let e = if title.contains(&style) {
+            e.role("heading")
+        } else {
+            e
+        };
         let x = self.num(n, "xalign", 0.5);
         let e = e.align(if x < 0.25 {
             Align::Start
@@ -2121,7 +2179,7 @@ impl Painting {
         let e = e.align_y(Align::Center);
         let limit = self.num(n, "max-width-chars", -1.0) as f32;
         let e = if self.flag(n, "wrap", false) {
-            if limit > 0.0 {
+            if limit > 0.0 && !self.stretched(n) {
                 e.wrap().max_w(limit * em * CHAR_WIDTH)
             } else {
                 e.wrap()
@@ -3169,7 +3227,17 @@ struct UiChild {
 
 impl<A: UiApp> Widget<A> for UiChild {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
-        self.paint.child(self.node, Flow::Across, b)
+        let e = self.paint.child(self.node, Flow::Across, b);
+        // A row that sets a check button stands for it: one stop with a name and a state, not
+        // two.
+        let row = self.paint.node(self.node).parent;
+        let target = row.and_then(|row| self.paint.slot(row, "activatable-widget"));
+        let check = self.paint.node(self.node).base() == "GtkCheckButton";
+        if check && target == Some(self.node) {
+            e.focusable(false).a11y_hidden()
+        } else {
+            e
+        }
     }
 }
 
@@ -3335,6 +3403,10 @@ impl<A: UiApp> Row<A> for UiRow {
                     }
                 }
                 let target = p.slot(n, "activatable-widget");
+                if let Some(check) = target.filter(|t| p.node(*t).base() == "GtkCheckButton") {
+                    let radio = p.group(check).len() > 1;
+                    row = row.sets(radio, p.flag(check, "active", false));
+                }
                 let action = !p.string(n, "action-name").is_empty();
                 let listens = p.node(n).signals.iter().any(|s| s.name == "activated");
                 let named = p.flag(n, "activatable", false);
@@ -3792,6 +3864,31 @@ mod tests {
         assert!(ui.unsupported().is_empty(), "{:?}", ui.unsupported());
         let heard = Vec::new();
         crate::testing::Tester::new(Panel { ui, heard }, (400.0, 600.0))
+    }
+
+    #[test]
+    fn a_screen_reader_gets_names_roles_and_states() {
+        let mut t = panel(
+            r#"Box {
+                orientation: vertical;
+                Label { label: "Pick one"; styles ["title-1"] }
+                ProgressBar { accessibility { label: "Copying"; } }
+                ListBox {
+                  Adw.ActionRow a { title: "A"; activatable-widget: ca; [prefix] CheckButton ca { active: true; } }
+                  Adw.ActionRow b { title: "B"; activatable-widget: cb; [prefix] CheckButton cb { group: ca; } }
+                }
+              }"#,
+        );
+        let rt = t.runtime();
+        for (role, name) in [
+            ("heading", "Pick one"),
+            ("progressbar", "Copying"),
+            ("radio", "A"),
+            ("radio", "B"),
+        ] {
+            assert!(rt.find_by_role(role, name).is_ok(), "{role} {name}");
+        }
+        assert!(rt.find_by_role("button", "A").is_err());
     }
 
     #[test]
