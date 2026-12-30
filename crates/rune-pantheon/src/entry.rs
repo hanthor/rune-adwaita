@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use rune::{El, el, row};
+use rune::{CaretStyle, El, el, row};
 
 use crate::icon::symbolic;
 use crate::style::{CONTROL_RADIUS, Style};
@@ -117,6 +117,8 @@ impl<A: App> Entry<A> {
             Some(false) => format!("{}-shown", self.key),
             _ => self.key,
         };
+        // An icon makes it a point higher. GTK then rounds the place of the text down, and Rune up.
+        let high = self.search || self.end.is_some();
         let mut field = b
             .field(&key, &self.value, font, move |app, text, ev| {
                 on_change(app, text, ev);
@@ -127,7 +129,12 @@ impl<A: App> Entry<A> {
             .disabled(!self.enabled)
             .grow(1.0)
             .shrink()
-            .min_w(0.0);
+            .min_w(0.0)
+            .caret_style(CaretStyle {
+                width: 1.0,
+                ..CaretStyle::default()
+            })
+            .offset(0.0, if high { -1.0 } else { 0.0 });
         if self.secret == Some(true) {
             field = field.secure();
         }
@@ -161,7 +168,9 @@ impl<A: App> Entry<A> {
                     .help(end.label)
                     .focusable(true)
                     .on_press(b.press(move |app, ev| on_press(app, ev)))
-                    .child(symbolic(end.icon, 16.0, s.tint(0.7))),
+                    .child(symbolic(end.icon, 16.0, s.tint(0.7)))
+                    .opacity(if self.enabled { 1.0 } else { 0.5 })
+                    .disabled(!self.enabled),
             );
         }
         // The border and the ring around it, which GTK shows for the pointer too.

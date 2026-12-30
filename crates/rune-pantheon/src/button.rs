@@ -153,7 +153,8 @@ impl<A: App> Button<A> {
         e = match &self.icon {
             Some(icon) => {
                 let e = e.px(4.0).py(4.0).help(self.label.clone());
-                e.child(symbolic(icon, 16.0, paint.fg))
+                let faded = if self.enabled { 1.0 } else { 0.5 };
+                e.child(symbolic(icon, 16.0, paint.fg).opacity(faded))
             }
             None => {
                 let label = text(self.label.clone()).font(s.button()).color(paint.fg);

@@ -41,15 +41,14 @@ impl Placeholder {
         if let Some(description) = self.description {
             let description = text(description).font(s.description()).color(s.dim());
             // GTK counts a line's length in average letters.
-            let most = 45.0 * 10.0 * s.look.text_scale;
+            let most = 45.5 * 10.0 * s.look.text_scale;
             words = words.child(description.wrap().max_w(most));
         }
-        let mut e = row().px(24.0).py(24.0).gap(12.0);
-        e = e.px(12.0).py(12.0).items_start();
-        if let Some(name) = self.icon {
-            e = e.child(icon::status(name, 32.0, &s));
+        let e = row().px(12.0).py(12.0).gap(12.0).items_start();
+        match self.icon {
+            Some(name) => e.child(icon::status(name, 32.0, &s)).child(words),
+            None => e.pl(21.0).child(words),
         }
-        e.child(words)
     }
 }
 
@@ -143,6 +142,8 @@ impl LogView {
     pub fn build<A: App>(self, b: &Build<'_, A>) -> El {
         let s = Style::new(b.look);
         let font = if self.mono { s.mono() } else { s.body() };
+        // Pango rounds the ascent of code up.
+        let lower = if self.mono { 1.0 } else { 0.0 };
         let words = text(self.text).font(font).color(s.fg).wrap_anywhere();
         let e = col()
             .key(self.key)
@@ -159,7 +160,7 @@ impl LogView {
             stick_bottom: self.follow,
         })
         .overscroll_behavior(rune::OverscrollBehavior::None)
-        .child(words.w_full().selectable(true))
+        .child(words.w_full().selectable(true).offset(0.0, lower))
     }
 }
 
@@ -191,7 +192,10 @@ impl Expander {
             0.0
         };
         let arrow = symbolic("pan-end-symbolic", 16.0, s.fg).rotate(turn);
-        let label = text(self.label.clone()).font(s.body()).color(s.fg);
+        let label = text(self.label.clone())
+            .font(s.body())
+            .color(s.fg)
+            .min_h(16.0);
         let key = self.key.clone();
         let head = row()
             .key(self.key)

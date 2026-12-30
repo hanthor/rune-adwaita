@@ -81,13 +81,15 @@ impl Label {
         let words = text(self.text).font(font).color(color).wrap();
         let words = words.selectable(self.selectable);
         match self.icon {
+            // Pango rounds the ascent of code up.
+            None if self.mono => words.w_full().offset(0.0, 1.0),
             None => words.w_full(),
             Some(name) => row()
                 .w_full()
                 .items_center()
                 .gap(6.0)
                 .child(icon::status(name, 16.0, &s))
-                .child(words.grow(1.0).shrink()),
+                .child(words.min_h(16.0).grow(1.0).shrink()),
         }
     }
 }
@@ -120,7 +122,11 @@ impl HeaderLabel {
         let s = Style::new(b.look);
         let label = text(self.label).wrap().role("heading");
         match self.title {
-            true => label.font(s.title_2()).color(s.tint(0.9)).w_full(),
+            true => label
+                .font(s.title_2())
+                .color(s.tint(0.9))
+                .w_full()
+                .offset(0.0, 1.0),
             false => col()
                 .w_full()
                 .py(6.0)

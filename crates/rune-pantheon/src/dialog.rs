@@ -129,7 +129,7 @@ impl<A: App> Dialog<A> {
     /// Puts it over the window.
     pub fn show(self, b: &mut Build<'_, A>) {
         let s = Style::new(b.look);
-        let mut actions = row().w_full().justify_end().wrap().gap(6.0);
+        let mut actions = row().w_full().justify_end().flex_wrap().gap(6.0);
         for button in self.buttons {
             actions = actions.child(button.min_width(60.0).build(b));
         }

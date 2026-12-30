@@ -1,3 +1,4 @@
+use rune::text::fonts;
 use rune::{Color, El, Tx, col, el, row, text};
 
 use crate::icon::{symbolic, use_theme};
@@ -7,9 +8,22 @@ use crate::{App, Application, Build, Shell};
 /// Starts an app with elementary's fonts and the header bar of [`window`]. `id` is a reverse-DNS
 /// name matching the app's desktop file.
 pub fn application<A: App>(id: impl Into<String>, title: impl Into<String>) -> Application<A> {
+    use_theme();
+    add_bold();
     Application::new(id, title)
         .families("Inter", "Roboto Mono, DejaVu Sans Mono, ui-monospace")
         .titlebar(HEADER_HEIGHT)
+}
+
+/// Rune comes with Inter, but not in bold. Takes that from the installed font.
+fn add_bold() {
+    let files = fonts::system_fonts::installed_family_files("Inter");
+    let bold = files
+        .iter()
+        .find(|f| f.file_stem().is_some_and(|name| name == "Inter-Bold"));
+    if let Some(font) = bold.and_then(|file| std::fs::read(file).ok()) {
+        rune::text::add_font(font);
+    }
 }
 
 /// The whole window: a header bar with `title`, then `content`, then what was put in
@@ -56,11 +70,13 @@ fn header<A: App>(b: &Build<'_, A>, s: &Style, title: &str) -> El {
     };
     let maximize = button("window-maximize", icon, label)
         .on_press(|_: &mut Shell<A>, tx: &mut Tx| tx.toggle_maximized());
+    // GTK rounds the place of a text down, and Rune up.
     let title = text(title.to_owned())
         .font(s.bold())
         .color(ink)
         .text_shadow(0.0, 1.0, 0.0, etched)
-        .truncate();
+        .truncate()
+        .offset(0.0, -1.0);
     let title = row()
         .pin(Some(38.0), Some(0.0), Some(38.0), Some(0.0))
         .center()

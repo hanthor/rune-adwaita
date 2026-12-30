@@ -169,7 +169,7 @@ impl Style {
     /// The title of a placeholder (`.title-1`).
     pub fn title_1(&self) -> TextStyle {
         self.type_(32.0, 700.0, 39.0)
-            .tracking(-0.04 * 32.0 * self.look.text_scale)
+            .tracking(-0.035 * 32.0 * self.look.text_scale)
     }
 
     /// What a placeholder says under its title.
