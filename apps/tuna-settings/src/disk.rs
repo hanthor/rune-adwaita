@@ -29,7 +29,7 @@ pub enum Request {
     Enroll { secret: String, pin: Option<String> },
     /// Stop the security chip from unlocking the disk.
     Disable { secret: String },
-    /// Make a new recovery key, replacing any before it.
+    /// Make a new recovery key, replacing any before it that isn’t the one given.
     Recovery { secret: String },
     /// Replace the passphrase, or add one when the recovery key is given.
     Passphrase { secret: String, new: String },
@@ -511,12 +511,15 @@ impl Disk {
             }
             Request::Recovery { secret } => {
                 let secret = Secret::new(&secret)?;
-                self.opens(&secret)?;
+                let slot = self.opens(&secret)?;
                 let unlock = format!("--unlock-key-file={}", secret.path());
-                // As above, the new one is added before any old one is removed.
-                let made =
-                    self.enrol(&[&unlock, "--wipe-slot=recovery", "--recovery-key"], None)?;
-                key = Some(made);
+                let mut args = vec![unlock.as_str(), "--recovery-key"];
+                // Whoever typed the recovery key may have nothing else to type, and the new one
+                // can be lost before it is written down: the old one stays then.
+                if !slots.recovery.contains(&slot) {
+                    args.push("--wipe-slot=recovery");
+                }
+                key = Some(self.enrol(&args, None)?);
             }
             Request::Passphrase { secret, new } => {
                 if new.chars().count() < 8 {
@@ -660,7 +663,7 @@ mod tests {
             .unwrap();
         let key = made.key.unwrap();
         assert!(made.unlock.unwrap().recovery);
-        // A second one replaces the first.
+        // Made with the recovery key itself, the old one stays.
         let again = disk
             .handle(Request::Recovery {
                 secret: key.clone(),
@@ -668,7 +671,20 @@ mod tests {
             .unwrap()
             .key
             .unwrap();
-        assert!(disk.opens(&Secret::new(&key).unwrap()).is_err());
+        disk.opens(&Secret::new(&key).unwrap())
+            .expect("the old key");
+        // Made with the passphrase, it replaces the others.
+        let last = disk
+            .handle(Request::Recovery {
+                secret: "first passphrase".into(),
+            })
+            .unwrap()
+            .key
+            .unwrap();
+        for gone in [&key, &again] {
+            assert!(disk.opens(&Secret::new(gone).unwrap()).is_err());
+        }
+        let again = last;
         disk.handle(Request::Passphrase {
             secret: "first passphrase".into(),
             new: "second passphrase".into(),

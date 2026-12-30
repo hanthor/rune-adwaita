@@ -256,7 +256,7 @@ pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
         let copy = key.clone();
         let group = PreferencesGroup::new()
             .description(
-                "Write this down and keep it away from this computer. It unlocks the disk if the passphrase is forgotten, and won’t be shown again. Any earlier recovery key no longer works.",
+                "Write this down and keep it away from this computer. It unlocks the disk if the passphrase is forgotten, and won’t be shown again.",
             )
             .row(
                 ActionRow::new("recovery-key", "Recovery Key")
@@ -320,7 +320,7 @@ fn asking(t: &Tuna, form: &Form) -> Dialog<Tuna> {
         ),
         What::Recovery => (
             "New Recovery Key",
-            "A long key to write down, for when the passphrase is forgotten. It replaces any earlier one.",
+            "A long key to write down, for when the passphrase is forgotten. It replaces any earlier one, unless that is what you type here.",
             "Make Key",
         ),
         What::Passphrase => (
