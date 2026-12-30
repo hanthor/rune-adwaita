@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
+use rune::image::raster_rgba_contain;
 use rune::{
     Color, El, Icon, IconSource, OwnedIcon, Pixels, SurfaceFit, SvgRasterOptions, el, icon,
     svg_rgba_with_options,
@@ -127,8 +128,12 @@ pub fn add_colorful_theme(name: &'static str, folders: &'static [&'static str]) 
     COLORFUL.with_borrow_mut(HashMap::clear);
 }
 
-/// Whether there is a full-colour icon `name`. [`any`] draws a symbolic one without.
+/// Whether there is a full-colour icon `name`, or a picture in the file `name` when that is a
+/// whole path. [`any`] draws a symbolic one without.
 pub fn is_colorful(name: &str) -> bool {
+    if name.starts_with('/') {
+        return colorful_pixels(name, COLORFUL_PIXELS).is_some();
+    }
     colorful_svg(name, &data_dirs()).is_some()
 }
 
@@ -265,12 +270,27 @@ fn colorful_pixels(name: &str, across: u32) -> Option<Pixels> {
     if let Some(hit) = COLORFUL.with_borrow(|c| c.get(&key).cloned()) {
         return hit;
     }
-    let pixels = colorful_svg(name, &data_dirs()).and_then(|svg| {
-        let (w, h, rgba) = svg_rgba_with_options(&svg, &SvgRasterOptions::new(across)).ok()?;
-        Some(Pixels::from_rgba(w, h, rgba))
-    });
+    let pixels = if name.starts_with('/') {
+        // A product's logo, which can also be a PNG.
+        std::fs::read(name).ok().and_then(|bytes| {
+            let (w, h, rgba) = match svg_rgba_with_options(&bytes, &SvgRasterOptions::new(across)) {
+                Ok(drawn) => drawn,
+                Err(_) => raster_rgba_contain(&bytes, across, across, Default::default()).ok()?,
+            };
+            Some(Pixels::from_rgba(w, h, rgba))
+        })
+    } else {
+        named_pixels(name, across)
+    };
     COLORFUL.with_borrow_mut(|c| c.insert(key, pixels.clone()));
     pixels
+}
+
+fn named_pixels(name: &str, across: u32) -> Option<Pixels> {
+    colorful_svg(name, &data_dirs()).and_then(|svg| {
+        let (w, h, rgba) = svg_rgba_with_options(&svg, &SvgRasterOptions::new(across)).ok()?;
+        Some(Pixels::from_rgba(w, h, rgba))
+    })
 }
 
 /// `name` as GTK draws it: in its own colours when it is a full-colour icon, else like
@@ -583,6 +603,24 @@ mod tests {
         assert_eq!(found(), "<svg id='48'/>");
         assert!(!is_colorful("test-drive"), "it isn't installed");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// One red pixel.
+    const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99\x3d\x1d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+
+    #[test]
+    fn draws_the_picture_in_a_file() {
+        let path = std::env::temp_dir().join(format!("adw-logo-{}.svg", std::process::id()));
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" width="8" height="8"><path fill="red" d="M0 0h8v8H0z"/></svg>"#;
+        std::fs::write(&path, svg).unwrap();
+        assert!(is_colorful(path.to_str().unwrap()));
+        let png = path.with_extension("png");
+        std::fs::write(&png, PNG).unwrap();
+        assert!(is_colorful(png.to_str().unwrap()));
+        std::fs::remove_file(png).unwrap();
+        assert!(!is_colorful("/no/such/logo.svg"));
+        assert!(!is_colorful("../logo"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

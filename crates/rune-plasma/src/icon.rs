@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use rune::image::{SvgRasterOptions, raster_rgba_contain, svg_rgba_with_options};
+use rune::image::{SvgRasterOptions, svg_rgba_with_options};
 use rune::{Color, El, Pixels, SurfaceFit, el};
 pub use rune_desktop::icon::{add, add_search_path, any, is_colorful, lookup};
 
@@ -198,14 +198,8 @@ pub fn icon(name: &str, size: f32, color: Color) -> El {
 
 /// The picture in the file `path`, `size` points square: an SVG, PNG or the like.
 pub fn file(path: &str, size: f32) -> Option<El> {
-    let key = (path.to_owned(), size.round() as u32, String::new());
-    let pixels = cached(key, || {
-        let bytes = std::fs::read(path).ok()?;
-        let most = (size * 2.0) as u32;
-        let (w, h, rgba) = raster_rgba_contain(&bytes, most, most, Default::default()).ok()?;
-        Some(Pixels::from_rgba(w, h, rgba))
-    });
-    Some(shown(&pixels?, size))
+    let there = path.starts_with('/') && is_colorful(path);
+    there.then(|| rune_desktop::icon::any(path, size, Color::TRANSPARENT))
 }
 
 /// Whether Breeze has an icon called `name`.
