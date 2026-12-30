@@ -10,3 +10,6 @@ rust-version.workspace = true
 rune = { workspace = true }
 rune-desktop = { workspace = true }
 rune-headless = { workspace = true }
+
+[[example]]
+name = "dux-gallery"
