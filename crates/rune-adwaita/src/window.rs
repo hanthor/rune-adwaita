@@ -9,7 +9,7 @@ use crate::icon::symbolic;
 use crate::page::Page;
 use crate::status::StatusPage;
 use crate::style::{BUTTON_RADIUS, COLLAPSE_WIDTH, HEADER_HEIGHT, MENU_RADIUS, Style, shadow};
-use crate::widgets::Widget;
+use crate::widgets::{Avatar, Widget};
 
 /// A row of a [`Sidebar`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub struct SidebarItem {
     title: String,
     subtitle: Option<String>,
     icon: Option<String>,
+    avatar: bool,
+    badge: Option<(u64, bool)>,
 }
 
 impl SidebarItem {
@@ -28,6 +30,8 @@ impl SidebarItem {
             title: title.into(),
             subtitle: None,
             icon: None,
+            avatar: false,
+            badge: None,
         }
     }
 
@@ -47,6 +51,19 @@ impl SidebarItem {
         self.subtitle = Some(subtitle.into());
         self
     }
+
+    /// Initials of the title in a circle before it, as for a person or a chat.
+    pub fn avatar(mut self) -> Self {
+        self.avatar = true;
+        self
+    }
+
+    /// A count after the title, such as of unread messages; nothing for zero. `prominent`
+    /// draws it in the accent colour, as for a mention.
+    pub fn badge(mut self, count: u64, prominent: bool) -> Self {
+        self.badge = (count > 0).then_some((count, prominent));
+        self
+    }
 }
 
 /// The navigation pane of a [`Window`].
@@ -57,6 +74,7 @@ pub struct Sidebar<A> {
     searchable: bool,
     header_end: Vec<Box<dyn Widget<A>>>,
     empty: String,
+    search_placeholder: String,
     row_height: f32,
     on_select: Callback<A, String>,
 }
@@ -71,6 +89,7 @@ impl<A: App> Sidebar<A> {
             searchable: false,
             header_end: Vec::new(),
             empty: "No Results Found".into(),
+            search_placeholder: "Search settings".into(),
             row_height: 42.0,
             on_select: Rc::new(|_, _, _| {}),
         }
@@ -98,6 +117,12 @@ impl<A: App> Sidebar<A> {
     /// decides which items to show for it.
     pub fn searchable(mut self) -> Self {
         self.searchable = true;
+        self
+    }
+
+    /// What the empty search field says, “Search settings” by default.
+    pub fn search_placeholder(mut self, text: impl Into<String>) -> Self {
+        self.search_placeholder = text.into();
         self
     }
 
@@ -139,7 +164,7 @@ impl<A: App> Sidebar<A> {
         b.edges = (true, last);
         let mut pane = col().h_full().child(Box::new(bar).build(b));
         if searching {
-            pane = pane.child(search_bar(b));
+            pane = pane.child(search_bar(b, self.search_placeholder));
         }
         let empty = self.sections.iter().all(Vec::is_empty);
         let mut items = col().key("sidebar-items").w_full().py(6.0);
@@ -182,7 +207,7 @@ impl<A: App> Sidebar<A> {
 }
 
 fn nav_row<A: App>(
-    b: &Build<'_, A>,
+    b: &mut Build<'_, A>,
     item: SidebarItem,
     selected: bool,
     height: f32,
@@ -215,19 +240,33 @@ fn nav_row<A: App>(
         let top = if item.subtitle.is_some() { 13.0 } else { 0.0 };
         e = e.child(icon.mt(top));
     }
+    if item.avatar {
+        let avatar = Box::new(Avatar::new(32.0, item.title.clone()));
+        e = e.child(Widget::<A>::build(avatar, b));
+    }
     let id = item.id;
     let (fill, hover, press) = if selected {
         (0.1, 0.13, 0.19)
     } else {
         (0.0, 0.07, 0.16)
     };
-    let mut e = e
-        .child(labels)
-        .min_h(height)
-        .mx(6.0)
-        .mb(2.0)
-        .px(14.0)
-        .radius(MENU_RADIUS);
+    let mut e = e.child(labels);
+    if let Some((count, prominent)) = item.badge {
+        let fill = if prominent { s.accent_bg } else { s.tint(0.15) };
+        let color = if prominent { s.accent_fg } else { s.fg };
+        let number = text(count.to_string())
+            .font(s.smaller())
+            .color(color)
+            .a11y_hidden();
+        let pill = row().min_w(20.0).h(20.0).px(6.0).radius(10.0).center();
+        e = e.child(pill.self_center().fill(fill).child(number));
+    }
+    let description = match (item.subtitle, item.badge) {
+        (Some(subtitle), Some((count, _))) => Some(format!("{subtitle}, {count} unread")),
+        (None, Some((count, _))) => Some(format!("{count} unread")),
+        (subtitle, None) => subtitle,
+    };
+    let mut e = e.min_h(height).mx(6.0).mb(2.0).px(14.0).radius(MENU_RADIUS);
     e = e
         .fill(s.tint(fill))
         .hover(s.tint(hover))
@@ -237,8 +276,8 @@ fn nav_row<A: App>(
         .label(item.title)
         .a11y_selected(selected)
         .focusable(true);
-    if let Some(subtitle) = item.subtitle {
-        e = e.description(subtitle);
+    if let Some(description) = description {
+        e = e.description(description);
     }
     e.on_press(b.press(move |app, ev| {
         ev.show_content(true);
@@ -246,14 +285,14 @@ fn nav_row<A: App>(
     }))
 }
 
-fn search_bar<A: App>(b: &Build<'_, A>) -> El {
+fn search_bar<A: App>(b: &Build<'_, A>, placeholder: String) -> El {
     let s = b.style;
     let fresh = TextEdit::new("");
     let edit = b.ui.edits.get(UiState::SEARCH).unwrap_or(&fresh);
     let field = text_input(edit, s.body())
         .key(UiState::SEARCH)
         .label("Search")
-        .placeholder("Search settings", s.dimmed())
+        .placeholder(placeholder, s.dimmed())
         .single_line()
         .color(s.fg)
         .grow(1.0)
@@ -666,6 +705,30 @@ mod tests {
         assert_eq!(t.app().0, 1);
         t.act(|_, ev| ev.close());
         assert_eq!(t.app().0, 1);
+    }
+
+    struct Chats(String);
+
+    impl App for Chats {
+        fn view(&self, _: &ViewCx) -> Window<Self> {
+            let item = SidebarItem::new("wren", "Wren Alder")
+                .avatar()
+                .badge(3, true);
+            let quiet = SidebarItem::new("club", "Club").badge(0, false);
+            let sidebar = Sidebar::new("Chats")
+                .section([item, quiet])
+                .on_select(|app: &mut Self, id, _| app.0 = id);
+            Window::new(Page::new("")).sidebar(sidebar)
+        }
+    }
+
+    #[test]
+    fn a_sidebar_item_can_have_an_avatar_and_a_count() {
+        let mut t = Tester::new(Chats(String::new()), (900.0, 400.0));
+        assert!(t.reads("3 unread"));
+        assert!(!t.reads("0 unread"));
+        t.click("nav-wren");
+        assert_eq!(t.app().0, "wren");
     }
 
     struct Asks(Vec<String>);

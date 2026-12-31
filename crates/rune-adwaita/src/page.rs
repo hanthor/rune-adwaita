@@ -224,6 +224,7 @@ enum Body<A> {
 
 /// One screen of content under a header bar: groups of rows, or a [`StatusPage`].
 pub struct Page<A> {
+    follow_end: bool,
     pub(crate) title: String,
     pub(crate) subtitle: Option<String>,
     pub(crate) back: Option<Action<A>>,
@@ -249,6 +250,7 @@ impl<A: App> Page<A> {
             header_end: Vec::new(),
             title_widget: None,
             window_buttons: true,
+            follow_end: false,
             top: None,
             bottom: None,
             banner: None,
@@ -340,6 +342,13 @@ impl<A: App> Page<A> {
         self
     }
 
+    /// Opens scrolled to the end and stays there while the content grows, as a chat does,
+    /// unless the user has scrolled away from it.
+    pub fn follow_end(mut self) -> Self {
+        self.follow_end = true;
+        self
+    }
+
     /// Shows a bar under the header bar that doesn't scroll, such as a search field.
     pub fn top_bar(mut self, widget: impl Widget<A> + 'static) -> Self {
         self.top = Some(Box::new(widget));
@@ -391,7 +400,9 @@ impl<A: App> Page<A> {
             .grow(1.0)
             .shrink()
             .min_h(0.0)
-            .scroll(rune::ScrollSpec::default())
+            .scroll(rune::ScrollSpec {
+                stick_bottom: self.follow_end,
+            })
             .overscroll_behavior(rune::OverscrollBehavior::None);
         let bottom = self.bottom.map(|w| w.build(b));
         let page = page.child(match self.body {
