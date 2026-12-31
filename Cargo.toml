@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 exclude = [".deps"]
-members = ["crates/adw-preview", "crates/rune-blueprint", "crates/rune-adwaita", "apps/tuna-settings", "apps/tuna-setup"]
+members = ["crates/adw-preview", "crates/rune-blueprint", "crates/rune-adwaita", "crates/rune-desktop", "crates/rune-dux", "crates/rune-plasma", "crates/rune-libcosmic", "crates/rune-xfce", "crates/rune-pantheon", "apps/tuna-settings", "apps/tuna-setup"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ rust-version = "1.99"
 # Rune has no releases yet: every Rune line must share this one URL and rev.
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 rune-adwaita = { path = "crates/rune-adwaita" }
+rune-desktop = { path = "crates/rune-desktop" }
 rune-headless = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 
 [profile.dev]

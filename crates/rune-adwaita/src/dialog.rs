@@ -27,6 +27,7 @@ pub struct AlertDialog<A> {
     heading: String,
     body: String,
     responses: Vec<(String, String, ResponseStyle)>,
+    disabled: Vec<String>,
     on_response: Callback<A, String>,
 }
 
@@ -37,6 +38,7 @@ impl<A: App> AlertDialog<A> {
             heading: heading.into(),
             body: body.into(),
             responses: Vec::new(),
+            disabled: Vec::new(),
             on_response: Rc::new(|_, _, _| {}),
         }
     }
@@ -49,6 +51,16 @@ impl<A: App> AlertDialog<A> {
         style: ResponseStyle,
     ) -> Self {
         self.responses.push((id.into(), label.into(), style));
+        self
+    }
+
+    /// Whether the button of the response `id` can be pressed.
+    pub fn response_enabled(mut self, id: impl Into<String>, enabled: bool) -> Self {
+        let id = id.into();
+        self.disabled.retain(|other| *other != id);
+        if !enabled {
+            self.disabled.push(id);
+        }
         self
     }
 
@@ -80,13 +92,14 @@ impl<A: App> AlertDialog<A> {
             }
             .paint(e.radius(12.0), &s);
             let on_response = self.on_response.clone();
-            buttons = buttons.child(
-                e.role("button")
-                    .label(label.clone())
-                    .focusable(true)
+            let e = e.role("button").label(label.clone());
+            let e = e.child(text(label).font(s.heading()).color(fg).a11y_hidden());
+            buttons = buttons.child(if self.disabled.contains(&id) {
+                e.disabled(true).opacity(0.5)
+            } else {
+                e.focusable(true)
                     .on_press(b.press(move |app, ev| on_response(app, id.clone(), ev)))
-                    .child(text(label).font(s.heading()).color(fg).a11y_hidden()),
-            );
+            });
         }
         let line = |t: String| text(t).wrap().align(Align::Center).w_full();
         let panel: El = col()
