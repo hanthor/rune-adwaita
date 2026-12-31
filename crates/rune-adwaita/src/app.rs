@@ -13,6 +13,42 @@ use crate::window::Window;
 /// GNOME's interface and monospace fonts, for `AppSpec::families`.
 pub const FONTS: (&str, &str) = ("Adwaita Sans, Inter", "Adwaita Mono, ui-monospace");
 
+/// What Pango takes for style and not for the name of a font, at the end of a description,
+/// without the dashes.
+#[rustfmt::skip]
+const STYLES: [&str; 46] = [
+    "normal", "roman", "oblique", "italic", "smallcaps", "allsmallcaps", "petitecaps",
+    "allpetitecaps", "unicase", "titlecaps", "thin", "ultralight", "extralight", "light",
+    "semilight", "demilight", "book", "regular", "medium", "semibold", "demibold", "bold",
+    "ultrabold", "extrabold", "heavy", "black", "ultraheavy", "extraheavy", "ultrablack",
+    "extrablack", "ultracondensed", "extracondensed", "condensed", "semicondensed",
+    "semiexpanded", "expanded", "extraexpanded", "ultraexpanded", "notrotated", "south",
+    "upsidedown", "north", "rotatedleft", "east", "rotatedright", "west",
+];
+
+/// The families to draw in for a Pango font description such as `Inter Bold 11`, as in
+/// `org.gnome.desktop.interface font-name`, with [`FONTS`] for when they aren't there.
+pub fn font_families(description: &str) -> String {
+    let size = |word: &str| {
+        let number = word.strip_suffix("px");
+        let number = number.unwrap_or_else(|| word.strip_suffix("pt").unwrap_or(word));
+        number.parse().is_ok_and(|n: f32| n > 0.0 && n.is_finite())
+    };
+    let style = |word: &str| STYLES.contains(&word.replace('-', "").to_ascii_lowercase().as_str());
+    let mut words: Vec<&str> = description.split_whitespace().collect();
+    if words.last().is_some_and(|word| size(word)) {
+        words.pop();
+    }
+    // A comma ends the families: what is before it is no style.
+    while words.last().is_some_and(|word| style(word)) {
+        words.pop();
+    }
+    match words.join(" ").trim_end_matches(',') {
+        "" => FONTS.0.to_owned(),
+        family => format!("{family}, {}", FONTS.0),
+    }
+}
+
 const TOAST_SECONDS: f64 = 5.0;
 
 /// An Adwaita app.
@@ -292,6 +328,11 @@ impl<A: App> Shell<A> {
 
     fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = self.app.poll();
+        // The user's font, at the start and whenever something wakes the app: an app that
+        // [watches](crate::gsettings::Settings::watch) `org.gnome.desktop.interface` follows
+        // it as it changes. Asking for the families that are in use costs nothing.
+        #[cfg(feature = "gsettings")]
+        tx.set_font_families(font_families(&crate::gsettings::font_name()), FONTS.1);
         if !self.ui.toasts.is_empty() && tx.clock() >= self.ui.toast_due {
             self.ui.dismiss_toast(tx);
             changed = true;
@@ -327,6 +368,11 @@ impl<A: App> Build<'_, A> {
     /// How wide the window is.
     pub fn width(&self) -> f32 {
         self.width
+    }
+
+    /// How wide the pane a page is in is: the window without its sidebar.
+    pub fn pane_width(&self) -> f32 {
+        self.pane
     }
 
     /// Turns a handler of pinches, and of Ctrl with the wheel, into one Rune can call with
@@ -457,5 +503,24 @@ impl<A: App> Application<A> {
             window.open();
         });
         app.init(move || Shell::new(init(handle))).run();
+    }
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::{FONTS, font_families};
+
+    #[test]
+    fn a_font_description_gives_the_family_and_gnomes_behind_it() {
+        let with = |family: &str| format!("{family}, {}", FONTS.0);
+        assert_eq!(font_families("Inter 11"), with("Inter"));
+        assert_eq!(
+            font_families("DejaVu Sans Bold Italic 22"),
+            with("DejaVu Sans")
+        );
+        assert_eq!(font_families("Archivo Black, 11"), with("Archivo Black"));
+        assert_eq!(font_families("Inter 22px"), with("Inter"));
+        assert_eq!(font_families(""), FONTS.0);
+        assert_eq!(font_families("Bold 11"), FONTS.0);
     }
 }
