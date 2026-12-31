@@ -96,14 +96,42 @@ The window comes back in its place, too, with the `window-session` feature. That
    breakpoints and navigation work without code. `Ui::closure` computes values in bindings;
    `Ui::painter` draws a class of your own.
 
-An app's own CSS isn't read. Lists made from models (`GtkListView` and its factories), drawing
-areas and tab overviews aren't covered.
+An app's own CSS isn't read. Lists made from models (`GtkListView` and its factories) are made in
+Rust, with [`ListView`](#long-lists), not read from files. Drawing areas and tab overviews aren't
+covered.
 
 What it can read today:
 
 - Every Blueprint file of GNOME Settings that the official compiler accepts (160) gives the same
   tree as that compiler does.
 - 24 of the 32 `.ui` files of libadwaita's demo need nothing more than what is here.
+
+## Long lists
+
+`ListView` is `GtkListView`: a list made from the app's state, of which only the rows near the
+viewport are built. Rows have any height, and are known by an id.
+
+```rust
+ListView::new(
+    "timeline",
+    self.messages.len(),
+    |chat: &Chat, i| chat.messages[i].id.as_str().into(),
+    |chat: &Chat, row| Label::new(chat.messages[row.index].text.clone()),
+)
+.stick_to_bottom()
+.on_reach_start(Chat::load_older)
+.context_menu(|_, id| message_menu(id))
+```
+
+It has single and multiple selection, section headers that stay at the top, the keyboard of
+`GtkListView` (arrows, Home, End and typing a name reach rows that aren't built), context menus,
+scrolling to a row by its id, and a placeholder. The reader's place holds when rows arrive or move
+above it. Give it room that doesn't scroll: `Page::fill`, `Sidebar::body` or `Window::custom`.
+
+`cargo run -p rune-adwaita --example chat` is a chat with 2400 rooms; the gallery has a page of
+headers. It builds on Rune's `virtual_rows`. Not yet: popovers from widgets in a row, horizontal
+lists, grids, dragging rows to reorder them, extending a selection with Shift and the arrows, and
+`GtkListView` in `.blp` and `.ui` files.
 
 ## Compared with libadwaita
 

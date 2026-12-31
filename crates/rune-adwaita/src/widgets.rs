@@ -28,6 +28,14 @@ pub trait Widget<A: App> {
 /// Any Rune element, for what this library has no widget for.
 pub struct Raw(pub El);
 
+/// Widgets of different kinds where one type is needed, such as the rows of a
+/// [`crate::ListView`].
+impl<A: App> Widget<A> for Box<dyn Widget<A>> {
+    fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        (*self).build(b)
+    }
+}
+
 impl<A: App> Widget<A> for Raw {
     fn build(self: Box<Self>, _: &mut Build<'_, A>) -> El {
         self.0
@@ -903,6 +911,26 @@ struct MenuItem<A> {
     f: Action<A>,
 }
 
+// Not derived: the app needn't be `Clone` for its menus to be.
+impl<A> Clone for MenuItem<A> {
+    fn clone(&self) -> Self {
+        Self {
+            label: self.label.clone(),
+            checked: self.checked,
+            enabled: self.enabled,
+            f: self.f.clone(),
+        }
+    }
+}
+
+impl<A> Clone for Menu<A> {
+    fn clone(&self) -> Self {
+        Self {
+            sections: self.sections.clone(),
+        }
+    }
+}
+
 /// Commands in a popover, grouped into sections.
 pub struct Menu<A> {
     sections: Vec<Vec<MenuItem<A>>>,
@@ -920,6 +948,11 @@ impl<A: App> Menu<A> {
     /// An empty menu.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether there is no command in it.
+    pub fn is_empty(&self) -> bool {
+        self.sections.iter().all(Vec::is_empty)
     }
 
     /// Adds a command.
@@ -967,6 +1000,18 @@ impl<A: App> Menu<A> {
     }
 
     fn build(self, b: &mut Build<'_, A>, key: &str, label: &str) {
+        let list = self.items(b, key, label);
+        popover(b, key, list);
+    }
+
+    /// Opens under the element keyed `key`, with its start there as a context menu has, and gives
+    /// the focus back to `from` when it closes.
+    pub(crate) fn build_at(self, b: &mut Build<'_, A>, key: &str, from: &str) {
+        let list = self.items(b, key, "Context menu");
+        popover_from(b, key, from, Align::Start, 0.0, list);
+    }
+
+    fn items(self, b: &mut Build<'_, A>, key: &str, label: &str) -> El {
         let s = b.style;
         let mut list = col().min_w(160.0).px(6.0).py(6.0);
         let mut first = true;
@@ -1015,16 +1060,23 @@ impl<A: App> Menu<A> {
                 list = list.child(e);
             }
         }
-        popover(
-            b,
-            key,
-            list.role("menu").label(label.to_owned()).focus_group(),
-        );
+        list.role("menu").label(label.to_owned()).focus_group()
     }
 }
 
 /// Shows `content` in a popover under the element keyed `key`, until something else is pressed.
 fn popover<A: App>(b: &mut Build<'_, A>, key: &str, content: El) {
+    popover_from(b, key, key, Align::Center, 6.0, content);
+}
+
+fn popover_from<A: App>(
+    b: &mut Build<'_, A>,
+    key: &str,
+    from: &str,
+    align: Align,
+    gap: f32,
+    content: El,
+) {
     let close = |shell: &mut Shell<A>, _: &mut rune::Tx| shell.ui.popup = None;
     let scrim = el()
         .key(format!("{key}-scrim"))
@@ -1035,9 +1087,9 @@ fn popover<A: App>(b: &mut Build<'_, A>, key: &str, content: El) {
     let surface = b
         .style
         .popover(col().key(format!("{key}-popover")).child(content));
-    let surface = surface.focus_return(key.to_owned()).on_escape(close);
+    let surface = surface.focus_return(from.to_owned()).on_escape(close);
     b.overlays
-        .push(surface.anchored(key.to_owned(), Side::Bottom, Align::Center, 6.0));
+        .push(surface.anchored(key.to_owned(), Side::Bottom, align, gap));
 }
 
 /// A button that opens a [`Menu`], or any widget in a popover.
