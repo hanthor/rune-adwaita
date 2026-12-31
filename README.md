@@ -46,6 +46,47 @@ Rune has no releases yet, so this isn't on crates.io. Depend on it by git revisi
 It needs Rust 1.99, GLib's headers (without the `gsettings` feature, not even those), and at
 run time the Adwaita icon theme and the Adwaita Sans font.
 
+### Coming back after a logout
+
+On a desktop that restores apps, an app can come back after a logout as it was. It opts in with
+`saves_state()`, says what it needs as text, and takes that text back when it starts:
+
+```rust
+impl App for Notes {
+    // Asked at the start of every frame, so keep it cheap.
+    fn save(&self) -> String {
+        self.open.clone()
+    }
+
+    // Before the window opens. The text can be from another version of the app.
+    fn restore(&mut self, state: &str, why: Restored) {
+        // Not when someone starts the app after closing it.
+        if why.was_open() {
+            self.open = state.to_owned();
+        }
+    }
+}
+
+Application::new("org.example.Notes", "Notes").saves_state().run(|_| Notes::default());
+```
+
+It also needs a desktop file named after its id, `org.example.Notes.desktop`, because that is what
+the desktop starts at login, without arguments. `why` is `LoggedIn` after a logout, `Crashed` after a
+crash and `Launched` otherwise. Text that was given back after a crash isn't given a second time, in
+case it is what crashes the app.
+
+The text is kept in `$XDG_STATE_HOME/<id>@<instance>.state`, which only the user can read, and can be
+up to 1 MiB. **Don't put passwords, codes or answers to questions in it.** `rune_desktop::App` has the
+same methods.
+
+The app registers through `org.freedesktop.portal.SaveRestore`, or GNOME's session manager where the
+portal doesn't have that. Where neither does, the app runs as ever and nothing is written. In Tuna
+Desktop it is off unless `org.tuna.desktop.session app-restore` is on.
+
+The window comes back in its place, too, with the `window-session` feature. That needs
+`patches/rune-window-session.patch` in [Rune](#menus-from-a-panel), and a compositor with
+`xdg_session_manager_v1`.
+
 ## Bringing a GTK app
 
 1. `cargo run -p adw-preview -- check path/to/ui` lists the widgets that aren't covered.
@@ -85,6 +126,10 @@ the TPM with or without a PIN, the recovery key, the passphrase and Secure Boot.
 administrator runs as `pkexec tuna-settings --disk-helper`; install
 `apps/tuna-settings/data/org.tunaos.settings.disk.policy` to give the question its own words. It was
 tried in a virtual machine with a software TPM (systemd 255), not on real hardware.
+
+After a logout it comes back on the page that was open, where the desktop
+[restores apps](#coming-back-after-a-logout). A page about something without a lasting name, such as a
+printer, gives the panel it is in. Dialogs, and anything typed, aren't kept.
 
 Every panel of GNOME Settings is made here. They follow changes other programs make, and settings
 that aren't installed are hidden.
@@ -181,6 +226,7 @@ git apply path/to/rune-popup-blur.patch
 git apply path/to/rune-popup-scroll.patch
 git apply path/to/rune-svg-round.patch
 git apply path/to/rune-touch.patch
+git apply path/to/rune-window-session.patch
 cargo run -p rune --example panel_menu
 ```
 
@@ -192,7 +238,10 @@ coasts on after the fingers lift, and a menu that moves draws at the display's r
 bar under it drawing too. The sixth one keeps circles and rounded corners round when
 a small SVG, such as a logo, is drawn big. The seventh one gives a layer-shell surface a finger's
 touches as touches, where Rune makes a mouse of them: then it can swipe, and rest for a menu. With
-it a press of the mouse no longer lets go of the modifiers that are held.
+it a press of the mouse no longer lets go of the modifiers that are held. The eighth one has the
+compositor put an app's window back where it was, through `xdg_session_manager_v1`. The
+`window-session` feature of the crates here needs it, and also needs Cargo to take `rune-dbus` from
+the same checkout as Rune.
 
 The first patch lets a surface copy as soon as it has the keyboard. Without it, one that got no key
 press or click of its own has no Wayland serial to copy with, and what it copies is lost.
@@ -209,7 +258,7 @@ Tuna Desktop doesn't use it: frames that were lost are then drawn, which takes C
 
 ## Tests
 
-`cargo test --workspace`. More is checked with:
+`cargo test --workspace`, which needs `dbus-daemon`. More is checked with:
 
 - `ICONS=DIR`: every icon in a folder can be drawn.
 - `BLUEPRINT_CORPUS=DIR BLUEPRINT_COMPILED=DIR`: `.blp` files against the official compiler's

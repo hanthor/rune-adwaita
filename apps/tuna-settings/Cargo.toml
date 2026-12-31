@@ -7,6 +7,10 @@ edition.workspace = true
 license = "GPL-3.0-or-later"
 rust-version.workspace = true
 
+[features]
+# As in rune-desktop: the window comes back in its place.
+window-session = ["adw/window-session"]
+
 [dependencies]
 adw = { package = "rune-adwaita", path = "../../crates/rune-adwaita" }
 gio = "0.21"

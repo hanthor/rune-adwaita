@@ -20,7 +20,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libglib2.0-dev libdbus-1-dev libwayland-dev \
             libxkbcommon-dev libfontconfig-dev libasound2-dev libssl-dev pkg-config cmake nasm \
-            adwaita-icon-theme gsettings-desktop-schemas
+            dbus-daemon adwaita-icon-theme gsettings-desktop-schemas
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -36,6 +36,33 @@ jobs:
         with:
           name: tuna-setup
           path: target/debug/tuna-setup
+  # The feature that needs patches/rune-window-session.patch, with every patch applied as Tuna Desktop
+  # does.
+  window-session:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev libdbus-1-dev libwayland-dev \
+            libxkbcommon-dev libfontconfig-dev libasound2-dev libssl-dev pkg-config cmake nasm
+      - name: Get Rune with the patches
+        run: |
+          rev=$(sed -n 's/^rune = .*rev = "\(.*\)".*/\1/p' Cargo.toml)
+          git init -q .deps/rune
+          git -C .deps/rune fetch -q --depth 1 https://github.com/anomalyco/rune "$rev"
+          git -C .deps/rune checkout -q FETCH_HEAD
+          for patch in "$PWD"/patches/rune-*.patch; do git -C .deps/rune apply "$patch"; done
+          printf '\n[patch."https://github.com/anomalyco/rune"]\n' >> Cargo.toml
+          for crate in rune rune-dbus rune-headless rune-kit-core; do
+            echo "$crate = { path = \".deps/rune/crates/$crate\" }" >> Cargo.toml
+          done
+      - name: Test the patch
+        run: cargo test --manifest-path .deps/rune/Cargo.toml -p rune-window --features wayland --lib unix::wayland::session
+      - run: cargo clippy -p rune-desktop -p rune-adwaita -p tuna-settings --features window-session -- -D warnings
   # Tuna Setup beside GNOME Initial Setup 51, page by page. The pictures are in the
   # "setup-comparison" artifact.
   compare-setup:

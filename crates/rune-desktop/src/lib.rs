@@ -6,14 +6,17 @@
 //! being edited and which popup is open, so that neither is in the app, and it turns handlers of
 //! the app into ones that Rune takes.
 //!
-//! [`icon`] finds icons in the installed themes and [`testing`] drives an app without a window.
+//! [`icon`] finds icons in the installed themes, [`restore`] has an app come back after a logout as
+//! it was, and [`testing`] drives an app without a window.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod app;
 pub mod icon;
+pub mod restore;
 pub mod testing;
 
 pub use app::{Action, App, Application, Build, Callback, Event, Handle, Scene, Shell, SystemLook};
+pub use restore::Restored;
 pub use rune;

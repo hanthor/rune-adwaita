@@ -469,6 +469,11 @@ impl Tuna {
         self.apps.open = id.to_owned();
     }
 
+    /// The id of the app whose page is open, or was last.
+    pub fn shown_app(&self) -> &str {
+        &self.apps.open
+    }
+
     /// Every app's id and name.
     pub fn app_names(&self) -> impl Iterator<Item = (String, String)> {
         self.apps

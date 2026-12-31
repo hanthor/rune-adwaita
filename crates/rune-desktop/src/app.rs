@@ -8,6 +8,8 @@ use std::rc::Rc;
 use rune::edit::KeyEvent;
 use rune::{AppHandle, AppSpec, CloseResponse, Color, Cx, El, TextEdit, Titlebar, Tx, text_input};
 
+use crate::restore::{Keeper, Restored};
+
 /// An app. Its toolkit has the widgets.
 pub trait App: Sized + 'static {
     /// Describes the window for the current state. Runs after every change.
@@ -37,6 +39,17 @@ pub trait App: Sized + 'static {
 
     /// Runs as the window closes.
     fn closing(&mut self) {}
+
+    /// What the app has to know to come back as it is now, as text of its own making, in an app
+    /// that [saves its state](Application::saves_state). Asked at the start of every frame, so it
+    /// has to be cheap. Don't put passwords or codes in it: it is kept in a file. At most 1 MiB.
+    fn save(&self) -> String {
+        String::new()
+    }
+
+    /// Goes back to what [`save`](Self::save) gave when the app last ran. Runs once, before the
+    /// window opens, and only if there was any. The text may be from another version of the app.
+    fn restore(&mut self, _state: &str, _why: Restored) {}
 }
 
 /// What the system asks of every app.
@@ -170,6 +183,7 @@ pub struct Shell<A> {
     pub app: A,
     ui: UiState,
     titlebar: Option<f32>,
+    keeper: Option<Keeper>,
 }
 
 impl<A: App> Shell<A> {
@@ -179,6 +193,29 @@ impl<A: App> Shell<A> {
             app,
             ui: UiState::default(),
             titlebar: None,
+            keeper: None,
+        }
+    }
+
+    /// Puts back what was there when the app last ran, and keeps what is there from now on.
+    fn keep_with(&mut self, mut keeper: Keeper) {
+        if let Some((state, why)) = keeper.restored() {
+            self.app.restore(&state, why);
+        }
+        self.keeper = Some(keeper);
+    }
+
+    fn keep(&mut self) {
+        if let Some(keeper) = &mut self.keeper {
+            keeper.keep(self.app.save());
+        }
+    }
+
+    fn closing(&mut self) {
+        self.keep();
+        self.app.closing();
+        if let Some(mut keeper) = self.keeper.take() {
+            keeper.end();
         }
     }
 
@@ -384,6 +421,7 @@ pub struct Application<A: App> {
     families: (&'static str, &'static str),
     titlebar: Option<f32>,
     scenes: &'static [Scene<A>],
+    saves_state: bool,
 }
 
 impl<A: App> Application<A> {
@@ -397,6 +435,7 @@ impl<A: App> Application<A> {
             families: ("sans-serif", "ui-monospace"),
             titlebar: None,
             scenes: &[],
+            saves_state: false,
         }
     }
 
@@ -425,6 +464,13 @@ impl<A: App> Application<A> {
         self
     }
 
+    /// After a logout or a crash the app comes back with what [`App::save`] gave, on a desktop that
+    /// does this. The app needs a desktop file named by its id, which starts it without arguments.
+    pub fn saves_state(mut self) -> Self {
+        self.saves_state = true;
+        self
+    }
+
     /// States that `--snap out.png --scene NAME` can render.
     pub fn scenes(mut self, scenes: &'static [Scene<A>]) -> Self {
         self.scenes = scenes;
@@ -435,12 +481,19 @@ impl<A: App> Application<A> {
     /// reaches the app from other threads.
     pub fn run(self, init: impl FnOnce(Handle<A>) -> A + 'static) {
         rune::set_app_id(self.id.clone());
+        // Not for `--snap` and the like, which open no window.
+        let saves_state = self.saves_state && !rune::is_headless();
+        let saves_state = saves_state.then(|| self.id.clone());
         let titlebar = self.titlebar;
         let spec = AppSpec::<Shell<A>> {
             min_size: Some(self.min_size),
             scenes: self.scenes,
             families: self.families,
-            poll: Some(|s, _, _| s.app.poll()),
+            poll: Some(|s, _, _| {
+                let changed = s.app.poll();
+                s.keep();
+                changed
+            }),
             on_key: Some(|s, key, tx| {
                 let mut used = false;
                 s.act(tx, |app, ev| used = app.key(key, ev));
@@ -454,14 +507,21 @@ impl<A: App> Application<A> {
                 true => CloseResponse::Close,
                 false => CloseResponse::Defer,
             })
-            .on_close(|s, _| s.app.closing());
+            .on_close(|s, _| s.closing());
         if let Some(height) = titlebar {
             app = app.titlebar(Titlebar::new(height).controls(false).own_frame(true));
         }
         let handle = Handle(app.handle());
-        app.init(move || Shell {
-            titlebar,
-            ..Shell::new(init(handle))
+        let closer = handle.clone();
+        let keeper = saves_state
+            .and_then(|id| Keeper::start(&id, move || closer.update(|_, ev| ev.close())));
+        app.init(move || {
+            let mut shell = Shell::new(init(handle));
+            shell.titlebar = titlebar;
+            if let Some(keeper) = keeper {
+                shell.keep_with(keeper);
+            }
+            shell
         })
         .run();
     }
