@@ -44,6 +44,7 @@ pub mod gsettings;
 pub mod icon;
 mod page;
 mod rows;
+pub mod shell;
 mod status;
 pub mod style;
 pub mod testing;
@@ -52,7 +53,7 @@ pub mod ui;
 mod widgets;
 mod window;
 
-pub use app::{App, Application, Build, Event, Handle, Shell, ViewCx};
+pub use app::{App, Application, Build, Event, FONTS, Handle, Shell, ViewCx};
 pub use button::{Button, ButtonStyle};
 pub use controls::{Choice, ToggleGroup};
 pub use dialog::{AboutDialog, AlertDialog, Dialog, ResponseStyle, ShortcutsDialog};

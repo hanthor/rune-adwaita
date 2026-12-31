@@ -1,0 +1,403 @@
+Share what the driver says about Wayland surfaces between the surfaces of a display.
+
+Until a surface has a swapchain, Mesa answers each vkGetPhysicalDeviceSurface* question about
+capabilities, formats or present modes by binding the compositor's globals anew and waiting for two
+round trips. Rune asks about ten times per surface it shows, on the thread that draws every other
+surface, so a shell that opens a surface during an animation stops that animation.
+
+Independent of rune-layer-popups.patch: applies with or without it.
+
+diff --git a/changelog/unreleased/2026-12-24-wayland-surface-facts.md b/changelog/unreleased/2026-12-24-wayland-surface-facts.md
+new file mode 100644
+index 00000000..7551b2e1
+--- /dev/null
++++ b/changelog/unreleased/2026-12-24-wayland-surface-facts.md
+@@ -0,0 +1 @@
++- Show a Wayland surface without waiting for the compositor two dozen times: surfaces of one display share the driver's answer about capabilities, formats and present modes, for which Mesa otherwise binds the compositor's globals again and waits for two round trips per question.
+diff --git a/crates/rune-gpu/src/vulkan/instance.rs b/crates/rune-gpu/src/vulkan/instance.rs
+index 1cabf074..4c1d1ee6 100644
+--- a/crates/rune-gpu/src/vulkan/instance.rs
++++ b/crates/rune-gpu/src/vulkan/instance.rs
+@@ -171,6 +171,7 @@ pub struct VulkanInstanceShared {
+     #[cfg(target_os = "linux")]
+     _direct_drivers: Vec<vk::DynLib>,
+     pub entry: vk::Entry,
++    pub(crate) wayland_displays: super::surface_facts::WaylandDisplays,
+ }
+ 
+ impl Drop for VulkanInstanceShared {
+@@ -281,6 +282,7 @@ impl VulkanInstance {
+                 #[cfg(target_os = "linux")]
+                 _direct_drivers: direct_driver_libs,
+                 entry,
++                wayland_displays: Default::default(),
+             }),
+         })
+     }
+diff --git a/crates/rune-gpu/src/vulkan/mod.rs b/crates/rune-gpu/src/vulkan/mod.rs
+index 684a1c03..55ec842f 100644
+--- a/crates/rune-gpu/src/vulkan/mod.rs
++++ b/crates/rune-gpu/src/vulkan/mod.rs
+@@ -37,6 +37,7 @@ mod spv_entry_tests;
+ pub mod query;
+ pub mod readback;
+ pub mod surface;
++pub(crate) mod surface_facts;
+ pub mod swapchain;
+ pub mod sync;
+ pub mod texture;
+diff --git a/crates/rune-gpu/src/vulkan/surface.rs b/crates/rune-gpu/src/vulkan/surface.rs
+index 3439ad4b..aed91976 100644
+--- a/crates/rune-gpu/src/vulkan/surface.rs
++++ b/crates/rune-gpu/src/vulkan/surface.rs
+@@ -13,6 +13,7 @@ use super::{VulkanError, lock_unpoison};
+ use super::device::{VulkanDevice, VulkanDeviceShared};
+ use super::sync::VulkanQueue;
+ use super::instance::{VulkanAdapter, VulkanInstance, VulkanInstanceShared};
++use super::surface_facts::{SurfaceFacts, WaylandFacts};
+ use super::swapchain::{AcquireOutcome, ActiveSwapchainConfig, VulkanSurfaceTexture, VulkanSwapchain, acquire_requires_recreate, present_requires_recreate};
+ use crate::types::{
+     CompositeAlphaMode, CreateSurfaceError, PastPresentationTiming, PresentMode, SurfaceCapabilities, SurfaceColorSpaces,
+@@ -36,12 +37,39 @@ enum SurfaceDestroyer {
+ pub(crate) struct VulkanSurfaceHandle {
+     pub(crate) raw: vk::SurfaceKHR,
+     pub(crate) is_wayland: bool,
++    /// What the surfaces of its display share, on Wayland.
++    wayland: Option<Arc<WaylandFacts>>,
+     destroy: SurfaceDestroyer,
+ }
+ 
+ impl VulkanSurfaceHandle {
+-    pub(crate) fn new(instance: Arc<VulkanInstanceShared>, raw: vk::SurfaceKHR, is_wayland: bool) -> Self {
+-        Self { raw, is_wayland, destroy: SurfaceDestroyer::Live { instance } }
++    pub(crate) fn new(instance: Arc<VulkanInstanceShared>, raw: vk::SurfaceKHR, wayland: Option<Arc<WaylandFacts>>) -> Self {
++        Self { raw, is_wayland: wayland.is_some(), wayland, destroy: SurfaceDestroyer::Live { instance } }
++    }
++
++    /// What `device` offers for this surface.
++    ///
++    /// # Safety
++    ///
++    /// `instance` must own this surface and `device`.
++    pub(crate) unsafe fn facts(
++        &self,
++        instance: &vk::Instance,
++        device: vk::PhysicalDevice,
++    ) -> Result<Arc<SurfaceFacts>, VulkanError> {
++        // SAFETY: as the caller guarantees.
++        let query = || unsafe { SurfaceFacts::query(instance, device, self.raw) };
++        match &self.wayland {
++            Some(shared) => shared.get(device, query),
++            None => query().map(Arc::new),
++        }
++    }
++
++    /// Has the next [`Self::facts`] ask the driver.
++    pub(crate) fn forget_facts(&self) {
++        if let Some(shared) = &self.wayland {
++            shared.forget();
++        }
+     }
+ 
+     #[cfg(test)]
+@@ -49,7 +77,7 @@ impl VulkanSurfaceHandle {
+         raw: vk::SurfaceKHR,
+         on_drop: impl FnOnce(vk::SurfaceKHR) + Send + Sync + 'static,
+     ) -> Self {
+-        Self { raw, is_wayland: false, destroy: SurfaceDestroyer::Hook(Some(Box::new(on_drop))) }
++        Self { raw, is_wayland: false, wayland: None, destroy: SurfaceDestroyer::Hook(Some(Box::new(on_drop))) }
+     }
+ }
+ 
+@@ -232,11 +260,14 @@ impl VulkanInstance {
+             }
+         };
+ 
+-        let is_wayland = cfg!(target_os = "linux")
+-            && matches!((display, window), (Some(RawDisplayHandle::Wayland(_)), RawWindowHandle::Wayland(_)));
++        let wayland = match display {
++            #[cfg(target_os = "linux")]
++            Some(RawDisplayHandle::Wayland(d)) => Some(self.shared.wayland_displays.of(d.display.as_ptr())),
++            _ => None,
++        };
+         Ok(VulkanSurface {
+             instance: Arc::clone(&self.shared),
+-            surface_handle: Arc::new(VulkanSurfaceHandle::new(Arc::clone(&self.shared), raw, is_wayland)),
++            surface_handle: Arc::new(VulkanSurfaceHandle::new(Arc::clone(&self.shared), raw, wayland)),
+             config_lock: Mutex::new(()),
+             state: Mutex::new(SurfaceState::Unconfigured),
+             configured_devices: Mutex::new(Vec::new()),
+@@ -259,7 +290,7 @@ impl VulkanInstance {
+         }
+         Ok(VulkanSurface {
+             instance: Arc::clone(&self.shared),
+-            surface_handle: Arc::new(VulkanSurfaceHandle::new(Arc::clone(&self.shared), raw, false)),
++            surface_handle: Arc::new(VulkanSurfaceHandle::new(Arc::clone(&self.shared), raw, None)),
+             config_lock: Mutex::new(()),
+             state: Mutex::new(SurfaceState::Unconfigured),
+             configured_devices: Mutex::new(Vec::new()),
+@@ -313,22 +344,9 @@ impl VulkanSurface {
+         if !self.instance.raw.has_surface() {
+             return Err(VulkanError::Unsupported("VK_KHR_surface"));
+         }
+-        let raw = self.surface_handle.raw;
+-        // SAFETY: `adapter.physical_device` and `raw` are live on `self.instance`.
+-        let caps = unsafe {
+-            self.instance.raw.get_physical_device_surface_capabilities(adapter.physical_device, raw)
+-        }
+-        .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", e))?;
+-        // SAFETY: `adapter.physical_device` and `raw` are live on `self.instance`.
+-        let vk_formats = unsafe {
+-            self.instance.raw.get_physical_device_surface_formats(adapter.physical_device, raw)
+-        }
+-        .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfaceFormatsKHR", e))?;
+-        // SAFETY: `adapter.physical_device` and `raw` are live on `self.instance`.
+-        let vk_modes = unsafe {
+-            self.instance.raw.get_physical_device_surface_present_modes(adapter.physical_device, raw)
+-        }
+-        .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfacePresentModesKHR", e))?;
++        // SAFETY: `adapter.physical_device` and the surface are live on `self.instance`.
++        let facts = unsafe { self.surface_handle.facts(&self.instance.raw, adapter.physical_device) }?;
++        let SurfaceFacts { caps, formats: vk_formats, modes: vk_modes } = &*facts;
+ 
+         let mut formats: Vec<TextureFormat> = Vec::new();
+         let mut format_capabilities: Vec<SurfaceFormatCapabilities> = Vec::new();
+@@ -351,7 +369,7 @@ impl VulkanSurface {
+         }
+ 
+         let mut present_modes: Vec<PresentMode> = Vec::new();
+-        for m in vk_modes {
++        for &m in vk_modes {
+             let mapped = match m {
+                 vk::PresentModeKHR::IMMEDIATE => Some(PresentMode::Immediate),
+                 vk::PresentModeKHR::MAILBOX => Some(PresentMode::Mailbox),
+diff --git a/crates/rune-gpu/src/vulkan/surface_facts.rs b/crates/rune-gpu/src/vulkan/surface_facts.rs
+new file mode 100644
+index 00000000..63c330c6
+--- /dev/null
++++ b/crates/rune-gpu/src/vulkan/surface_facts.rs
+@@ -0,0 +1,98 @@
++//! What a physical device offers for a surface: capabilities, formats and present modes.
++//!
++//! On Wayland these depend on the driver and the compositor's globals alone, never on the
++//! surface, but Mesa has nowhere to keep them before a swapchain exists: each
++//! `vkGetPhysicalDeviceSurface*` call binds the compositor's globals again and waits for two
++//! round trips. A surface asks ten times on its way to a first frame, and a compositor that is
++//! busy drawing answers once a frame. So the surfaces of one display share the first answer.
++
++use core::ffi::c_void;
++use std::sync::{Arc, Mutex, Weak};
++
++use super::vk_ffi as vk;
++use super::{VulkanError, lock_unpoison};
++
++pub(crate) struct SurfaceFacts {
++    pub(crate) caps: vk::SurfaceCapabilitiesKHR,
++    pub(crate) formats: Vec<vk::SurfaceFormatKHR>,
++    pub(crate) modes: Vec<vk::PresentModeKHR>,
++}
++
++impl SurfaceFacts {
++    /// Asks the driver.
++    ///
++    /// # Safety
++    ///
++    /// `device` and `surface` must belong to `instance`.
++    pub(crate) unsafe fn query(
++        instance: &vk::Instance,
++        device: vk::PhysicalDevice,
++        surface: vk::SurfaceKHR,
++    ) -> Result<Self, VulkanError> {
++        // SAFETY: as the caller guarantees.
++        unsafe {
++            Ok(Self {
++                caps: instance
++                    .get_physical_device_surface_capabilities(device, surface)
++                    .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", e))?,
++                formats: instance
++                    .get_physical_device_surface_formats(device, surface)
++                    .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfaceFormatsKHR", e))?,
++                modes: instance
++                    .get_physical_device_surface_present_modes(device, surface)
++                    .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfacePresentModesKHR", e))?,
++            })
++        }
++    }
++}
++
++/// The answers for the surfaces of one `wl_display`, by physical device.
++#[derive(Default)]
++pub(crate) struct WaylandFacts {
++    known: Mutex<Vec<(vk::PhysicalDevice, Arc<SurfaceFacts>)>>,
++}
++
++impl WaylandFacts {
++    /// The known answer, or what `query` says. A failure isn't kept.
++    pub(crate) fn get(
++        &self,
++        device: vk::PhysicalDevice,
++        query: impl FnOnce() -> Result<SurfaceFacts, VulkanError>,
++    ) -> Result<Arc<SurfaceFacts>, VulkanError> {
++        let mut known = lock_unpoison(&self.known);
++        if let Some((_, facts)) = known.iter().find(|(d, _)| *d == device) {
++            return Ok(Arc::clone(facts));
++        }
++        let facts = Arc::new(query()?);
++        known.push((device, Arc::clone(&facts)));
++        Ok(facts)
++    }
++
++    /// Asks again next time, for when a swapchain made from the answer was refused.
++    pub(crate) fn forget(&self) {
++        lock_unpoison(&self.known).clear();
++    }
++}
++
++/// [`WaylandFacts`] per display, on the instance. Only surfaces keep them alive, and a display
++/// outlives its surfaces, so an address that is used again never finds another display's facts.
++#[derive(Default)]
++pub struct WaylandDisplays(Mutex<Vec<(usize, Weak<WaylandFacts>)>>);
++
++impl WaylandDisplays {
++    pub(crate) fn of(&self, display: *mut c_void) -> Arc<WaylandFacts> {
++        let mut displays = lock_unpoison(&self.0);
++        displays.retain(|(_, facts)| facts.strong_count() > 0);
++        let address = display.addr();
++        if let Some(facts) = displays.iter().find(|(d, _)| *d == address).and_then(|(_, f)| f.upgrade()) {
++            return facts;
++        }
++        let facts = Arc::new(WaylandFacts::default());
++        displays.push((address, Arc::downgrade(&facts)));
++        facts
++    }
++}
++
++#[cfg(test)]
++#[path = "surface_facts_tests.rs"]
++mod tests;
+diff --git a/crates/rune-gpu/src/vulkan/surface_facts_tests.rs b/crates/rune-gpu/src/vulkan/surface_facts_tests.rs
+new file mode 100644
+index 00000000..995632ac
+--- /dev/null
++++ b/crates/rune-gpu/src/vulkan/surface_facts_tests.rs
+@@ -0,0 +1,62 @@
++use core::cell::Cell;
++
++use super::*;
++
++fn device(raw: usize) -> vk::PhysicalDevice {
++    // SAFETY: an opaque handle that no driver sees here.
++    unsafe { core::mem::transmute::<usize, vk::PhysicalDevice>(raw) }
++}
++
++fn facts() -> Result<SurfaceFacts, VulkanError> {
++    Ok(SurfaceFacts {
++        caps: Default::default(),
++        formats: Vec::new(),
++        modes: vec![vk::PresentModeKHR::FIFO],
++    })
++}
++
++#[test]
++fn surfaces_of_one_display_ask_the_driver_once() {
++    let displays = WaylandDisplays::default();
++    let display = 0x1000 as *mut c_void;
++    let (first, second) = (displays.of(display), displays.of(display));
++    let asked = Cell::new(0);
++    for surface in [&first, &second, &first] {
++        let known = surface.get(device(1), || {
++            asked.set(asked.get() + 1);
++            facts()
++        });
++        assert_eq!(known.unwrap().modes, [vk::PresentModeKHR::FIFO]);
++    }
++    assert_eq!(asked.get(), 1);
++    // Another GPU, another compositor, and after a refusal.
++    let ask = |of: &WaylandFacts, d| {
++        of.get(device(d), || {
++            asked.set(asked.get() + 1);
++            facts()
++        })
++        .unwrap();
++        asked.get()
++    };
++    assert_eq!(ask(&first, 2), 2);
++    assert_eq!(ask(&displays.of(0x2000 as *mut c_void), 1), 3);
++    first.forget();
++    assert_eq!(ask(&second, 1), 4);
++}
++
++#[test]
++fn a_failure_is_not_kept() {
++    let known = WaylandDisplays::default().of(0x1000 as *mut c_void);
++    assert!(known.get(device(1), || Err(VulkanError::Unsupported("test"))).is_err());
++    assert!(known.get(device(1), facts).is_ok());
++}
++
++#[test]
++fn a_display_at_a_used_address_starts_empty() {
++    let displays = WaylandDisplays::default();
++    let display = 0x1000 as *mut c_void;
++    let known = displays.of(display);
++    known.get(device(1), facts).unwrap();
++    drop(known);
++    assert!(displays.of(display).get(device(1), || Err(VulkanError::Unsupported("asked"))).is_err());
++}
+diff --git a/crates/rune-gpu/src/vulkan/swapchain.rs b/crates/rune-gpu/src/vulkan/swapchain.rs
+index e1ad4126..939a7882 100644
+--- a/crates/rune-gpu/src/vulkan/swapchain.rs
++++ b/crates/rune-gpu/src/vulkan/swapchain.rs
+@@ -11,6 +11,7 @@ use super::vk_ffi as vk;
+ use super::{VulkanError, check_same_device, lock_unpoison};
+ use super::device::VulkanDeviceShared;
+ use super::display_timing::{self, PresentTimingState};
++use super::surface_facts::SurfaceFacts;
+ use super::surface::VulkanSurfaceHandle;
+ use super::sync::{RetainedObject, VulkanQueue, submit_empty_drain};
+ use crate::types::{Extent3d, PastPresentationTiming, SurfaceConfiguration, SurfaceStatus, TextureFormat};
+@@ -358,29 +359,23 @@ impl VulkanSwapchain {
+         }
+         let (inst, phd) = (&device.instance.raw, device.physical_device);
+         // SAFETY: `phd` and `surface` belong to `device.instance`, and `graphics_queue_family` is valid on `phd`.
+-        let (caps, formats, modes) = unsafe {
++        let facts = unsafe {
+             let can_present = inst
+                 .get_physical_device_surface_support(phd, device.graphics_queue_family, surface)
+                 .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfaceSupportKHR", e))?;
+             if !can_present {
+                 return Err(VulkanError::Unsupported("graphics queue family does not support presenting to surface"));
+             }
+-            (
+-                inst.get_physical_device_surface_capabilities(phd, surface)
+-                    .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", e))?,
+-                inst.get_physical_device_surface_formats(phd, surface)
+-                    .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfaceFormatsKHR", e))?,
+-                inst.get_physical_device_surface_present_modes(phd, surface)
+-                    .map_err(|e| VulkanError::from_vk("vkGetPhysicalDeviceSurfacePresentModesKHR", e))?,
+-            )
++            surface_handle.facts(inst, phd)?
+         };
++        let SurfaceFacts { caps, formats, modes } = &*facts;
+         let supports_mutable = device.has_image_format_list
+             && device.enabled_extensions.contains(&vk::KHR_SWAPCHAIN_MUTABLE_FORMAT_NAME);
+         let old_handle = old
+             .filter(|o| Arc::ptr_eq(&o.generation.device, device))
+             .map_or(vk::SwapchainKHR::null(), |o| o.generation.raw);
+         let Some(mut plan) =
+-            plan_swapchain_create(surface, config, &caps, &formats, &modes, supports_mutable, surface_handle.is_wayland && device.has_incremental_present, old_handle)?
++            plan_swapchain_create(surface, config, caps, formats, modes, supports_mutable, surface_handle.is_wayland && device.has_incremental_present, old_handle)?
+         else {
+             return Ok(None);
+         };
+@@ -394,7 +389,10 @@ impl VulkanSwapchain {
+         }
+         // SAFETY: `plan.create_info` and any chained `format_list` reference live handles/slices on `device`.
+         let raw = unsafe { device.raw.create_swapchain(&plan.create_info) }
+-            .map_err(|e| VulkanError::from_vk("vkCreateSwapchainKHR", e))?;
++            .map_err(|e| {
++                surface_handle.forget_facts();
++                VulkanError::from_vk("vkCreateSwapchainKHR", e)
++            })?;
+         let mut guard = SwapchainBuildGuard { device, raw, views: Vec::new(), semaphores: Vec::new() };
+ 
+         // SAFETY: `guard.raw` is a newly created live `VkSwapchainKHR`.

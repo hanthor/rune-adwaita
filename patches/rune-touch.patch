@@ -1,0 +1,148 @@
+diff --git a/crates/rune-host/src/overlay/draw/mod.rs b/crates/rune-host/src/overlay/draw/mod.rs
+--- a/crates/rune-host/src/overlay/draw/mod.rs
++++ b/crates/rune-host/src/overlay/draw/mod.rs
+@@ -128,6 +128,7 @@
+         let _input = (!matches!(input, Input::Focus(_) | Input::EnteredKeys(_) | Input::ClearEnteredKeys(_))
+             && !(matches!(input, Input::Ime(_)) && !self.options.keys.takes_keys()))
+             .then(crate::input::time::arrived_now);
++        let mods = app.rt().held_mods();
+         match input {
+             Input::Move(x, y) => {
+                 self.native_surface_move(app, x, y);
+@@ -141,18 +142,22 @@
+                 self.dispatch_pointer(app, pointer_inject::InputSource::Native, crate::PointerInput::Cancel);
+                 return;
+             }
++            Input::Touch(phase, x, y) => {
++                self.native_surface_touch(app, phase, x, y);
++                return;
++            }
+             Input::Button(down) => {
+-                self.native_button(app, crate::PointerButton::Primary, down);
++                self.native_button_with(app, crate::PointerButton::Primary, down, mods);
+                 if !self.dispatch_immediate_pointer(app) { self.release_frame_hold(); }
+                 return;
+             }
+             Input::Secondary(down) => {
+-                self.native_button(app, crate::PointerButton::Secondary, down);
++                self.native_button_with(app, crate::PointerButton::Secondary, down, mods);
+                 if !self.dispatch_immediate_pointer(app) { self.release_frame_hold(); }
+                 return;
+             }
+             Input::ExtraButton(button, down) => {
+-                self.native_button(app, button, down);
++                self.native_button_with(app, button, down, mods);
+                 if !self.dispatch_immediate_pointer(app) { self.release_frame_hold(); }
+                 return;
+             }
+diff --git a/crates/rune-host/src/overlay/pointer_inject.rs b/crates/rune-host/src/overlay/pointer_inject.rs
+--- a/crates/rune-host/src/overlay/pointer_inject.rs
++++ b/crates/rune-host/src/overlay/pointer_inject.rs
+@@ -530,13 +530,19 @@
+ 
+     /// Native non-primary button routed through `PointerOwnership` and the shared button seam.
+     #[doc(hidden)] pub fn native_button(&mut self, app: &mut dyn OverlayApp, button: PointerButton, pressed: bool) {
++        self.native_button_with(app, button, pressed, crate::window::map_mods(self.mods));
++    }
++
++    /// The same with these modifiers: a surface with a connection of its own hears of them there,
++    /// and winit doesn't.
++    #[doc(hidden)] pub fn native_button_with(&mut self, app: &mut dyn OverlayApp, button: PointerButton, pressed: bool, mods: Mods) {
+         let ev = if pressed {
+             OwnershipEvent::Down { source: InputSource::Native, button }
+         } else {
+             OwnershipEvent::Up { source: InputSource::Native, button }
+         };
+         if self.pointer_owner.step(ev).is_empty() { return; }
+-        self.dispatch_button(app, InputSource::Native, button, pressed, None, crate::window::map_mods(self.mods));
++        self.dispatch_button(app, InputSource::Native, button, pressed, None, mods);
+     }
+ 
+     /// Native winit `MouseWheel` routed through `PointerOwnership` and `host_events::wheel`.
+@@ -575,6 +581,26 @@
+         self.begin_drag_out(app.rt_mut());
+     }
+ 
++    /// Wayland's touches, as `handle_touch` has those of winit.
++    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
++    #[doc(hidden)] pub fn native_surface_touch(&mut self, app: &mut dyn OverlayApp, phase: crate::TouchPhase, x: f32, y: f32) {
++        let ends = matches!(phase, crate::TouchPhase::Ended | crate::TouchPhase::Cancelled);
++        if self.pointer_owner.is_injected() && !(ends && app.rt().touching()) { return; }
++        let (zoom, time) = (app.rt().zoom(), app.rt().input_clock());
++        app.driver(|rt, app| rt.touch(app, 0, phase, x / zoom, y / zoom, time));
++        let starts = phase == crate::TouchPhase::Started;
++        if starts && app.rt().touching() {
++            let _ = self.pointer_owner.step(OwnershipEvent::TouchStart);
++        }
++        self.begin_drag_out(app.rt_mut());
++        self.dirty = true;
++        if !((starts || ends) && self.dispatch_immediate_pointer(app)) { self.release_frame_hold(); }
++        if ends && !app.rt().touching() && !self.pointer_owner.is_injected() {
++            let still = app.rt().any_button_down();
++            let _ = self.pointer_owner.step(if still { OwnershipEvent::TouchEnd } else { OwnershipEvent::Reset });
++        }
++    }
++
+     /// Test helper: publishes an explicit `(origin_px, scale)` snapshot when `presence.shown()`,
+     /// or `None` while hidden/fading, matching `publish_screen_transform` without a real window.
+     #[cfg(any(test, feature = "test-hooks"))]
+diff --git a/crates/rune-host/src/platform/layer_shell/devices.rs b/crates/rune-host/src/platform/layer_shell/devices.rs
+--- a/crates/rune-host/src/platform/layer_shell/devices.rs
++++ b/crates/rune-host/src/platform/layer_shell/devices.rs
+@@ -197,9 +197,7 @@
+                 self.apply_touch(seat, touch::Event::Cancel);
+             }
+             RoutedSeatEvent::TouchGone { seat, reset_dnd } => {
+-                if let Some(mut finger) = self.fingers.remove(&seat) {
+-                    touch::step(&mut finger, touch::Event::Gone);
+-                }
++                self.apply_touch(seat, touch::Event::Cancel);
+                 self.step_all_catcher_gestures_for_seat(seat, outside_machine::GestureEvent::TouchCancel);
+                 if reset_dnd { self.dnd.reset_serial(); }
+             }
+@@ -437,13 +435,18 @@
+             }
+         };
+         for effect in effects {
+-            self.input.push(match effect {
+-                touch::Effect::Move(x, y) => Input::Move(x, y),
+-                touch::Effect::Press => Input::Button(true),
+-                touch::Effect::Release => Input::Button(false),
+-                touch::Effect::Leave => Input::Leave,
+-                touch::Effect::Cancel => Input::Cancel,
+-            });
++            let phase = match effect {
++                touch::Effect::Move(x, y) => {
++                    self.finger_at = (x, y);
++                    if matches!(event, touch::Event::Down { .. }) { continue; }
++                    crate::TouchPhase::Moved
++                }
++                touch::Effect::Press => crate::TouchPhase::Started,
++                touch::Effect::Release => crate::TouchPhase::Ended,
++                touch::Effect::Cancel => crate::TouchPhase::Cancelled,
++                touch::Effect::Leave => continue,
++            };
++            self.input.push(Input::Touch(phase, self.finger_at.0, self.finger_at.1));
+         }
+     }
+ 
+diff --git a/crates/rune-host/src/platform/layer_shell.rs b/crates/rune-host/src/platform/layer_shell.rs
+--- a/crates/rune-host/src/platform/layer_shell.rs
++++ b/crates/rune-host/src/platform/layer_shell.rs
+@@ -62,6 +62,8 @@
+ 
+ #[doc(hidden)] pub enum Input {
+     Move(f32, f32), Leave, Cancel, Button(bool), Secondary(bool), ExtraButton(crate::PointerButton, bool),
++    /// The finger on the surface, of which there is one at a time.
++    Touch(crate::TouchPhase, f32, f32),
+     Wheel(crate::input::host_events::WheelInput),
+     Pinch { delta: f64, phase: crate::GesturePhase, cancelled: bool },
+     Rotate { degrees: f32, phase: crate::GesturePhase, cancelled: bool },
+@@ -185,6 +187,7 @@
+     #[doc(hidden)] pub pointer_axes: rune_core::fx::FxHashMap<u32, pointer::State>,
+     /// Per-seat active finger state; one finger per seat acts as the primary button.
+     #[doc(hidden)] pub fingers: rune_core::fx::FxHashMap<u32, touch::State>,
++    #[doc(hidden)] pub finger_at: (f32, f32),
+     #[doc(hidden)] pub pinch: pinch::State,
+     /// Per-seat UI-thread XKB, modifier, and repeat state (`!Send` via libxkbcommon).
+     #[doc(hidden)] pub keyboards: rune_core::fx::FxHashMap<u32, SeatKeyboardState>,

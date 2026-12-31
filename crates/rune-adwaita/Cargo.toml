@@ -22,3 +22,5 @@ roxmltree = "0.21"
 rune = { workspace = true }
 rune-blueprint = { path = "../rune-blueprint", optional = true }
 rune-headless = { workspace = true }
+# Its scroll bar.
+rune-kit-core = { workspace = true }
