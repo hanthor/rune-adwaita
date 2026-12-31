@@ -72,6 +72,7 @@ pub struct Sidebar<A> {
     sections: Vec<Vec<SidebarItem>>,
     selected: Option<String>,
     searchable: bool,
+    body: Option<Box<dyn Widget<A>>>,
     header_end: Vec<Box<dyn Widget<A>>>,
     empty: String,
     search_placeholder: String,
@@ -87,6 +88,7 @@ impl<A: App> Sidebar<A> {
             sections: Vec::new(),
             selected: None,
             searchable: false,
+            body: None,
             header_end: Vec::new(),
             empty: "No Results Found".into(),
             search_placeholder: "Search settings".into(),
@@ -98,6 +100,13 @@ impl<A: App> Sidebar<A> {
     /// Adds a widget to the end of the header bar, usually the main menu.
     pub fn header_end(mut self, widget: impl Widget<A> + 'static) -> Self {
         self.header_end.push(Box::new(widget));
+        self
+    }
+
+    /// Fills the sidebar with a widget that scrolls itself, such as a [`crate::ListView`], in
+    /// place of the items.
+    pub fn body(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.body = Some(Box::new(widget));
         self
     }
 
@@ -165,6 +174,10 @@ impl<A: App> Sidebar<A> {
         let mut pane = col().h_full().child(Box::new(bar).build(b));
         if searching {
             pane = pane.child(search_bar(b, self.search_placeholder));
+        }
+        if let Some(body) = self.body {
+            let body = body.build(b).grow(1.0).shrink().min_h(0.0);
+            return pane.child(body.w_full());
         }
         let empty = self.sections.iter().all(Vec::is_empty);
         let mut items = col().key("sidebar-items").w_full().py(6.0);

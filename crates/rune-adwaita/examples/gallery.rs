@@ -16,6 +16,7 @@ struct Gallery {
     mode: String,
     asking: bool,
     dark: bool,
+    station: Option<String>,
 }
 
 impl Default for Gallery {
@@ -33,6 +34,7 @@ impl Default for Gallery {
             mode: "dynamic".into(),
             asking: false,
             dark: false,
+            station: None,
         }
     }
 }
@@ -141,6 +143,45 @@ impl Gallery {
     }
 }
 
+/// A header before every hundred of the made-up tide stations.
+const SECTION: usize = 101;
+
+impl Gallery {
+    fn lists(&self) -> Page<Self> {
+        let count = 24 * SECTION;
+        let id = |i: usize| match i % SECTION {
+            0 => format!("section-{}", i / SECTION),
+            _ => format!("station-{}", i - i / SECTION - 1),
+        };
+        let list = ListView::new(
+            "stations",
+            count,
+            move |_: &Self, i| id(i).into(),
+            |_, row| -> Box<dyn Widget<Self>> {
+                let (section, n) = (row.index / SECTION, row.index % SECTION);
+                if row.header {
+                    return Box::new(ListHeader::new(format!("Coast {}", section + 1)));
+                }
+                let name = format!("Station {}", section * (SECTION - 1) + n);
+                let depth = format!("{} m deep", 2 + (row.index * 7) % 31);
+                let mut words = vbox(2.0).child(Label::new(name));
+                // Rows needn't be one height.
+                if row.index % 3 == 0 {
+                    words = words.child(Label::new(depth).dimmed());
+                }
+                Box::new(words)
+            },
+        )
+        .label("Tide stations")
+        .revision(0)
+        .headers((0..count).step_by(SECTION))
+        .separators()
+        .selected(self.station.clone())
+        .on_select(|a: &mut Self, id, _| a.station = Some(id));
+        Page::fill("Long Lists", list)
+    }
+}
+
 impl App for Gallery {
     fn preferences(&self, system: Preferences) -> Preferences {
         let accent = if self.dark {
@@ -168,6 +209,7 @@ impl App for Gallery {
                             .on_press(|a: &mut Self, _| a.page = "rows".into()),
                     ),
             ),
+            "lists" => self.lists(),
             _ => self.rows(),
         };
         let dialog = self.asking.then(|| {
@@ -186,6 +228,7 @@ impl App for Gallery {
             .section([
                 SidebarItem::new("rows", "Rows").icon("view-list-symbolic"),
                 SidebarItem::new("status", "Status Page").icon("face-smile-big-symbolic"),
+                SidebarItem::new("lists", "Long Lists").icon("view-continuous-symbolic"),
             ])
             .selected(&self.page)
             .on_select(|a: &mut Self, id, _| a.page = id);
@@ -199,6 +242,7 @@ fn main() {
         .scenes(&[
             ("dark", |s| s.app.dark = true),
             ("status", |s| s.app.page = "status".into()),
+            ("lists", |s| s.app.page = "lists".into()),
             ("dialog", |s| s.app.asking = true),
         ])
         .run(|_| Gallery::default());
