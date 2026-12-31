@@ -41,6 +41,7 @@ mod controls;
 mod dialog;
 #[cfg(feature = "gsettings")]
 pub mod gsettings;
+mod list;
 mod page;
 mod rows;
 pub mod shell;
@@ -56,6 +57,7 @@ pub use app::{App, Application, Build, Event, FONTS, Handle, Shell, ViewCx, font
 pub use button::{Button, ButtonStyle};
 pub use controls::{Choice, ToggleGroup};
 pub use dialog::{AboutDialog, AlertDialog, Dialog, ResponseStyle, ShortcutsDialog};
+pub use list::{ListHeader, ListRow, ListView};
 pub use page::{Page, PreferencesGroup};
 pub use rows::{
     ActionRow, ButtonRow, ComboRow, EntryRow, ExpanderRow, NavigationRow, RadioRow, Row, RowInfo,
@@ -79,11 +81,11 @@ pub mod prelude {
     pub use crate::{
         AboutDialog, ActionRow, AlertDialog, App, Application, Avatar, Button, ButtonRow,
         ButtonStyle, Carousel, CheckButton, Choice, Clamp, ComboRow, Container, Dialog, Entry,
-        EntryRow, Event, ExpanderRow, Handle, HeaderBar, Image, Label, LabelStyle, Menu,
-        MenuButton, NavigationRow, Page, Paragraph, PreferencesGroup, ProgressBar, RadioRow,
-        ResponseStyle, Restored, Row, Separator, ShortcutLabel, ShortcutsDialog, Sidebar,
-        SidebarItem, Slider, SliderRow, SpinButton, SpinRow, Spinner, SplitButton, StatusPage,
-        Switch, SwitchRow, TabBar, ToggleGroup, View, ViewCx, ViewSwitcher, Widget, Window, hbox,
-        vbox, wrap_box,
+        EntryRow, Event, ExpanderRow, Handle, HeaderBar, Image, Label, LabelStyle, ListHeader,
+        ListRow, ListView, Menu, MenuButton, NavigationRow, Page, Paragraph, PreferencesGroup,
+        ProgressBar, RadioRow, ResponseStyle, Restored, Row, Separator, ShortcutLabel,
+        ShortcutsDialog, Sidebar, SidebarItem, Slider, SliderRow, SpinButton, SpinRow, Spinner,
+        SplitButton, StatusPage, Switch, SwitchRow, TabBar, ToggleGroup, View, ViewCx,
+        ViewSwitcher, Widget, Window, hbox, vbox, wrap_box,
     };
 }

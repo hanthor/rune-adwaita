@@ -230,6 +230,10 @@ pub(crate) struct UiState {
     pub searching: bool,
     /// Whether there is a sidebar to search, so that typing anywhere starts it.
     pub searchable: Cell<bool>,
+    /// The context menu a list has open.
+    pub context: Option<crate::list::OpenMenu>,
+    /// Where a range selected with Shift starts, by list key.
+    pub anchors: HashMap<String, String>,
 }
 
 impl UiState {

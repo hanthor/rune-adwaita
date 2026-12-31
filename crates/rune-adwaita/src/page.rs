@@ -220,6 +220,7 @@ enum Body<A> {
     Groups(Vec<PreferencesGroup<A>>),
     Status(StatusPage<A>),
     Content(Box<dyn Widget<A>>),
+    Fill(Box<dyn Widget<A>>),
 }
 
 /// One screen of content under a header bar: groups of rows, or a [`StatusPage`].
@@ -322,6 +323,15 @@ impl<A: App> Page<A> {
         }
     }
 
+    /// A page its content fills and that doesn't scroll itself, for what does, such as a
+    /// [`crate::ListView`].
+    pub fn fill(title: impl Into<String>, content: impl Widget<A> + 'static) -> Self {
+        Self {
+            body: Body::Fill(Box::new(content)),
+            ..Self::new(title)
+        }
+    }
+
     /// Adds a widget to the start of the header bar.
     pub fn header_start(mut self, widget: impl Widget<A> + 'static) -> Self {
         self.header_start.push(Box::new(widget));
@@ -384,6 +394,14 @@ impl<A: App> Page<A> {
         if let Some((message, button)) = self.banner {
             page = page.child(banner(b, message, button));
         }
+        if let Body::Fill(content) = self.body {
+            let content = content.build(b).grow(1.0).shrink().min_h(0.0);
+            page = page.child(content.w_full());
+            return match self.bottom {
+                Some(bar) => page.child(bar.build(b)),
+                None => page,
+            };
+        }
         // Keyed by title so each page has its own scroll position.
         let scroll = col()
             .key(format!("page-{}", self.title))
@@ -414,6 +432,7 @@ impl<A: App> Page<A> {
                 }
                 scroll.child(content)
             }
+            Body::Fill(_) => unreachable!("returned above"),
         });
         match bottom {
             Some(bar) => page.child(bar),
