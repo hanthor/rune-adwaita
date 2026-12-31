@@ -3,22 +3,24 @@
 //! Like GTK, this looks an icon up at run time, so an app shows the desktop's own icons and
 //! ships none. The few glyphs that widgets cannot do without have a built-in fallback.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use rune::image::raster_rgba_contain;
+use rune::image::{ImageLimits, raster_rgba_contain, svg_rgba, themed_icon_rgba};
 use rune::{
     Color, El, Icon, IconSource, OwnedIcon, Pixels, SurfaceFit, SvgRasterOptions, el, icon,
     svg_rgba_with_options,
 };
 
-const CONTEXTS: [&str; 10] = [
+const CONTEXTS: [&str; 11] = [
     "actions",
     "apps",
     "categories",
     "devices",
+    "emblems",
     "emotes",
     "legacy",
     "mimetypes",
@@ -28,10 +30,15 @@ const CONTEXTS: [&str; 10] = [
 ];
 
 /// Drawn for this library, for systems without an icon theme.
-static FALLBACKS: [Icon; 14] = [
+static FALLBACKS: [Icon; 15] = [
     glyph(
         "adw-expander-arrow-symbolic",
         r#"<path d="M3 5.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
+    // GNOME draws this one itself (altTab.js `drawArrow`).
+    glyph(
+        "switcher-arrow-symbolic",
+        r#"<path d="M0 0h16L8 8z" fill="currentColor" stroke="currentColor" stroke-width="2"/>"#,
     ),
     // GTK apps get this one from inside libadwaita, so no theme has it.
     glyph(
@@ -98,10 +105,101 @@ const fn glyph(name: &'static str, body: &'static str) -> Icon {
 
 thread_local! {
     static CACHE: RefCell<HashMap<(String, u32), Option<IconSource>>> = RefCell::default();
+    /// The [`generation`] of what is in there.
+    static CACHED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The user's theme and the folders of it and of those it builds on. Empty for Adwaita, which is
+/// where icons come from anyway.
+static THEME: RwLock<(String, Vec<PathBuf>)> = RwLock::new((String::new(), Vec::new()));
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The theme all icons come from.
+const ADWAITA: &str = "Adwaita";
+/// No theme builds on more than this.
+const MOST_THEMES: usize = 16;
+
+/// Icons come from the theme of this name from now on, and from Adwaita where it has none. Draw
+/// again after it, and load pictures again: [`generation`] says when. For a shell or an app that
+/// follows `org.gnome.desktop.interface icon-theme`.
+pub fn set_theme(name: &str) {
+    let name = if name == ADWAITA || !is_theme(name) {
+        ""
+    } else {
+        name
+    };
+    let mut theme = THEME.write().unwrap_or_else(|e| e.into_inner());
+    if theme.0 != name {
+        *theme = (name.to_owned(), folders(name, &data_dirs()));
+        GENERATION.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// Another number after each change of the theme.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
+/// Whether this may be the name of a folder with a theme in it.
+fn is_theme(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains('/')
+}
+
+/// The folders with the icons of the theme called `name` and of those it inherits, except for the
+/// ones every search ends with. Those drawn for one colour or for any size come first.
+fn folders(name: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut themes: Vec<String> = [name]
+        .into_iter()
+        .filter(|n| is_theme(n))
+        .map(String::from)
+        .collect();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(theme) = themes.get(at).cloned() {
+        at += 1;
+        let homes: Vec<PathBuf> = dirs.iter().map(|d| d.join("icons").join(&theme)).collect();
+        let index = homes
+            .iter()
+            .find_map(|h| std::fs::read_to_string(h.join("index.theme")).ok());
+        let Some(index) = index else { continue };
+        let list = |key: &str| {
+            let mut lines = index.lines().filter_map(|l| l.split_once('='));
+            let value = lines.find(|(k, _)| k.trim() == key).map(|(_, v)| v);
+            let parts = value.unwrap_or_default().split(',').map(str::trim);
+            parts
+                .filter(|p| !p.is_empty())
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        for parent in list("Inherits") {
+            let ends = [ADWAITA, "hicolor"].contains(&parent.as_str());
+            if !ends && is_theme(&parent) && !themes.contains(&parent) && themes.len() < MOST_THEMES
+            {
+                themes.push(parent);
+            }
+        }
+        let mut inside = list("Directories");
+        inside.retain(|d| !d.starts_with('/') && !d.split('/').any(|part| part == ".."));
+        inside.sort_by_key(|d| match d {
+            d if d.contains("symbolic") => 0,
+            d if d.contains("scalable") => 1,
+            d if d.contains("16") => 2,
+            _ => 3,
+        });
+        let inside = inside
+            .iter()
+            .flat_map(|d| homes.iter().map(move |h| h.join(d)));
+        found.extend(inside.filter(|d| d.is_dir()));
+    }
+    found
 }
 
 /// Folders added by [`add_search_path`]. Shared, as Rune may draw on another thread.
 static EXTRA: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+
+/// Folders added by [`add_data_dir`].
+static LAST: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
 /// Icons added by [`add`].
 static OWN: RwLock<Vec<(&'static str, &'static str)>> = RwLock::new(Vec::new());
@@ -171,6 +269,15 @@ pub fn add_search_path(dir: impl Into<PathBuf>) {
     CACHE.with_borrow_mut(HashMap::clear);
 }
 
+/// Also looks in the themes in `dir/icons`, after all others: they add names, and never replace the
+/// desktop's own icons.
+pub fn add_data_dir(dir: impl Into<PathBuf>) {
+    LAST.write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(dir.into());
+    CACHE.with_borrow_mut(HashMap::clear);
+}
+
 /// The icon called `name`, or `None` when no theme has it.
 pub fn lookup(name: &str) -> Option<IconSource> {
     load(name, REGULAR)
@@ -180,6 +287,10 @@ pub fn lookup(name: &str) -> Option<IconSource> {
 const REGULAR: u32 = 400;
 
 fn load(name: &str, weight: u32) -> Option<IconSource> {
+    let now = generation();
+    if CACHED.replace(now) != now {
+        CACHE.with_borrow_mut(HashMap::clear);
+    }
     let key = (name.to_owned(), weight);
     if let Some(hit) = CACHE.with_borrow(|c| c.get(&key).cloned()) {
         return hit;
@@ -198,12 +309,22 @@ fn load(name: &str, weight: u32) -> Option<IconSource> {
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(_, svg)| *svg);
-    let found = built_in
-        .and_then(|svg| parse(name, svg, weight))
-        .map(IconSource::from);
+    let read = |path: PathBuf| std::fs::read_to_string(path).ok();
+    let themed = {
+        let theme = THEME.read().unwrap_or_else(|e| e.into_inner());
+        let mut files = theme.1.iter().map(|d| d.join(format!("{name}.svg")));
+        files.find(|p| !name.contains('/') && p.is_file())
+    };
+    let found = (themed
+        .and_then(read)
+        .and_then(|svg| parse(name, &svg, weight)))
+    .or_else(|| parse(name, built_in?, weight))
+    .map(IconSource::from);
     let found = found.or_else(|| {
+        let last = || find(name, &LAST.read().unwrap_or_else(|e| e.into_inner()));
         own.or_else(|| find(name, &data_dirs()))
-            .and_then(|path| std::fs::read_to_string(path).ok())
+            .or_else(last)
+            .and_then(read)
             .and_then(|svg| parse(name, &svg, weight))
             .map(IconSource::from)
     });
@@ -300,7 +421,7 @@ pub fn any(name: &str, size: f32, color: Color) -> El {
 }
 
 /// Like [`any`] for a `GtkPicture`, which is often far wider than an icon.
-pub fn picture(name: &str, size: f32, color: Color) -> El {
+pub fn wide(name: &str, size: f32, color: Color) -> El {
     fitted(colorful_pixels(name, PICTURE_PIXELS), name, size, color)
 }
 
@@ -341,8 +462,62 @@ fn fitted(pixels: Option<Pixels>, name: &str, size: f32, color: Color) -> El {
 }
 
 /// `name` drawn `size` points square in `color`; an empty box of that size when it is missing.
+/// Where the layout runs from right to left, an icon that points along the line is turned around.
 pub fn symbolic(name: &str, size: f32, color: Color) -> El {
-    draw(lookup(name), size, color)
+    let icon = draw(lookup(name), size, color);
+    if points(name) {
+        icon.mirror_in_rtl()
+    } else {
+        icon
+    }
+}
+
+/// Whether the themes have another drawing of `name` for languages that are read from right to
+/// left, which is the usual one mirrored. The icons that are built in have none.
+fn points(name: &str) -> bool {
+    matches!(name, "go-next-symbolic" | "go-previous-symbolic")
+        || lookup(&format!("{name}-rtl")).is_some()
+}
+
+/// A full-colour icon at `points` square and `scale` pixels per point: an app's `Icon` key, which
+/// is a name in the icon themes or a path to a file. Drawn with [`El::pixels`]. Some apps name a
+/// symbolic icon, which is drawn in `color`.
+///
+/// This reads and rasterizes a file each time, so load icons once, off the thread that draws.
+pub fn picture(name: &str, points: u32, scale: u32, color: Color) -> Option<Pixels> {
+    // `foo` finds `foo-symbolic` too, but not as well as it finds a picture.
+    let symbolic = name.trim_end_matches(".svg").ends_with("-symbolic");
+    let made = if name.starts_with('/') {
+        let bytes = std::fs::read(name).ok()?;
+        let pixels = points.checked_mul(scale)?;
+        match Path::new(name).extension().is_some_and(|e| e == "svg") {
+            true => svg_rgba(&bytes, pixels).ok()?,
+            false => raster_rgba_contain(&bytes, pixels, pixels, ImageLimits::default()).ok()?,
+        }
+    } else {
+        // Some desktop files name the file rather than the icon.
+        let plain = [".png", ".svg", ".xpm"]
+            .iter()
+            .find_map(|e| name.strip_suffix(e));
+        let names = [plain.unwrap_or(name)];
+        let theme = THEME.read().unwrap_or_else(|e| e.into_inner()).0.clone();
+        let of = |theme: &str| themed_icon_rgba(&names, Some(theme), points, scale).ok()?;
+        let own = Some(theme).filter(|t| !t.is_empty());
+        own.and_then(|theme| of(&theme)).or_else(|| of(ADWAITA))?
+    };
+    let (width, height, mut rgba) = made;
+    // Rune leaves out text, and XTerm's icon is nothing else. The caller has a better one.
+    if rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+        return None;
+    }
+    if symbolic {
+        let hex = color.hex();
+        let rgb = u32::from_str_radix(hex.get(1..7).unwrap_or_default(), 16).unwrap_or(0);
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel[..3].copy_from_slice(&rgb.to_be_bytes()[1..]);
+        }
+    }
+    Some(Pixels::from_rgba(width, height, rgba))
 }
 
 /// Like [`symbolic`] with thinner lines, for big pictures (`-gtk-icon-weight`); a full-colour
@@ -362,12 +537,10 @@ fn parse(name: &str, svg: &str, weight: u32) -> Option<OwnedIcon> {
         REGULAR => name.to_owned(),
         _ => format!("{name}@{weight}"),
     };
-    if !svg.contains("gpa:")
-        && let Ok(icon) = OwnedIcon::from_restricted_svg(name.clone(), svg)
-    {
-        return Some(icon);
-    }
-    OwnedIcon::from_restricted_svg(name, &plain_svg(svg, weight)?).ok()
+    // Symbolic files name some grey. As `currentColor` it is one Rune can tint and dim.
+    plain_svg(svg, weight)
+        .and_then(|plain| OwnedIcon::from_restricted_svg(name.clone(), &plain).ok())
+        .or_else(|| OwnedIcon::from_restricted_svg(name, svg).ok())
 }
 
 /// What shapes keep, beside their colours.
@@ -637,6 +810,96 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_says_where_its_icons_are() {
+        let dir = std::env::temp_dir().join(format!("adw-theme-{}", std::process::id()));
+        let theme = |name: &str, index: &str, inside: &[&str]| {
+            let home = dir.join("icons").join(name);
+            for folder in inside {
+                std::fs::create_dir_all(home.join(folder)).unwrap();
+            }
+            std::fs::write(home.join("index.theme"), index).unwrap();
+        };
+        let index = "[Icon Theme]\nInherits=Under,Adwaita,hicolor,../x\nDirectories=16/apps,\
+                     scalable/apps,actions/symbolic,missing,../../secret,/etc\n[16/apps]\nSize=16\n";
+        let inside = [
+            "16/apps",
+            "scalable/apps",
+            "actions/symbolic",
+            "../../secret",
+        ];
+        theme("Over", index, &inside);
+        let index = "[Icon Theme]\nInherits=Over\nDirectories=scalable/apps\n";
+        theme("Under", index, &["scalable/apps"]);
+        let found = folders("Over", std::slice::from_ref(&dir));
+        let found: Vec<_> = found
+            .iter()
+            .map(|f| f.strip_prefix(dir.join("icons")).unwrap())
+            .collect();
+        let wanted = [
+            "Over/actions/symbolic",
+            "Over/scalable/apps",
+            "Over/16/apps",
+            "Under/scalable/apps",
+        ];
+        assert_eq!(found, wanted.map(Path::new));
+        for name in ["", "..", "../Over", "/etc", "None"] {
+            assert!(
+                folders(name, std::slice::from_ref(&dir)).is_empty(),
+                "{name}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_was_added_comes_last() {
+        let dir = std::env::temp_dir().join(format!("adw-added-{}", std::process::id()));
+        let status = dir.join("icons/hicolor/scalable/status");
+        std::fs::create_dir_all(&status).unwrap();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg>"#;
+        std::fs::write(status.join("adw-test-added-symbolic.svg"), svg).unwrap();
+        // It can't take the place of an icon that is there already.
+        std::fs::write(status.join("adw-test-kept-symbolic.svg"), "<svg/>").unwrap();
+        add([("adw-test-kept-symbolic", svg)]);
+        assert!(lookup("adw-test-added-symbolic").is_none());
+        add_data_dir(&dir);
+        assert!(lookup("adw-test-added-symbolic").is_some());
+        assert!(lookup("adw-test-kept-symbolic").is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bundled_icons_are_found() {
+        const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg>"#;
+        assert!(lookup("adw-test-bundled-symbolic").is_none());
+        add([("adw-test-bundled-symbolic", SVG)]);
+        assert!(lookup("adw-test-bundled-symbolic").is_some());
+    }
+
+    #[test]
+    fn pictures_from_files() {
+        let file = std::env::temp_dir().join(format!("adw-picture-{}.svg", std::process::id()));
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#f00"/></svg>"##;
+        std::fs::write(&file, svg).unwrap();
+        let found = picture(file.to_str().unwrap(), 16, 2, Color::BLACK);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(found.map(|p| p.size()), Some((32, 32)));
+        let red = rune::hex("#ff0000").unwrap();
+        assert_eq!(
+            red.hex(),
+            "#ff0000ff",
+            "picture() reads the colour from this"
+        );
+        assert!(picture("/no/such/file.png", 16, 1, Color::BLACK).is_none());
+        let words = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><text y="9">X</text></svg>"#;
+        std::fs::write(&file, words).unwrap();
+        let blank = picture(file.to_str().unwrap(), 16, 1, Color::BLACK);
+        std::fs::remove_file(&file).unwrap();
+        assert!(blank.is_none(), "nothing is to be seen in it");
+        assert!(picture("no-such-icon-anywhere", 16, 1, Color::BLACK).is_none());
+    }
+
+    #[test]
     fn newer_icons_are_cleaned() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:gpa="https://www.gtk.org/grappa"
             width="16" height="16" gpa:state="0" gpa:state-names="outline empty">
@@ -672,6 +935,14 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn what_points_along_the_line_is_known() {
+        const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg>"#;
+        add([("adw-test-points-symbolic-rtl", SVG)]);
+        assert!(points("adw-test-points-symbolic") && points("go-next-symbolic"));
+        assert!(!points("window-close-symbolic"));
     }
 
     #[test]

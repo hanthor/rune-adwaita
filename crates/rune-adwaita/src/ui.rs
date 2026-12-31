@@ -1625,7 +1625,7 @@ impl Painting {
                 {
                     picture
                 } else if class == "GtkPicture" {
-                    crate::icon::picture(&name, size, self.color(n, &s))
+                    crate::icon::wide(&name, size, self.color(n, &s))
                 } else {
                     crate::icon::any(&name, size, self.color(n, &s))
                 }

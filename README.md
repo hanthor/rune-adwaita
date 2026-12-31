@@ -100,6 +100,12 @@ Remote Desktop's login with a real keyring, but not the sharing itself. The othe
 on real hardware yet:
 `apps/tuna-settings/dev/mock-services.py cargo run -p tuna-settings -- display`.
 
+### In a desktop
+
+Tuna Settings runs once: `tuna-settings PANEL` turns the window that is open to that panel and brings
+it to the front. Runa Tuna, Tuna Desktop's shell on Rune, opens it that way from quick settings, and
+its `runa/settings` checks the two together.
+
 ### Compared with GNOME Settings
 
 `scripts/compare-settings.sh` opens GNOME Settings 51.1 and Tuna Settings in the same made-up
@@ -149,17 +155,57 @@ is installed.
 sway on Fedora 45, one page at a time through `vendor.conf`. CI keeps the pictures of both and
 of where they differ, and fails when more than 15% of a page differs.
 
+## Desktop shells
+
+`adw::shell` has the look of GNOME Shell 51: the top bar and its buttons, quick settings, the
+calendar, notifications, the overview's search, app tiles and dash, what goes over windows there,
+the window switcher and on-screen displays. Its functions give plain elements with sizes, colours
+and accessible names; the shell brings the state and the layer-shell surfaces.
+`adw::icon::picture` loads apps' icons, and `adw::icon::add` adds icons of your own.
+
+Runa Tuna, a proof of concept of Tuna Desktop's shell, is made with it, and is compared there with
+the GTK shell pixel by pixel. Sizes and colours come from that comparison.
+
 ## Menus from a panel
 
-Rune can't yet open real popups (`xdg_popup`) from a layer-shell surface, such as a desktop's top
-bar; a menu there has to be a second layer surface with another behind it that catches clicks.
-`patches/rune-layer-popups.patch` adds real ones, with tests and an example. Nothing here needs it. To
-use it, apply it to a checkout of Rune:
+Rune can't yet open popup menus from a layer-shell surface, such as a desktop's top bar.
+`patches/rune-layer-popups.patch` adds that, with tests and an example. Such menus are also
+on the accessibility bus, and can be used without a pointer. `adw::shell` works without it, but the
+menus of a real panel need it. To use it, apply it to a checkout of Rune:
 
 ```sh
+git apply path/to/rune-clipboard-serial.patch
 git apply path/to/rune-layer-popups.patch
+git apply path/to/rune-overlay-a11y.patch
+git apply path/to/rune-popup-blur.patch
+git apply path/to/rune-popup-scroll.patch
+git apply path/to/rune-svg-round.patch
+git apply path/to/rune-touch.patch
 cargo run -p rune --example panel_menu
 ```
+
+The third patch tells assistive technology which layer-shell surface has the keyboard. Without
+it, a screen reader says nothing of what is on one. The fourth one has the compositor blur what is
+behind a menu with a `system_material`, as Rune asks for on layer-shell surfaces already. The fifth
+one lets a menu's lists scroll as a window's do: a notch of the wheel glides, a touchpad's fling
+coasts on after the fingers lift, and a menu that moves draws at the display's rate, without the
+bar under it drawing too. The sixth one keeps circles and rounded corners round when
+a small SVG, such as a logo, is drawn big. The seventh one gives a layer-shell surface a finger's
+touches as touches, where Rune makes a mouse of them: then it can swipe, and rest for a menu. With
+it a press of the mouse no longer lets go of the modifiers that are held.
+
+The first patch lets a surface copy as soon as it has the keyboard. Without it, one that got no key
+press or click of its own has no Wayland serial to copy with, and what it copies is lost.
+
+`adw::shell::Glass` says which parts of the shell are translucent, and in which colour. Without one
+nothing is.
+
+GNOME's high contrast, bigger text and no animations are an `adw::shell::Look`, which the shell
+gives to `adw::shell::set_look` whenever the settings change.
+
+`patches/optional/rune-wayland-surface-facts.patch` is optional. With it a surface that opens during an
+animation no longer stops that animation while Mesa asks the compositor the same questions again.
+Tuna Desktop doesn't use it: frames that were lost are then drawn, which takes CPU time.
 
 ## Tests
 

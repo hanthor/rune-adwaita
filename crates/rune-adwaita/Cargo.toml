@@ -22,3 +22,5 @@ rune = { workspace = true }
 rune-blueprint = { path = "../rune-blueprint", optional = true }
 rune-desktop = { path = "../rune-desktop" }
 rune-headless = { workspace = true }
+# Its scroll bar.
+rune-kit-core = { workspace = true }

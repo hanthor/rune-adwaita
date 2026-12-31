@@ -1,0 +1,140 @@
+diff --git a/crates/rune-host/src/platform/layer_shell/seat/dispatch.rs b/crates/rune-host/src/platform/layer_shell/seat/dispatch.rs
+index 767d345a7..37a9aba50 100644
+--- a/crates/rune-host/src/platform/layer_shell/seat/dispatch.rs
++++ b/crates/rune-host/src/platform/layer_shell/seat/dispatch.rs
+@@ -343,6 +343,11 @@ impl Dispatch<WlKeyboard, SeatGlobal> for SeatRouterState {
+                     seat: seat_name,
+                     surface: surface.id().protocol_id(),
+                 });
++                state.serial_events.push(WaylandSerialEvent::KeyboardEntered {
++                    seat: seat_name,
++                    surface: surface.id().protocol_id(),
++                    serial,
++                });
+                 let next = resolve_key_surface(state, &surface);
+                 let mut stale = Vec::new();
+                 if let Some(slot) = state.seats.get_mut(&seat_name) {
+diff --git a/crates/rune-window/src/platform/wayland.rs b/crates/rune-window/src/platform/wayland.rs
+index 3100a3484..cdebdc461 100644
+--- a/crates/rune-window/src/platform/wayland.rs
++++ b/crates/rune-window/src/platform/wayland.rs
+@@ -46,6 +46,8 @@ pub enum WaylandSerialEvent {
+     PointerButton { seat: u32, serial: u32, pressed: bool },
+     TouchDown { seat: u32, surface: u32, serial: u32 },
+     KeyboardEnter { seat: u32, surface: u32 },
++    /// The serial of the `KeyboardEnter` just before.
++    KeyboardEntered { seat: u32, surface: u32, serial: u32 },
+     KeyboardLeave { seat: u32, surface: u32 },
+     KeyboardKey { seat: u32, serial: u32, pressed: bool },
+     SurfaceDestroyed { surface: u32 },
+diff --git a/crates/rune-window/src/unix/wayland/seat/keyboard.rs b/crates/rune-window/src/unix/wayland/seat/keyboard.rs
+index 4b9a504d3..679620b1f 100644
+--- a/crates/rune-window/src/unix/wayland/seat/keyboard.rs
++++ b/crates/rune-window/src/unix/wayland/seat/keyboard.rs
+@@ -263,8 +263,12 @@ impl Dispatch<WlKeyboard, KeyboardData> for WaylandState {
+                     });
+                 }
+             }
+-            wl_keyboard::Event::Enter { surface, .. } => {
+-                state.serial_tracker.lock().unwrap().on_keyboard_enter(seat_global, surface.id().protocol_id());
++            wl_keyboard::Event::Enter { serial, surface, .. } => {
++                {
++                    let mut serials = state.serial_tracker.lock().unwrap();
++                    serials.on_keyboard_enter(seat_global, surface.id().protocol_id());
++                    serials.note_keyboard_enter(seat_global, surface.id().protocol_id(), serial);
++                }
+                 let window_id = make_window_id(&surface);
+                 // Always stop any active repeat even when entering a foreign surface (layer_shell).
+                 kb.stop_repeat(&mut state.timer_queue, &mut state.repeat_timer_seats);
+diff --git a/crates/rune-window/src/unix/wayland/seat/serial.rs b/crates/rune-window/src/unix/wayland/seat/serial.rs
+index 63596b5ab..1e4ca01c8 100644
+--- a/crates/rune-window/src/unix/wayland/seat/serial.rs
++++ b/crates/rune-window/src/unix/wayland/seat/serial.rs
+@@ -40,6 +40,8 @@ struct SeatSerials {
+     keyboard_press: Option<PressEntry>,
+     last_press: Option<InputEntry>,
+     last_input: Option<InputEntry>,
++    /// When the focused surface got the keyboard.
++    keyboard_enter: Option<InputEntry>,
+ }
+ 
+ /// Live per-display seat input serial tracker updated directly by `WaylandState` dispatch.
+@@ -156,6 +158,19 @@ impl WaylandSerialTracker {
+             e.kind == WaylandSerialKind::Keyboard && e.surface != Some(surface_id)
+         });
+         info.keyboard_focus = Some(surface_id);
++        info.keyboard_enter = None;
++    }
++
++    /// The serial `surface_id` got the keyboard with, after [`Self::on_keyboard_enter`].
++    pub(crate) fn note_keyboard_enter(&mut self, seat: u32, surface_id: u32, serial: u32) {
++        let order = self.bump_order();
++        let info = self.seats.entry(seat).or_default();
++        info.keyboard_enter = Some(InputEntry {
++            surface: Some(surface_id),
++            serial,
++            kind: WaylandSerialKind::Keyboard,
++            order,
++        });
+     }
+ 
+     pub(crate) fn on_keyboard_leave(&mut self, seat: u32, surface_id: u32) {
+@@ -239,6 +254,9 @@ impl WaylandSerialTracker {
+             WaylandSerialEvent::KeyboardEnter { seat, surface } => {
+                 self.on_keyboard_enter(seat, surface);
+             }
++            WaylandSerialEvent::KeyboardEntered { seat, surface, serial } => {
++                self.note_keyboard_enter(seat, surface, serial);
++            }
+             WaylandSerialEvent::KeyboardLeave { seat, surface } => {
+                 self.on_keyboard_leave(seat, surface);
+             }
+@@ -366,9 +384,16 @@ impl WaylandSerialTracker {
+     }
+ 
+     /// Most recent press/down serial of any kind across all seats, falling back to
+-    /// [`Self::latest_input`] when no press serial is recorded.
++    /// [`Self::latest_input`] when no press serial is recorded, and then to the serial with which
++    /// the focused surface got the keyboard: a surface may copy before any input reaches it.
+     pub(crate) fn latest_selection(&self) -> Option<WaylandCapturedSerial> {
+-        self.latest_entry(|info| info.last_press).or_else(|| self.latest_input())
++        self.latest_entry(|info| info.last_press)
++            .or_else(|| self.latest_input())
++            .or_else(|| {
++                self.latest_entry(|info| {
++                    info.keyboard_enter.filter(|e| e.surface.is_some() && e.surface == info.keyboard_focus)
++                })
++            })
+     }
+ 
+     /// Most recent input serial of any kind across all seats.
+@@ -576,6 +601,29 @@ mod tests {
+         assert_eq!(tracker.latest_input().map(|s| s.seat), Some(1));
+     }
+ 
++    #[test]
++    fn latest_selection_without_input_is_when_the_keyboard_came_and_ends_with_its_focus() {
++        let mut tracker = WaylandSerialTracker::default();
++        tracker.on_seat_added(1);
++        tracker.on_keyboard_enter(1, 10);
++        tracker.note_keyboard_enter(1, 10, 50);
++        assert_eq!(tracker.latest_selection().map(|s| (s.serial, s.source_surface)), Some((50, Some(10))));
++        assert_eq!(tracker.latest_input(), None);
++        assert_eq!(tracker.latest_popup_grab(10), None);
++
++        // Input on the surface comes first.
++        tracker.on_keyboard_key(1, 60, true);
++        assert_eq!(tracker.latest_selection().map(|s| s.serial), Some(60));
++
++        tracker.on_keyboard_leave(1, 10);
++        assert_eq!(tracker.latest_selection(), None);
++
++        tracker.on_keyboard_enter(1, 20);
++        tracker.note_keyboard_enter(1, 20, 70);
++        tracker.on_surface_destroyed(20);
++        assert_eq!(tracker.latest_selection(), None);
++    }
++
+     #[test]
+     fn latest_selection_prefers_press_over_release_and_advances_on_new_press() {
+         let mut tracker = WaylandSerialTracker::default();
