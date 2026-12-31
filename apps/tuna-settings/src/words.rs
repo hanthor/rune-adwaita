@@ -105,7 +105,7 @@ pub const WORDS: &[(&str, &str, &str)] = &[
     (
         "system",
         "Language and time settings, system information",
-        "device;system;information;details;hostname;memory;processor;version;software;operating;os;model;language;region;country;formats;numbers;units;clock;timezone;date;location;remote;desktop;rdp;vnc;ssh",
+        "device;system;information;details;hostname;memory;processor;version;software;operating;os;model;language;region;country;formats;numbers;units;clock;timezone;date;location;remote;desktop;rdp;vnc;ssh;drive;disk;mount;storage;games",
     ),
     (
         "region",

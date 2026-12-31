@@ -5,9 +5,9 @@ use adw::prelude::*;
 use crate::art::Illustration;
 use crate::keys::*;
 use crate::{
-    Tuna, access, appearance, apps, battery, bluetooth, color, displays, encryption, hardware,
-    mouse, network, online, printers, privacy, proxy, read_aloud, remote, sharing, system, tablet,
-    tuna, typing, users, wellbeing, wwan,
+    Tuna, access, appearance, apps, battery, bluetooth, color, displays, drives, encryption,
+    hardware, mouse, network, online, printers, privacy, proxy, read_aloud, remote, sharing,
+    system, tablet, tuna, typing, users, wellbeing, wwan,
 };
 
 /// One panel, or a page inside one.
@@ -373,6 +373,7 @@ pub const SECTIONS: &[&[Panel]] = &[
             "Secure Shell",
             system::secure_shell,
         ),
+        sub("system", "drives", "Drives", drives::panel),
         sub("system", "about", "About", system::about_page),
     ],
 ];
@@ -393,12 +394,14 @@ pub const TUNA: &[&str] = &[
     "clipboard",
     "app-access",
     "updates",
+    "drives",
 ];
 
 /// The icon GNOME Settings lists an inner page with when searching.
 pub fn own_icon(panel: &Panel) -> Option<&'static str> {
     Some(match panel.id {
         "about" => "org.gnome.Settings-about-symbolic",
+        "drives" => "drive-harddisk-symbolic",
         "datetime" => "org.gnome.Settings-time-symbolic",
         "region" => "org.gnome.Settings-region-symbolic",
         "users" => "org.gnome.Settings-users-symbolic",

@@ -162,6 +162,15 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
                 "Secure Shell",
                 "SSH network access",
             ))
+            .row(
+                go(
+                    "drives",
+                    "system",
+                    "Drives",
+                    "Mount other drives when the computer starts",
+                )
+                .icon("drive-harddisk-symbolic"),
+            )
             .row(go(
                 "about",
                 "about",
