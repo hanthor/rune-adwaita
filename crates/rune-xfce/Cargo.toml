@@ -1,0 +1,12 @@
+[package]
+name = "rune-xfce"
+description = "Xfce widgets for the Rune UI framework"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+rust-version.workspace = true
+
+[dependencies]
+rune = { workspace = true }
+rune-desktop = { workspace = true }
+rune-headless = { workspace = true }

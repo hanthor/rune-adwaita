@@ -204,11 +204,56 @@ static LAST: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 /// Icons added by [`add`].
 static OWN: RwLock<Vec<(&'static str, &'static str)>> = RwLock::new(Vec::new());
 
+/// Themes added by [`add_theme`], in order: the name, and the folders in it.
+static THEMES: RwLock<Vec<(&'static str, &'static [&'static str])>> = RwLock::new(Vec::new());
+
+/// Themes added by [`add_colorful_theme`], in order.
+static COLORFUL_THEMES: RwLock<Vec<(&'static str, &'static [&'static str])>> =
+    RwLock::new(Vec::new());
+
+/// Looks for full-colour icons in these `folders` of the icon theme `name`, in order, for
+/// [`any`] and [`picture`]. Name the folder of the size that is drawn first: an icon of 16
+/// points has less in it than one of 48.
+///
+/// ```
+/// rune_desktop::icon::add_colorful_theme("elementary", &["devices/48", "status/48"]);
+/// ```
+pub fn add_colorful_theme(name: &'static str, folders: &'static [&'static str]) {
+    COLORFUL_THEMES
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((name, folders));
+    COLORFUL.with_borrow_mut(HashMap::clear);
+}
+
+/// Whether there is a full-colour icon `name`, or a picture in the file `name` when that is a
+/// whole path. [`any`] draws a symbolic one without.
+pub fn is_colorful(name: &str) -> bool {
+    if name.starts_with('/') {
+        return colorful_pixels(name, COLORFUL_PIXELS).is_some();
+    }
+    colorful_svg(name, &data_dirs()).is_some()
+}
+
+/// Looks in the icon theme `name` before Adwaita and hicolor, in these `folders` of it, in order.
+/// Themes don't agree on their layout: `actions/22` in Breeze, `actions/symbolic` in elementary.
+///
+/// ```
+/// rune_desktop::icon::add_theme("breeze", &["actions/22", "devices/22", "status/22"]);
+/// ```
+pub fn add_theme(name: &'static str, folders: &'static [&'static str]) {
+    THEMES
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((name, folders));
+    CACHE.with_borrow_mut(HashMap::clear);
+}
+
 /// Adds icons that are part of the app itself, as names with their SVG. They come before the
 /// themes, so that an app looks the same everywhere.
 ///
 /// ```
-/// adw::icon::add([("my-app-symbolic", r#"<svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg>"#)]);
+/// rune_desktop::icon::add([("my-app-symbolic", r#"<svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg>"#)]);
 /// ```
 pub fn add(icons: impl IntoIterator<Item = (&'static str, &'static str)>) {
     OWN.write().unwrap_or_else(|e| e.into_inner()).extend(icons);
@@ -300,8 +345,8 @@ thread_local! {
     static COLORFUL: RefCell<HashMap<(String, u32), Option<Pixels>>> = RefCell::default();
 }
 
-/// The SVG of a full-colour icon: one the app added, or one in its folders, the hicolor theme or
-/// `pixmaps`. GTK draws an icon in its own colours when its name doesn't end in `-symbolic`.
+/// The SVG of a full-colour icon: one the app added, or one in its folders, its colourful themes,
+/// the hicolor theme or `pixmaps`. GTK draws an icon in its own colours when its name doesn't end in `-symbolic`.
 fn colorful_svg(name: &str, dirs: &[PathBuf]) -> Option<Vec<u8>> {
     if name.ends_with("-symbolic") || name.contains('/') {
         return None;
@@ -312,6 +357,14 @@ fn colorful_svg(name: &str, dirs: &[PathBuf]) -> Option<Vec<u8>> {
     }
     let file = format!("{name}.svg");
     let extra = EXTRA.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let themes = COLORFUL_THEMES
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let themes = themes.into_iter().flat_map(|(theme, folders)| {
+        let places = dirs.iter().map(move |d| d.join("icons").join(theme));
+        places.flat_map(|place| folders.iter().map(move |folder| place.join(folder)))
+    });
     let hicolor = dirs.iter().flat_map(|d| {
         let theme = d.join("icons/hicolor/scalable");
         CONTEXTS
@@ -319,7 +372,11 @@ fn colorful_svg(name: &str, dirs: &[PathBuf]) -> Option<Vec<u8>> {
             .into_iter()
             .chain([d.join("pixmaps")])
     });
-    let found = extra.into_iter().chain(hicolor).map(|d| d.join(&file));
+    let found = extra
+        .into_iter()
+        .chain(themes)
+        .chain(hicolor)
+        .map(|d| d.join(&file));
     found
         .into_iter()
         .find(|p| p.is_file())
@@ -334,12 +391,27 @@ fn colorful_pixels(name: &str, across: u32) -> Option<Pixels> {
     if let Some(hit) = COLORFUL.with_borrow(|c| c.get(&key).cloned()) {
         return hit;
     }
-    let pixels = colorful_svg(name, &data_dirs()).and_then(|svg| {
-        let (w, h, rgba) = svg_rgba_with_options(&svg, &SvgRasterOptions::new(across)).ok()?;
-        Some(Pixels::from_rgba(w, h, rgba))
-    });
+    let pixels = if name.starts_with('/') {
+        // A product's logo, which can also be a PNG.
+        std::fs::read(name).ok().and_then(|bytes| {
+            let (w, h, rgba) = match svg_rgba_with_options(&bytes, &SvgRasterOptions::new(across)) {
+                Ok(drawn) => drawn,
+                Err(_) => raster_rgba_contain(&bytes, across, across, Default::default()).ok()?,
+            };
+            Some(Pixels::from_rgba(w, h, rgba))
+        })
+    } else {
+        named_pixels(name, across)
+    };
     COLORFUL.with_borrow_mut(|c| c.insert(key, pixels.clone()));
     pixels
+}
+
+fn named_pixels(name: &str, across: u32) -> Option<Pixels> {
+    colorful_svg(name, &data_dirs()).and_then(|svg| {
+        let (w, h, rgba) = svg_rgba_with_options(&svg, &SvgRasterOptions::new(across)).ok()?;
+        Some(Pixels::from_rgba(w, h, rgba))
+    })
 }
 
 /// `name` as GTK draws it: in its own colours when it is a full-colour icon, else like
@@ -349,8 +421,34 @@ pub fn any(name: &str, size: f32, color: Color) -> El {
 }
 
 /// Like [`any`] for a `GtkPicture`, which is often far wider than an icon.
-pub(crate) fn wide(name: &str, size: f32, color: Color) -> El {
+pub fn wide(name: &str, size: f32, color: Color) -> El {
     fitted(colorful_pixels(name, PICTURE_PIXELS), name, size, color)
+}
+
+/// The picture called `name` in the size its SVG asks for, no wider than `most`. `None` when
+/// the app has no such picture or it says no size.
+pub fn natural_picture(name: &str, most: f32) -> Option<El> {
+    let svg = colorful_svg(name, &data_dirs())?;
+    let (width, height) = svg_size(&String::from_utf8_lossy(&svg))?;
+    let scale = (most / width).min(1.0);
+    let pixels = colorful_pixels(name, PICTURE_PIXELS)?;
+    let picture = el().size(width * scale, height * scale);
+    Some(picture.pixels_fit(&pixels, SurfaceFit::Fit).a11y_hidden())
+}
+
+/// The `width` and `height` of an SVG, when both are in pixels.
+fn svg_size(svg: &str) -> Option<(f32, f32)> {
+    let root = svg.split_once("<svg")?.1.split('>').next()?;
+    let number = |name: &str| {
+        let value = root
+            .split_once(&format!(" {name}=\""))?
+            .1
+            .split('"')
+            .next()?;
+        let value: f32 = value.trim_end_matches("px").parse().ok()?;
+        (value > 0.0).then_some(value)
+    };
+    Some((number("width")?, number("height")?))
 }
 
 fn fitted(pixels: Option<Pixels>, name: &str, size: f32, color: Color) -> El {
@@ -424,7 +522,7 @@ pub fn picture(name: &str, points: u32, scale: u32, color: Color) -> Option<Pixe
 
 /// Like [`symbolic`] with thinner lines, for big pictures (`-gtk-icon-weight`); a full-colour
 /// icon in its own colours.
-pub(crate) fn thin(name: &str, size: f32, color: Color) -> El {
+pub fn thin(name: &str, size: f32, color: Color) -> El {
     match colorful_pixels(name, COLORFUL_PIXELS) {
         Some(_) => any(name, size, color),
         None => draw(load(name, 134), size, color),
@@ -597,9 +695,22 @@ fn find(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
             .iter()
             .find_map(|c| exists(theme.join(size).join(c).join(&file)))
     };
-    icons
-        .iter()
-        .find_map(|i| in_theme(&i.join("Adwaita"), "symbolic"))
+    let themes = THEMES.read().unwrap_or_else(|e| e.into_inner());
+    let added = themes.iter().find_map(|(theme, folders)| {
+        let mut places = folders.iter().flat_map(|f| {
+            icons
+                .iter()
+                .map(|i| i.join(theme).join(f).join(&file))
+                .collect::<Vec<_>>()
+        });
+        places.find_map(exists)
+    });
+    added
+        .or_else(|| {
+            icons
+                .iter()
+                .find_map(|i| in_theme(&i.join("Adwaita"), "symbolic"))
+        })
         .or_else(|| {
             icons.iter().find_map(|i| {
                 let hicolor = i.join("hicolor");
@@ -611,6 +722,17 @@ fn find(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_says_its_size() {
+        let svg = r#"<?xml version="1.0"?><svg xmlns="x" width="450" height="260px" fill="none">"#;
+        assert_eq!(svg_size(svg), Some((450.0, 260.0)));
+        assert_eq!(svg_size(r#"<svg width="100%" height="2">"#), None);
+        assert_eq!(
+            svg_size(r#"<svg viewBox="0 0 1 1" stroke-width="3">"#),
+            None
+        );
+    }
 
     #[test]
     fn full_colour_icons_are_found_where_gtk_looks() {
@@ -626,6 +748,52 @@ mod tests {
         assert!(colorful_svg("org.example.App-symbolic", &dirs).is_none());
         assert!(colorful_svg("../apps/org.example.App", &dirs).is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_colourful_theme_comes_before_hicolor() {
+        let dir = std::env::temp_dir().join(format!("adw-themes-{}", std::process::id()));
+        let write = |folder: &str, name: &str, svg: &str| {
+            let folder = dir.join("icons").join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(name), svg).unwrap();
+        };
+        write(
+            "test-colours/devices/48",
+            "test-drive.svg",
+            "<svg id='48'/>",
+        );
+        write(
+            "test-colours/devices/16",
+            "test-drive.svg",
+            "<svg id='16'/>",
+        );
+        write("hicolor/scalable/devices", "test-drive.svg", "<svg/>");
+        let dirs = [dir.clone()];
+        let found = || String::from_utf8(colorful_svg("test-drive", &dirs).unwrap()).unwrap();
+        assert_eq!(found(), "<svg/>");
+        add_colorful_theme("test-colours", &["devices/48", "devices/16"]);
+        assert_eq!(found(), "<svg id='48'/>");
+        assert!(!is_colorful("test-drive"), "it isn't installed");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// One red pixel.
+    const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99\x3d\x1d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+
+    #[test]
+    fn draws_the_picture_in_a_file() {
+        let path = std::env::temp_dir().join(format!("adw-logo-{}.svg", std::process::id()));
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" width="8" height="8"><path fill="red" d="M0 0h8v8H0z"/></svg>"#;
+        std::fs::write(&path, svg).unwrap();
+        assert!(is_colorful(path.to_str().unwrap()));
+        let png = path.with_extension("png");
+        std::fs::write(&png, PNG).unwrap();
+        assert!(is_colorful(png.to_str().unwrap()));
+        std::fs::remove_file(png).unwrap();
+        assert!(!is_colorful("/no/such/logo.svg"));
+        assert!(!is_colorful("../logo"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

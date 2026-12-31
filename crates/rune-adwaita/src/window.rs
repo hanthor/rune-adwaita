@@ -386,7 +386,9 @@ impl<A: App> Widget<A> for HeaderBar<A> {
 }
 
 pub(crate) fn window_title(s: &Style, title: String, subtitle: Option<String>) -> El {
-    let title = text(title).font(s.heading()).truncate().role("heading");
+    let named = !title.is_empty();
+    let title = text(title).font(s.heading()).truncate();
+    let title = if named { title.role("heading") } else { title };
     match subtitle.filter(|t| !t.is_empty()) {
         Some(subtitle) => {
             let subtitle = text(subtitle)
@@ -433,7 +435,7 @@ fn window_buttons<A: App>(b: &Build<'_, A>) -> Vec<El> {
     }
     if layout.close {
         let e = button("window-close", "window-close-symbolic", "Close");
-        buttons.push(e.on_press(|_: &mut Shell<A>, tx: &mut rune::Tx| tx.close_window()));
+        buttons.push(e.on_press(Shell::<A>::ask_to_close));
     }
     if layout.at_start {
         buttons.reverse();
@@ -641,5 +643,51 @@ mod tests {
             t.press(key);
             assert_eq!(t.app().0, n as u32 + 1);
         }
+    }
+
+    /// Says no to closing, and counts how often it was asked.
+    struct Busy(u32);
+
+    impl App for Busy {
+        fn view(&self, _: &ViewCx) -> Window<Self> {
+            Window::new(Page::new("Busy"))
+        }
+
+        fn may_close(&mut self, _: &mut Event<'_>) -> bool {
+            self.0 += 1;
+            false
+        }
+    }
+
+    #[test]
+    fn the_close_button_asks_the_app() {
+        let mut t = Tester::new(Busy(0), (600.0, 400.0));
+        t.click("window-close");
+        assert_eq!(t.app().0, 1);
+        t.act(|_, ev| ev.close());
+        assert_eq!(t.app().0, 1);
+    }
+
+    struct Asks(Vec<String>);
+
+    impl App for Asks {
+        fn view(&self, _: &ViewCx) -> Window<Self> {
+            let question = AlertDialog::new("Erase?", "All of it.")
+                .response("back", "Back", crate::ResponseStyle::Default)
+                .response("erase", "Erase", crate::ResponseStyle::Destructive)
+                .response_enabled("erase", !self.0.is_empty())
+                .on_response(|app: &mut Self, id, _| app.0.push(id));
+            Window::new(Page::new("")).alert(Some(question))
+        }
+    }
+
+    #[test]
+    fn a_response_that_is_not_enabled_can_not_be_given() {
+        let mut t = Tester::new(Asks(Vec::new()), (500.0, 400.0));
+        t.click("response-erase");
+        assert!(t.app().0.is_empty());
+        t.click("response-back");
+        t.click("response-erase");
+        assert_eq!(t.app().0, ["back", "erase"]);
     }
 }

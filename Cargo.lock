@@ -686,9 +686,9 @@ name = "rune-adwaita"
 version = "0.1.0"
 dependencies = [
  "gio",
- "roxmltree",
  "rune",
  "rune-blueprint",
+ "rune-desktop",
  "rune-headless",
  "rune-kit-core",
 ]
@@ -757,6 +757,14 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
 
 [[package]]
+name = "rune-desktop"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "rune",
+]
+
+[[package]]
 name = "rune-devtools"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
@@ -782,6 +790,15 @@ dependencies = [
  "rune-unix",
  "rune-win32",
  "rune-window",
+]
+
+[[package]]
+name = "rune-dux"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
 ]
 
 [[package]]
@@ -953,6 +970,15 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
 
 [[package]]
+name = "rune-libcosmic"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
+]
+
+[[package]]
 name = "rune-media-av"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
@@ -1012,6 +1038,24 @@ dependencies = [
  "bytemuck",
  "rune-core",
  "rune-motion",
+]
+
+[[package]]
+name = "rune-pantheon"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
+]
+
+[[package]]
+name = "rune-plasma"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
 ]
 
 [[package]]
@@ -1404,6 +1448,15 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "rune-xfce"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
 ]
 
 [[package]]
