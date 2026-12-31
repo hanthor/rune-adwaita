@@ -80,8 +80,8 @@ up to 1 MiB. **Don't put passwords, codes or answers to questions in it.** `rune
 same methods.
 
 The app registers through `org.freedesktop.portal.SaveRestore`, or GNOME's session manager where the
-portal doesn't have that. Where neither does, the app runs as ever and nothing is written. In Tuna
-Desktop it is off unless `org.tuna.desktop.session app-restore` is on.
+portal doesn't have that. Where neither does, the app runs as ever and nothing is written. Tuna
+Desktop's switch for it is `org.tuna.desktop.session app-restore`.
 
 The window comes back in its place, too, with the `window-session` feature. That needs
 `patches/rune-window-session.patch` in [Rune](#menus-from-a-panel), and a compositor with
