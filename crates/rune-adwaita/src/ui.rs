@@ -1700,7 +1700,7 @@ impl Painting {
             "AdwCarousel" => self.carousel(n, b),
             "AdwCarouselIndicatorDots" | "AdwCarouselIndicatorLines" => el(),
             "GtkListBox" => self.list_box(n, b),
-            "AdwPreferencesGroup" => Box::new(self.group_of_rows(n, b)).build(b),
+            "AdwPreferencesGroup" => self.group_of_rows(n, b).build_keyed(self.key(n), b),
             "AdwPreferencesPage" => self.preferences_page(n, b),
             "AdwPreferencesDialog" | "AdwPreferencesWindow" => self.preferences_dialog(n, b),
             "AdwStatusPage" => {
@@ -2768,7 +2768,7 @@ impl Painting {
         let carded = self.has_style(n, "boxed-list") || self.has_style(n, "boxed-list-separate");
         if carded {
             let group = PreferencesGroup::new().rows(rows.into_iter().map(|r| self.row(r)));
-            return Box::new(group).build(b);
+            return group.build_keyed(self.key(n), b);
         }
         let sidebar = self.has_style(n, "navigation-sidebar");
         let e = if sidebar { col().py(6.0) } else { col() };
@@ -3514,6 +3514,19 @@ mod tests {
         assert!(ui.unsupported().is_empty(), "{:?}", ui.unsupported());
         let heard = Vec::new();
         crate::testing::Tester::new(Panel { ui, heard }, (400.0, 600.0))
+    }
+
+    #[test]
+    fn untitled_empty_groups_side_by_side_have_their_own_keys() {
+        let mut t = panel(
+            r#"Box {
+              ListBox { styles ["boxed-list"] }
+              ListBox { styles ["boxed-list"] }
+              Adw.PreferencesGroup {}
+              Adw.PreferencesGroup {}
+            }"#,
+        );
+        assert_eq!(t.runtime().duplicate_keys().len(), 0);
     }
 
     #[test]

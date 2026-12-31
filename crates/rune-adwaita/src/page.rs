@@ -437,16 +437,23 @@ pub(crate) fn banner<A: App>(b: &Build<'_, A>, message: String, button: Option<B
     }
 }
 
+impl<A: App> PreferencesGroup<A> {
+    /// Builds the group under a key the caller knows to be unique among its siblings.
+    pub(crate) fn build_keyed(self, key: String, b: &mut Build<'_, A>) -> El {
+        let outer = std::mem::replace(&mut b.corners, [CARD_RADIUS; 4]);
+        let group = self.build(key, b);
+        b.corners = outer;
+        group
+    }
+}
+
 impl<A: App> Widget<A> for PreferencesGroup<A> {
     fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
-        let outer = std::mem::replace(&mut b.corners, [CARD_RADIUS; 4]);
         let first = || self.rows.first().map(|r| r.info().key);
         let key = format!(
             "group-{}",
             self.title.clone().or_else(first).unwrap_or_default()
         );
-        let group = (*self).build(key, b);
-        b.corners = outer;
-        group
+        (*self).build_keyed(key, b)
     }
 }
