@@ -26,12 +26,14 @@ pub enum Step {
     ParentalControls,
     ParentPassword,
     Accounts,
+    Tailscale,
+    Phone,
     Assistant,
     Done,
 }
 
 impl Step {
-    pub const ALL: [Step; 14] = [
+    pub const ALL: [Step; 16] = [
         Step::Intro,
         Step::Welcome,
         Step::Keyboard,
@@ -44,6 +46,8 @@ impl Step {
         Step::ParentalControls,
         Step::ParentPassword,
         Step::Accounts,
+        Step::Tailscale,
+        Step::Phone,
         Step::Assistant,
         Step::Done,
     ];
@@ -63,6 +67,8 @@ impl Step {
             Step::ParentalControls => "parental",
             Step::ParentPassword => "parent_password",
             Step::Accounts => "accounts",
+            Step::Tailscale => "tailscale",
+            Step::Phone => "phone",
             Step::Assistant => "assistant",
             Step::Done => "done",
         }
@@ -95,6 +101,8 @@ impl Step {
             Step::Password | Step::ParentPassword => "Password",
             Step::ParentalControls => "Parental Controls",
             Step::Accounts => "Connect Your Online Accounts",
+            Step::Tailscale => "Tailscale",
+            Step::Phone => "Your Phone",
             Step::Assistant => "AI Assistant",
             Step::Done => "Setup Complete",
         }
@@ -106,7 +114,10 @@ impl Step {
 
     fn in_new_user_mode(self) -> bool {
         // A new account gets these at its first login, so that sign-ins land in its home.
-        !matches!(self, Step::Accounts | Step::Assistant)
+        !matches!(
+            self,
+            Step::Accounts | Step::Tailscale | Step::Phone | Step::Assistant
+        )
     }
 }
 
@@ -185,7 +196,7 @@ pub fn plan(mode: Mode, vendor: &Vendor, set_up: bool) -> Vec<Step> {
             Mode::ExistingUser => match step {
                 // New-account setup also showed the summary, so it is not shown twice.
                 Step::Privacy | Step::Done => !set_up,
-                Step::Accounts | Step::Assistant => true,
+                Step::Accounts | Step::Tailscale | Step::Phone | Step::Assistant => true,
                 _ => false,
             },
         })
@@ -230,13 +241,23 @@ mod tests {
     #[test]
     fn a_first_login_after_new_account_setup_only_adds_what_it_left_out() {
         let plan = plan(Mode::ExistingUser, &Vendor::default(), true);
-        assert_eq!(ids(&plan), ["accounts", "assistant"]);
+        assert_eq!(ids(&plan), ["accounts", "tailscale", "phone", "assistant"]);
     }
 
     #[test]
     fn a_first_login_of_an_account_made_elsewhere_asks_about_privacy_first() {
         let plan = plan(Mode::ExistingUser, &Vendor::default(), false);
-        assert_eq!(ids(&plan), ["privacy", "accounts", "assistant", "done"]);
+        assert_eq!(
+            ids(&plan),
+            [
+                "privacy",
+                "accounts",
+                "tailscale",
+                "phone",
+                "assistant",
+                "done"
+            ]
+        );
     }
 
     #[test]

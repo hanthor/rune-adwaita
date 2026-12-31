@@ -1,0 +1,65 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $TailscalePage: $GisPage {
+  Adw.PreferencesPage {
+    Adw.PreferencesGroup ts_header_group {
+      $GisPageHeader header {
+        margin-top: 24;
+        title: _("Tailscale");
+        subtitle: _("Reach this computer and your other devices from anywhere, over your own private network. This is optional.");
+        icon-name: "network-vpn-symbolic";
+      }
+    }
+
+    Adw.PreferencesGroup ts_sign_in_group {
+      description: _("Signing in lets your account control this computer’s Tailscale connection, so it asks for an administrator’s password. It doesn’t pick an exit node or share any folders.");
+
+      Adw.ButtonRow ts_sign_in_row {
+        title: _("_Sign In to Tailscale");
+        use-underline: true;
+        activated => $tailscale_sign_in();
+      }
+    }
+
+    Adw.PreferencesGroup ts_link_group {
+      title: _("Scan with Your Phone");
+      description: _("Or open this address on any device to sign in.");
+      visible: false;
+
+      $QrCode ts_code {}
+
+      Gtk.Label ts_link {
+        margin-top: 12;
+        selectable: true;
+        wrap: true;
+        wrap-mode: char;
+        justify: center;
+      }
+
+      Adw.ButtonRow ts_browser_row {
+        title: _("_Open in Browser");
+        use-underline: true;
+        activated => $tailscale_browser();
+      }
+    }
+
+    Adw.PreferencesGroup ts_status_group {
+      Gtk.Box {
+        orientation: vertical;
+        spacing: 12;
+
+        Adw.Spinner ts_spinner {
+          visible: false;
+          height-request: 24;
+        }
+
+        Gtk.Label ts_status {
+          visible: false;
+          wrap: true;
+          justify: center;
+        }
+      }
+    }
+  }
+}

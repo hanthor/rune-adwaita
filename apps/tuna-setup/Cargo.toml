@@ -9,6 +9,8 @@ rust-version.workspace = true
 [dependencies]
 adw = { package = "rune-adwaita", path = "../../crates/rune-adwaita" }
 gio = "0.21"
+# The version Tuna Settings draws codes with.
+qrcode = { version = "0.14", default-features = false }
 roxmltree = "0.21"
 serde_json = "1"
 # The version Tuna Settings hashes passwords with.
