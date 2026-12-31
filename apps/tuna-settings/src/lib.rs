@@ -471,6 +471,7 @@ impl App for Tuna {
                 bluetooth::question(self)
                     .or_else(|| network::question(self))
                     .or_else(|| users::question(self))
+                    .or_else(|| system::question(self))
                     .or_else(|| online::question(self))
                     .or_else(|| printers::question(self))
                     .or_else(|| privacy::question(self))
