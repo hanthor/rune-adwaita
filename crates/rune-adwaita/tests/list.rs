@@ -382,3 +382,25 @@ fn at_the_top_a_row_that_moves_there_is_seen() {
         assert!(top(&mut t, "m2000").abs() < 1.0);
     }
 }
+
+#[test]
+fn a_sidebars_rows_are_inset_on_both_sides() {
+    struct Rooms;
+    impl App for Rooms {
+        fn view(&self, _: &ViewCx) -> Window<Self> {
+            let list = ListView::new(
+                "rooms",
+                3,
+                |_: &Rooms, i| format!("r{i}").into(),
+                |_, _| Label::new("Reef"),
+            );
+            Window::new(Page::fill("Rooms", list.navigation_sidebar()))
+        }
+    }
+    let mut t = Tester::new(Rooms, SIZE);
+    t.settle();
+    let all = t.runtime().elements().into_iter();
+    let mut row = all.filter(|e| e.role == "listitem");
+    let [x, _, w, _] = row.next().expect("a row").rect;
+    assert_eq!((x, w), (6.0, SIZE.0 - 12.0));
+}

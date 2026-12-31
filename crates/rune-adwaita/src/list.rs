@@ -467,11 +467,12 @@ fn one_row<A: App>(list: &Rc<Shared<A>>, frame: Frame, shell: &Shell<A>, i: usiz
     }
 
     // One element for the row, so that its id finds what is focused and pressed.
-    let mut body = row().w_full().shrink_by(0.0).items_center().py(6.0);
+    let mut body = row().shrink_by(0.0).items_center().py(6.0);
     body = if list.sidebar {
-        body.mx(6.0).px(8.0).radius(MENU_RADIUS)
+        // Stretched, not `w_full`, which would leave no room for the margin at the end.
+        body.self_stretch().mx(6.0).px(8.0).radius(MENU_RADIUS)
     } else {
-        body.px(12.0)
+        body.w_full().px(12.0)
     };
     if list.separators && i > 0 && list.headers.binary_search(&(i - 1)).is_err() {
         body = body.border_sides([1.0, 0.0, 0.0, 0.0], s.separator());
