@@ -14,6 +14,7 @@ mod bus;
 mod color;
 mod disk;
 mod displays;
+mod drives;
 mod encryption;
 mod hardware;
 mod input;
@@ -85,6 +86,7 @@ pub struct Tuna {
     wellbeing: wellbeing::State,
     color: color::State,
     encryption: encryption::State,
+    drives: drives::State,
     /// The open list to pick from, over any other dialog.
     picker: Option<picker::Picker>,
     /// What to delete, once it is confirmed.
@@ -135,6 +137,7 @@ impl Tuna {
             wellbeing: wellbeing::State::default(),
             color: color::State::default(),
             encryption: encryption::State::default(),
+            drives: drives::State::default(),
             picker: None,
             clearing: None,
             window: None,
@@ -219,6 +222,7 @@ impl Tuna {
                 remote::enter(self);
             }
             "encryption" => encryption::enter(self),
+            "drives" => drives::enter(self),
             "tablet" => {
                 self.bus.follow(&[DISPLAYS]);
                 tablet::enter(self);
@@ -536,6 +540,9 @@ pub fn main() {
     // has to come first, or `pkexec tuna-settings --disk-helper` would open the app as root.
     if std::env::args().nth(1).as_deref() == Some(disk::HELPER) {
         return disk::serve();
+    }
+    if std::env::args().nth(1).as_deref() == Some(drives::HELPER) {
+        return drives::serve(std::env::args().skip(2));
     }
     if std::env::args().nth(1).as_deref() == Some(webcam::WATCH) {
         return webcam::watch();
