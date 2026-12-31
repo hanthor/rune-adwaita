@@ -366,6 +366,14 @@ impl Settings {
     }
 }
 
+/// The user's font for interfaces; empty when the system has no such setting.
+pub(crate) fn font_name() -> String {
+    thread_local! {
+        static SYSTEM: Settings = Settings::system();
+    }
+    SYSTEM.with(|s| s.string(Key::new("org.gnome.desktop.interface", "font-name")))
+}
+
 fn lookup(id: &str) -> Option<gio::SettingsSchema> {
     gio::SettingsSchemaSource::default()?.lookup(id, true)
 }

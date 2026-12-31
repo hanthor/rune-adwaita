@@ -5,7 +5,7 @@ use std::process::Command;
 use adw::prelude::*;
 use gio::glib;
 
-use crate::bus::{ACCOUNTS, Call, HOSTNAME, LOCALE, PROPERTIES, SHELL, TIMEDATE};
+use crate::bus::{ACCOUNTS, Call, HOSTNAME, LOCALE, LOGIN, PROPERTIES, SHELL, TIMEDATE};
 use crate::keys::{calendar, datetime, interface, updates};
 use crate::panels::{group, id, switch};
 use crate::picker::{Item, Picker};
@@ -17,6 +17,8 @@ const LOCALE1: &str = "org.freedesktop.locale1";
 const LOCALE_PATH: &str = "/org/freedesktop/locale1";
 const TIME: &str = "org.freedesktop.timedate1";
 const TIME_PATH: &str = "/org/freedesktop/timedate1";
+const LOGIN_PATH: &str = "/org/freedesktop/login1";
+const MANAGER: &str = "org.freedesktop.login1.Manager";
 
 /// What the panel remembers between frames.
 #[derive(Default)]
@@ -32,6 +34,10 @@ pub struct State {
     shell: String,
     /// Whether the clock is being set.
     clock: bool,
+    /// Whether this computer can restart into its firmware settings.
+    firmware: bool,
+    /// Whether that restart is being asked about.
+    firmware_ask: bool,
     /// Where each time zone is, once it was read.
     places: std::collections::HashMap<String, String>,
 }
@@ -322,6 +328,11 @@ pub fn rename(t: &mut Tuna, name: &str) {
 
 /// Reads what the About page shows.
 pub fn enter_about(t: &mut Tuna) {
+    let can = Call::new(LOGIN, LOGIN_PATH, MANAGER, "CanRebootToFirmwareSetup");
+    t.bus.call(can, |t, answer, _| {
+        let answer = answer.ok().and_then(|a| a.get::<(String,)>());
+        t.system.firmware = answer.is_some_and(|(a,)| firmware_offered(&a));
+    });
     t.bus
         .background(about::facts, |t, facts, _| t.system.facts = facts);
     // The shell only answers this one, so it isn't followed.
@@ -333,6 +344,56 @@ pub fn enter_about(t: &mut Tuna) {
             t.system.shell = version.and_then(|(v,)| v.get()).unwrap_or_default();
         },
     );
+}
+
+/// logind says "challenge" when an administrator's password will do.
+fn firmware_offered(answer: &str) -> bool {
+    matches!(answer, "yes" | "challenge")
+}
+
+fn firmware_setup(on: bool) -> Call {
+    Call::new(LOGIN, LOGIN_PATH, MANAGER, "SetRebootToFirmwareSetup").args((on,))
+}
+
+/// Asks logind to go to the firmware settings at the next start, then restarts.
+fn restart_to_firmware(t: &mut Tuna) {
+    t.bus.call(firmware_setup(true), |t, answer, ev| {
+        if let Err(why) = answer {
+            eprintln!("tuna-settings: firmware setup: {why}");
+            ev.toast("Couldn’t restart to the firmware settings");
+            return;
+        }
+        let restart = Call::new(LOGIN, LOGIN_PATH, MANAGER, "Reboot").args((true,));
+        t.bus.call(restart, |t, answer, ev| {
+            if let Err(why) = answer {
+                eprintln!("tuna-settings: restart: {why}");
+                ev.toast("Couldn’t restart");
+                // A later restart must not end up in the firmware by surprise.
+                t.bus.tell(
+                    firmware_setup(false),
+                    "The next restart opens the firmware settings",
+                );
+            }
+        });
+    });
+}
+
+pub fn question(t: &Tuna) -> Option<AlertDialog<Tuna>> {
+    if !t.system.firmware_ask {
+        return None;
+    }
+    let body = "The computer restarts now and opens its firmware settings. Save your work first.";
+    Some(
+        AlertDialog::new("Restart to Firmware Settings?", body)
+            .response("cancel", "Cancel", ResponseStyle::Default)
+            .response("restart", "Restart", ResponseStyle::Destructive)
+            .on_response(|t: &mut Tuna, answer, _| {
+                t.system.firmware_ask = false;
+                if answer == "restart" {
+                    restart_to_firmware(t);
+                }
+            }),
+    )
 }
 
 pub fn about_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -399,6 +460,13 @@ pub fn about_page(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
         .group(PreferencesGroup::new().row(crate::sharing::name_row(t)))
         .group(group("Software Information").rows(rows(&software)))
         .group(group("Hardware Information").rows(rows(&hardware)))
+        .group(
+            PreferencesGroup::new().row(
+                ButtonRow::new("firmware-restart", "Restart to Firmware Settings…")
+                    .visible(t.system.firmware)
+                    .on_activated(|t: &mut Tuna, _| t.system.firmware_ask = true),
+            ),
+        )
         .group(
             PreferencesGroup::new().row(
                 ButtonRow::new("copy-about", "Copy")
@@ -942,6 +1010,28 @@ mod tests {
         assert_eq!(to(1, 2), Some([2024, 2, 29, 8, 5]));
         assert_eq!(to(3, 20), Some([2024, 1, 31, 20, 5]));
         assert_eq!(to(1, 13), None);
+    }
+
+    #[test]
+    fn firmware_settings_are_offered_and_asked_about() {
+        assert!(firmware_offered("yes") && firmware_offered("challenge"));
+        assert!(!firmware_offered("no") && !firmware_offered("na"));
+        let tuna = Tuna::new(
+            crate::Settings::memory(),
+            crate::bus::Bus::fake(),
+            Some("about"),
+        );
+        let mut t = adw::testing::Tester::new(tuna, (980.0, 1400.0));
+        assert!(!t.has("firmware-restart"));
+        t.act(|t, _| t.system.firmware = true);
+        t.app().bus.calls();
+        t.click("firmware-restart");
+        assert!(t.reads("Save your work first."));
+        // Nothing is asked of the computer before the answer.
+        assert!(t.app().bus.calls().is_empty());
+        t.act(|t, _| restart_to_firmware(t));
+        let asked: Vec<_> = t.app().bus.calls().iter().map(|c| c.method).collect();
+        assert_eq!(asked, ["SetRebootToFirmwareSetup"]);
     }
 
     #[test]
