@@ -58,6 +58,8 @@ pub struct Tuna {
     settings: Settings,
     bus: Bus,
     panel: &'static Panel,
+    /// Whether the app was started for this panel, and not for the one that was open last.
+    asked: bool,
     /// The devices that point.
     input: input::Devices,
     /// The view that is open where a panel has several.
@@ -106,11 +108,12 @@ enum Shown {
 
 impl Tuna {
     fn new(settings: Settings, bus: Bus, panel: Option<&str>) -> Self {
-        let panel = panel.and_then(panels::find).unwrap_or(&SECTIONS[1][0]);
+        let asked = panel.and_then(panels::find);
         Self {
             settings,
             bus,
-            panel,
+            panel: asked.unwrap_or(&SECTIONS[1][0]),
+            asked: asked.is_some(),
             input: input::Devices::plugged_in(),
             tabs: HashMap::new(),
             bluetooth: bluetooth::State::default(),
@@ -190,6 +193,29 @@ impl Tuna {
             (Some(section), "shortcut-section") => self.typing.start_with(section),
             (Some(app), _) => self.start_with_app(&app),
             (None, _) => {}
+        }
+    }
+
+    /// The panel to come back to and, as on the command line, what it is about. Pages about
+    /// something that has no lasting name, such as a printer, give the panel they are inside.
+    fn place(&self) -> (&'static Panel, &str) {
+        let mut panel = self.panel;
+        loop {
+            let about = match panel.id {
+                "app-details" | "app-fixed" | "app-types" | "app-storage" | "app-notifications" => {
+                    Some(self.shown_app())
+                }
+                "shortcut-section" => Some(self.typing.section()),
+                "online-account" | "printer" | "add-printer" | "user" | "display-settings" => None,
+                _ => return (panel, ""),
+            };
+            if let Some(about) = about.filter(|a| !a.is_empty() && !a.contains('\n')) {
+                return (panel, about);
+            }
+            match panel.parent.and_then(panels::find) {
+                Some(parent) => panel = parent,
+                None => return (panel, ""),
+            }
         }
     }
 
@@ -516,6 +542,23 @@ impl App for Tuna {
         false
     }
 
+    /// Only which page is open. Nothing that was typed is kept: it could be a password.
+    fn save(&self) -> String {
+        let (panel, about) = self.place();
+        format!("{}\n{about}", panel.id)
+    }
+
+    fn restore(&mut self, state: &str, why: Restored) {
+        let (panel, about) = state.split_once('\n').unwrap_or((state, ""));
+        let panel = panels::find(panel).filter(|p| self.has(panels::root(p).id));
+        if let Some(panel) = panel.filter(|_| why.was_open() && !self.asked) {
+            self.leave();
+            self.panel = panel;
+            self.start_at(Some(about.to_owned()).filter(|a| !a.is_empty()));
+            self.enter();
+        }
+    }
+
     fn closing(&mut self) {
         self.leave();
         self.settings.sync();
@@ -562,6 +605,7 @@ pub fn main() {
     Application::new("org.tunaos.Settings", "Settings")
         .size(980.0, 640.0)
         .single()
+        .saves_state()
         .run(move |handle| {
             adw::icon::add(art::ICONS.iter().copied());
             let settings = Settings::system();
@@ -618,6 +662,70 @@ mod tests {
         // Only brought to the front.
         assert_eq!(again(&mut t, &[]), "app-details");
         assert_eq!(again(&mut t, &["no-such-panel"]), "app-details");
+    }
+
+    /// What the app says before a logout, and where it is after it.
+    fn back(from: &Tester<Tuna>, why: Restored) -> Tuna {
+        let mut tuna = Tuna::new(Settings::memory(), Bus::fake(), None);
+        tuna.restore(&from.app().save(), why);
+        tuna
+    }
+
+    #[test]
+    fn it_comes_back_on_the_panel_that_was_open() {
+        let first = SECTIONS[1][0].id;
+        let t = start("night-light");
+        assert_eq!(back(&t, Restored::LoggedIn).panel.id, "night-light");
+        assert_eq!(back(&t, Restored::Crashed).panel.id, "night-light");
+        assert_eq!(back(&t, Restored::Launched).panel.id, first);
+        // One that was asked for wins.
+        let mut asked = Tuna::new(Settings::memory(), Bus::fake(), Some("dock"));
+        asked.restore(&t.app().save(), Restored::Crashed);
+        assert_eq!(asked.panel.id, "dock");
+        // From another version, or damaged.
+        for state in ["", "\n", "no-such-panel\n", "no-such-panel", "\n\nsound"] {
+            let mut tuna = Tuna::new(Settings::memory(), Bus::fake(), None);
+            tuna.restore(state, Restored::LoggedIn);
+            assert_eq!(tuna.panel.id, first, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn it_comes_back_to_what_a_page_was_about() {
+        let mut t = start("app-storage");
+        t.act(|t, _| t.start_with_app("org.x.App"));
+        let tuna = back(&t, Restored::LoggedIn);
+        assert_eq!(
+            (tuna.panel.id, tuna.place().1),
+            ("app-storage", "org.x.App")
+        );
+        let mut t = start("shortcut-section");
+        t.act(|t, _| t.typing.start_with("Windows".into()));
+        let tuna = back(&t, Restored::LoggedIn);
+        assert_eq!(
+            (tuna.panel.id, tuna.place().1),
+            ("shortcut-section", "Windows")
+        );
+        // Those that can't be found again, or have nothing to be about, give their panel.
+        for (page, panel) in [
+            ("printer", "printers"),
+            ("user", "users"),
+            ("online-account", "online-accounts"),
+            ("display-settings", "display"),
+            ("app-storage", "applications"),
+        ] {
+            let tuna = back(&start(page), Restored::LoggedIn);
+            assert_eq!(tuna.panel.id, panel);
+        }
+    }
+
+    #[test]
+    fn what_was_typed_is_not_kept() {
+        let mut t = start("wifi");
+        t.click("ap-Office-WPA/WPA2");
+        t.click("join-password");
+        t.type_text("correct horse");
+        assert_eq!(t.app().save(), "wifi\n");
     }
 
     /// Only for schemas chosen for it: an older GNOME rightly lacks some keys, which are hidden.

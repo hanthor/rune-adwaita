@@ -7,6 +7,8 @@ use std::rc::Rc;
 use rune::edit::KeyEvent;
 use rune::{AppHandle, AppSpec, CloseResponse, Cx, El, TextEdit, Titlebar, Tx};
 
+use rune_desktop::restore::{Keeper, Restored};
+
 use crate::style::{HEADER_HEIGHT, Preferences, Style};
 use crate::window::Window;
 
@@ -81,6 +83,17 @@ pub trait App: Sized + 'static {
 
     /// Runs as the window closes.
     fn closing(&mut self) {}
+
+    /// What the app has to know to come back as it is now, as text of its own making, in an app
+    /// that [saves its state](Application::saves_state). Asked at the start of every frame, so it
+    /// has to be cheap. Don't put passwords or codes in it: it is kept in a file. At most 1 MiB.
+    fn save(&self) -> String {
+        String::new()
+    }
+
+    /// Goes back to what [`save`](Self::save) gave when the app last ran. Runs once, before the
+    /// window opens, and only if there was any. The text may be from another version of the app.
+    fn restore(&mut self, _state: &str, _why: Restored) {}
 
     /// The app was started again with these arguments, while it is running: see
     /// [`Application::single`].
@@ -252,6 +265,7 @@ pub struct Shell<A> {
     /// The app.
     pub app: A,
     pub(crate) ui: UiState,
+    keeper: Option<Keeper>,
 }
 
 impl<A: App> Shell<A> {
@@ -260,6 +274,7 @@ impl<A: App> Shell<A> {
         Self {
             app,
             ui: UiState::default(),
+            keeper: None,
         }
     }
 
@@ -326,8 +341,42 @@ impl<A: App> Shell<A> {
         window.build(&mut build)
     }
 
+    /// Puts back what was there when the app last ran, and keeps what is there from now on.
+    fn keep_with(&mut self, mut keeper: Keeper) {
+        if let Some((state, why)) = keeper.restored()
+            && let Some((pane, state)) = state.split_once('\n')
+        {
+            self.ui.show_content = why.was_open() && pane == "content";
+            if !state.is_empty() {
+                self.app.restore(state, why);
+            }
+        }
+        self.keeper = Some(keeper);
+    }
+
+    /// Hands what the app wants back to the one who keeps it, with the pane a narrow window shows.
+    fn keep(&mut self) {
+        if let Some(keeper) = &mut self.keeper {
+            let pane = if self.ui.show_content {
+                "content"
+            } else {
+                "sidebar"
+            };
+            keeper.keep(format!("{pane}\n{}", self.app.save()));
+        }
+    }
+
+    fn closing(&mut self) {
+        self.keep();
+        self.app.closing();
+        if let Some(mut keeper) = self.keeper.take() {
+            keeper.end();
+        }
+    }
+
     fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = self.app.poll();
+        self.keep();
         // The user's font, at the start and whenever something wakes the app: an app that
         // [watches](crate::gsettings::Settings::watch) `org.gnome.desktop.interface` follows
         // it as it changes. Asking for the families that are in use costs nothing.
@@ -430,6 +479,7 @@ pub struct Application<A: App> {
     size: (f32, f32),
     scenes: &'static [Scene<A>],
     single: bool,
+    saves_state: bool,
 }
 
 impl<A: App> Application<A> {
@@ -441,6 +491,7 @@ impl<A: App> Application<A> {
             size: (800.0, 600.0),
             scenes: &[],
             single: false,
+            saves_state: false,
         }
     }
 
@@ -448,6 +499,13 @@ impl<A: App> Application<A> {
     /// comes to the front: see [`App::started_again`].
     pub fn single(mut self) -> Self {
         self.single = true;
+        self
+    }
+
+    /// After a logout or a crash the app comes back with what [`App::save`] gave, on a desktop that
+    /// does this. The app needs a desktop file named by its id, which starts it without arguments.
+    pub fn saves_state(mut self) -> Self {
+        self.saves_state = true;
         self
     }
 
@@ -472,6 +530,7 @@ impl<A: App> Application<A> {
             return;
         }
         rune::set_app_id(self.id.clone());
+        let saves_state = (self.saves_state && !tool).then(|| self.id.clone());
         let spec = AppSpec::<Shell<A>> {
             min_size: Some((360.0, 294.0)),
             scenes: self.scenes,
@@ -493,7 +552,7 @@ impl<A: App> Application<A> {
                 true => CloseResponse::Close,
                 false => CloseResponse::Defer,
             })
-            .on_close(|s, _| s.app.closing());
+            .on_close(|s, _| s.closing());
         let handle = Handle(app.handle());
         let window = app.handle();
         let app = app.on_open_args(move |s: &mut Shell<A>, launch, tx| {
@@ -502,7 +561,17 @@ impl<A: App> Application<A> {
             s.event(tx, |app, ev| app.started_again(&args, ev));
             window.open();
         });
-        app.init(move || Shell::new(init(handle))).run();
+        let closer = handle.clone();
+        let keeper = saves_state
+            .and_then(|id| Keeper::start(&id, move || closer.update(|_, ev| ev.close())));
+        app.init(move || {
+            let mut shell = Shell::new(init(handle));
+            if let Some(keeper) = keeper {
+                shell.keep_with(keeper);
+            }
+            shell
+        })
+        .run();
     }
 }
 

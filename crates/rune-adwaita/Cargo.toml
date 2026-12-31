@@ -15,6 +15,8 @@ default = ["blueprint", "gsettings"]
 blueprint = ["dep:rune-blueprint"]
 # Rows that bind straight to a GSettings key (links GIO).
 gsettings = ["dep:gio"]
+# As in rune-desktop: apps that save their state get their window back in its place.
+window-session = ["rune-desktop/window-session"]
 
 [dependencies]
 gio = { version = "0.21", optional = true }

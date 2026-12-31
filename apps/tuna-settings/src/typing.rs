@@ -45,6 +45,11 @@ impl State {
     pub fn start_with(&mut self, section: String) {
         self.open = section;
     }
+
+    /// The section that is open.
+    pub fn section(&self) -> &str {
+        &self.open
+    }
 }
 
 #[cfg(test)]

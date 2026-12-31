@@ -62,7 +62,7 @@ pub use rows::{
     SliderRow, SpinRow, SwitchRow,
 };
 pub use rune;
-pub use rune_desktop::icon;
+pub use rune_desktop::{Restored, icon};
 pub use status::StatusPage;
 pub use style::{Accent, ButtonLayout, Preferences, Style};
 pub use widgets::{
@@ -81,9 +81,9 @@ pub mod prelude {
         ButtonStyle, Carousel, CheckButton, Choice, Clamp, ComboRow, Container, Dialog, Entry,
         EntryRow, Event, ExpanderRow, Handle, HeaderBar, Image, Label, LabelStyle, Menu,
         MenuButton, NavigationRow, Page, Paragraph, PreferencesGroup, ProgressBar, RadioRow,
-        ResponseStyle, Row, Separator, ShortcutLabel, ShortcutsDialog, Sidebar, SidebarItem,
-        Slider, SliderRow, SpinButton, SpinRow, Spinner, SplitButton, StatusPage, Switch,
-        SwitchRow, TabBar, ToggleGroup, View, ViewCx, ViewSwitcher, Widget, Window, hbox, vbox,
-        wrap_box,
+        ResponseStyle, Restored, Row, Separator, ShortcutLabel, ShortcutsDialog, Sidebar,
+        SidebarItem, Slider, SliderRow, SpinButton, SpinRow, Spinner, SplitButton, StatusPage,
+        Switch, SwitchRow, TabBar, ToggleGroup, View, ViewCx, ViewSwitcher, Widget, Window, hbox,
+        vbox, wrap_box,
     };
 }
