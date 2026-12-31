@@ -6,12 +6,16 @@ instead of GTK. Write the interface in Rust, or bring the `.blp` or `.ui` files 
 | | |
 |---|---|
 | `crates/rune-adwaita` | The library (`use adw::prelude::*`) |
-| `crates/rune-desktop` | What the toolkits of other desktops share: the app shell, icons, tests |
-| `crates/rune-dux`, `-plasma`, `-libcosmic`, `-xfce`, `-pantheon` | Those toolkits, at work |
 | `crates/rune-blueprint` | Reads Blueprint and GtkBuilder files; no Rune or GTK in it |
 | `crates/adw-preview` | Shows such files in a window, and says what in them isn't covered |
 | `apps/tuna-settings` | The pilot: a settings app for Tuna Desktop |
 | `apps/tuna-setup` | Setup for Tuna Desktop, after GNOME Initial Setup |
+
+Other desktops have toolkits of their own, on the same base:
+[KDE Plasma](https://github.com/hanthor/rune-plasma), [COSMIC](https://github.com/hanthor/rune-libcosmic),
+[Niri](https://github.com/hanthor/rune-dux), [Xfce](https://github.com/hanthor/rune-xfce) and
+[Pantheon](https://github.com/hanthor/rune-pantheon). The base, with the app shell, icons and tests, is
+[rune-desktop](https://github.com/hanthor/rune-desktop).
 
 ## An app
 
