@@ -686,9 +686,9 @@ name = "rune-adwaita"
 version = "0.1.0"
 dependencies = [
  "gio",
- "roxmltree",
  "rune",
  "rune-blueprint",
+ "rune-desktop",
  "rune-headless",
 ]
 
@@ -756,6 +756,14 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 
 [[package]]
+name = "rune-desktop"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "rune",
+]
+
+[[package]]
 name = "rune-devtools"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
@@ -781,6 +789,15 @@ dependencies = [
  "rune-unix",
  "rune-win32",
  "rune-window",
+]
+
+[[package]]
+name = "rune-dux"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
 ]
 
 [[package]]
@@ -939,6 +956,15 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 
 [[package]]
+name = "rune-libcosmic"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
+]
+
+[[package]]
 name = "rune-media-av"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
@@ -998,6 +1024,24 @@ dependencies = [
  "bytemuck",
  "rune-core",
  "rune-motion",
+]
+
+[[package]]
+name = "rune-pantheon"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
+]
+
+[[package]]
+name = "rune-plasma"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
 ]
 
 [[package]]
@@ -1390,6 +1434,15 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=6e57ad774e94b3409cd24ba138678b43e7e9ff5a#6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "rune-xfce"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-desktop",
+ "rune-headless",
 ]
 
 [[package]]
