@@ -75,6 +75,7 @@ keys! {
     audio_devices "org.tuna.shell.audio-devices" {
         HIDDEN "excluded-output-names"
         NAMES "output-names-map"
+        NOISE "noise-cancelled-inputs"
     }
     wm_preferences "org.gnome.desktop.wm.preferences" {
         WORKSPACES "num-workspaces"

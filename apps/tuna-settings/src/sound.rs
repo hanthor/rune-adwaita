@@ -802,7 +802,7 @@ fn way_group(t: &Tuna, way: Way) -> PreferencesGroup<Tuna> {
         ..row
     }));
     if way == Way::Input {
-        return group;
+        return group.rows(noise_row(t, node));
     }
     let volume = graph.volume(node).filter(|v| v.channels.len() > 1);
     group.rows(volume.map(|v| {
@@ -829,6 +829,32 @@ fn way_group(t: &Tuna, way: Way) -> PreferencesGroup<Tuna> {
             after: None,
         }
     }))
+}
+
+/// A list of names with `name` in it, or not.
+fn with(mut all: Vec<String>, name: &str, on: bool) -> Vec<String> {
+    all.retain(|n| n != name);
+    if on {
+        all.push(name.to_owned());
+    }
+    all
+}
+
+/// Whether what a microphone hears is cleaned. Runa does that, going by the node's name.
+fn noise_row(t: &Tuna, node: u64) -> Option<SwitchRow<Tuna>> {
+    let name = prop(t.sound.graph.objects.get(&node)?, "node.name").to_owned();
+    if name.is_empty() || !t.settings.has(audio_devices::NOISE) {
+        return None;
+    }
+    let row = SwitchRow::new("noise-cancellation", "Noise Cancellation")
+        .subtitle("Removes background noise from this microphone in every app")
+        .active(t.settings.strings(audio_devices::NOISE).contains(&name))
+        .enabled(t.settings.is_writable(audio_devices::NOISE))
+        .on_toggle(move |t: &mut Tuna, on, ev| {
+            let all = with(t.settings.strings(audio_devices::NOISE), &name, on);
+            t.set(ev, |s| s.set_strings(audio_devices::NOISE, &all));
+        });
+    Some(row)
 }
 
 pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -1100,6 +1126,20 @@ pub fn sample(t: &mut Tuna) {
         .apply(batch.as_array().cloned().unwrap_or_default());
 }
 
+/// A microphone beside what `sample` has.
+#[cfg(test)]
+pub fn sample_microphone(t: &mut Tuna) {
+    let batch = json!([
+        {"id": 20, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"}, "metadata": [
+            {"subject": 0, "key": "default.audio.source", "value": {"name": "usb-mic"}}]},
+        {"id": 52, "info": {"props": {"media.class": "Audio/Source", "node.name": "usb-mic", "node.description": "Desk Microphone"},
+            "params": {"Props": [{ "channelVolumes": [0.125], "channelMap": ["MONO"], "mute": false }]}}},
+    ]);
+    t.sound
+        .graph
+        .apply(batch.as_array().cloned().unwrap_or_default());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1153,6 +1193,14 @@ mod tests {
         assert_eq!(g.in_use(Way::Output), Some(48));
         g.apply(vec![json!({"id": 48, "info": null})]);
         assert_eq!(g.in_use(Way::Output), None);
+    }
+
+    #[test]
+    fn choosing_a_microphone_keeps_the_others() {
+        let all = with(vec!["a".into(), "b".into()], "c", true);
+        assert_eq!(all, ["a", "b", "c"]);
+        assert_eq!(with(all.clone(), "a", true), ["b", "c", "a"]);
+        assert_eq!(with(all, "b", false), ["a", "c"]);
     }
 
     #[test]
