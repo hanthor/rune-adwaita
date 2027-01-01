@@ -502,6 +502,11 @@ impl<A: App> Handle<A> {
     pub fn update(&self, f: impl FnOnce(&mut A, &mut Event<'_>) + Send + 'static) {
         self.0.update(move |s, tx| s.event(tx, f));
     }
+
+    /// Brings the window to the front, as far as the desktop lets it.
+    pub fn present(&self) {
+        self.0.open();
+    }
 }
 
 /// A named state for `--scene`.
