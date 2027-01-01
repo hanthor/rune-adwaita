@@ -187,7 +187,10 @@ pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
             .description("The accounts service isn’t running, or doesn’t manage this account.");
         return Page::status("Users", status);
     };
-    let page = account(t, &me, true, page);
+    let mut page = account(t, &me, true, page);
+    if let Some(passkeys) = crate::passkeys::group(t) {
+        page = page.group(passkeys);
+    }
     let mut others: Vec<_> = t
         .bus
         .objects(ACCOUNTS, USER)
