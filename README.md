@@ -10,6 +10,7 @@ instead of GTK. Write the interface in Rust, or bring the `.blp` or `.ui` files 
 | `crates/adw-preview` | Shows such files in a window, and says what in them isn't covered |
 | `apps/tuna-settings` | The pilot: a settings app for Tuna Desktop |
 | `apps/tuna-setup` | Setup for Tuna Desktop, after GNOME Initial Setup |
+| `apps/tuna-passwords` | [Passwords](apps/tuna-passwords): opens and edits KeePassXC's databases |
 | `apps/tuna-overlay` | What extensions add to and change in those two |
 
 Other desktops have toolkits of their own, on the same base:

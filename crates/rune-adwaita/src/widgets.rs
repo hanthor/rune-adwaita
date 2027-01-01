@@ -865,6 +865,7 @@ impl<A: App> Widget<A> for Entry<A> {
                 field
             };
             field
+                .single_line()
                 .label(self.label)
                 .placeholder(self.placeholder, s.dimmed())
         } else {
@@ -1723,6 +1724,7 @@ impl<A: App> Widget<A> for SpinButton<A> {
                 None,
             )
             .label(self.label.clone())
+            .single_line()
             .on_step(move |shell: &mut Shell<A>, by: i32, tx| {
                 shell.event(tx, |app, ev| {
                     stepped(app, i64::from(value) + i64::from(by), ev)

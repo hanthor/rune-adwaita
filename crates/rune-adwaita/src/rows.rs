@@ -684,6 +684,7 @@ impl<A: App> Row<A> for SpinRow<A> {
                 None,
             )
             .label(base.info.title.clone())
+            .single_line()
             .on_step(move |shell: &mut Shell<A>, by: i32, tx| {
                 shell.event(tx, |app, ev| step_set(app, value + step * by as f64, ev));
             })
@@ -745,7 +746,6 @@ pub(crate) fn entry<A: App>(
     };
     input
         .key(field.clone())
-        .single_line()
         .color(b.style.fg)
         .on_edit(move |shell: &mut Shell<A>| {
             shell
@@ -897,6 +897,7 @@ pub struct EntryRow<A> {
     base: Base,
     text: String,
     secret: bool,
+    lines: bool,
     autofocus: bool,
     error: bool,
     max_length: usize,
@@ -916,6 +917,7 @@ impl<A: App> EntryRow<A> {
             base,
             text: String::new(),
             secret: false,
+            lines: false,
             autofocus: false,
             error: false,
             max_length: 0,
@@ -948,6 +950,12 @@ impl<A: App> EntryRow<A> {
     /// Hides what is typed (`AdwPasswordEntryRow`).
     pub fn secret(mut self) -> Self {
         self.secret = true;
+        self
+    }
+
+    /// Lets the text have more than one line, with Enter for the next. The row grows with it.
+    pub fn multiline(mut self) -> Self {
+        self.lines = true;
         self
     }
 
@@ -1031,6 +1039,14 @@ impl<A: App> Row<A> for EntryRow<A> {
                 self.on_leave,
             )
             .label(info.title.clone());
+            let field = if self.lines {
+                field
+                    .wrap()
+                    .return_inserts_newline(true)
+                    .indent_with_tab(false)
+            } else {
+                field.single_line()
+            };
             let field = if self.error {
                 field.color(s.destructive)
             } else {

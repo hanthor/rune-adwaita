@@ -8,7 +8,7 @@ pub struct StatusPage<A> {
     icon: String,
     title: String,
     description: Option<String>,
-    button: Option<Button<A>>,
+    buttons: Vec<Button<A>>,
     compact: bool,
 }
 
@@ -19,7 +19,7 @@ impl<A: App> StatusPage<A> {
             icon: icon.into(),
             title: title.into(),
             description: None,
-            button: None,
+            buttons: Vec::new(),
             compact: false,
         }
     }
@@ -30,9 +30,9 @@ impl<A: App> StatusPage<A> {
         self
     }
 
-    /// The way forward, usually a [`Button::pill`].
+    /// The way forward, usually a [`Button::pill`]. More of them go under each other.
     pub fn button(mut self, button: Button<A>) -> Self {
-        self.button = Some(button);
+        self.buttons.push(button);
         self
     }
 
@@ -70,10 +70,11 @@ impl<A: App> StatusPage<A> {
             page.child(crate::icon::thin(&self.icon, icon, s.dimmed()))
         };
         let page = page.child(labels);
-        match self.button {
-            Some(button) => page.child(button.build(b)),
-            None => page,
+        if self.buttons.is_empty() {
+            return page;
         }
+        let buttons = self.buttons.into_iter().map(|button| button.build(b));
+        page.child(col().items_center().gap(12.0).children(buttons))
     }
 }
 

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 exclude = [".deps"]
-members = ["crates/adw-preview", "crates/rune-blueprint", "crates/rune-adwaita", "apps/tuna-overlay", "apps/tuna-settings", "apps/tuna-setup"]
+members = ["crates/adw-preview", "crates/rune-blueprint", "crates/rune-adwaita", "apps/tuna-overlay", "apps/tuna-passwords", "apps/tuna-settings", "apps/tuna-setup"]
 
 [workspace.package]
 version = "0.1.0"

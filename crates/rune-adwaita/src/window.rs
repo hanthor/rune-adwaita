@@ -18,6 +18,7 @@ pub struct SidebarItem {
     title: String,
     subtitle: Option<String>,
     icon: Option<String>,
+    level: usize,
 }
 
 impl SidebarItem {
@@ -28,7 +29,14 @@ impl SidebarItem {
             title: title.into(),
             subtitle: None,
             icon: None,
+            level: 0,
         }
+    }
+
+    /// How deep it is in a tree, such as a folder in a folder: 1 is inside an item of level 0.
+    pub fn level(mut self, level: usize) -> Self {
+        self.level = level;
+        self
     }
 
     /// The id it was made with.
@@ -55,6 +63,7 @@ pub struct Sidebar<A> {
     sections: Vec<Vec<SidebarItem>>,
     selected: Option<String>,
     searchable: bool,
+    header_start: Vec<Box<dyn Widget<A>>>,
     header_end: Vec<Box<dyn Widget<A>>>,
     empty: String,
     row_height: f32,
@@ -69,11 +78,18 @@ impl<A: App> Sidebar<A> {
             sections: Vec::new(),
             selected: None,
             searchable: false,
+            header_start: Vec::new(),
             header_end: Vec::new(),
             empty: "No Results Found".into(),
             row_height: 42.0,
             on_select: Rc::new(|_, _, _| {}),
         }
+    }
+
+    /// Adds a widget to the start of the header bar.
+    pub fn header_start(mut self, widget: impl Widget<A> + 'static) -> Self {
+        self.header_start.push(Box::new(widget));
+        self
     }
 
     /// Adds a widget to the end of the header bar, usually the main menu.
@@ -132,9 +148,8 @@ impl<A: App> Sidebar<A> {
             b.ui.searchable.set(true);
             bar = bar.start(find);
         }
-        for w in self.header_end {
-            bar.end.push(w);
-        }
+        bar.start.extend(self.header_start);
+        bar.end.extend(self.header_end);
         let last = b.width < COLLAPSE_WIDTH;
         b.edges = (true, last);
         let mut pane = col().h_full().child(Box::new(bar).build(b));
@@ -181,6 +196,9 @@ impl<A: App> Sidebar<A> {
     }
 }
 
+/// How far an item is moved in for each level above it.
+const LEVEL: f32 = 16.0;
+
 fn nav_row<A: App>(
     b: &Build<'_, A>,
     item: SidebarItem,
@@ -226,7 +244,8 @@ fn nav_row<A: App>(
         .min_h(height)
         .mx(6.0)
         .mb(2.0)
-        .px(14.0)
+        .pl(14.0 + LEVEL * item.level.min(6) as f32)
+        .pr(14.0)
         .radius(MENU_RADIUS);
     e = e
         .fill(s.tint(fill))
@@ -518,7 +537,9 @@ impl<A: App> Window<A> {
             panes = panes.child(content.child(custom.build(b)));
         } else if show_content {
             b.back = match self.page.back.take() {
-                None if narrow => Some(Rc::new(|_, ev| ev.show_content(false))),
+                None if narrow && self.page.window_buttons => {
+                    Some(Rc::new(|_, ev| ev.show_content(false)))
+                }
                 back => back,
             };
             b.edges = (!show_sidebar, true);

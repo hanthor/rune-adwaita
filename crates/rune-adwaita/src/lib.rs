@@ -52,7 +52,7 @@ pub mod ui;
 mod widgets;
 mod window;
 
-pub use app::{App, Application, Build, Event, FONTS, Handle, Shell, ViewCx, font_families};
+pub use app::{App, Application, Build, Event, FONTS, Handle, Scene, Shell, ViewCx, font_families};
 pub use button::{Button, ButtonStyle};
 pub use controls::{Choice, ToggleGroup};
 pub use dialog::{AboutDialog, AlertDialog, Dialog, ResponseStyle, ShortcutsDialog};
