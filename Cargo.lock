@@ -759,6 +759,7 @@ source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4
 [[package]]
 name = "rune-desktop"
 version = "0.1.0"
+source = "git+https://github.com/hanthor/rune-desktop?rev=8731bc2d45754957552a0726ea64838a2881d136#8731bc2d45754957552a0726ea64838a2881d136"
 dependencies = [
  "roxmltree",
  "rune",
@@ -791,15 +792,6 @@ dependencies = [
  "rune-unix",
  "rune-win32",
  "rune-window",
-]
-
-[[package]]
-name = "rune-dux"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-desktop",
- "rune-headless",
 ]
 
 [[package]]
@@ -971,15 +963,6 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
 
 [[package]]
-name = "rune-libcosmic"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-desktop",
- "rune-headless",
-]
-
-[[package]]
 name = "rune-media-av"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
@@ -1039,24 +1022,6 @@ dependencies = [
  "bytemuck",
  "rune-core",
  "rune-motion",
-]
-
-[[package]]
-name = "rune-pantheon"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-desktop",
- "rune-headless",
-]
-
-[[package]]
-name = "rune-plasma"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-desktop",
- "rune-headless",
 ]
 
 [[package]]
@@ -1449,15 +1414,6 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "rune-xfce"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-desktop",
- "rune-headless",
 ]
 
 [[package]]

@@ -62,7 +62,7 @@ jobs:
           done
       - name: Test the patch
         run: cargo test --manifest-path .deps/rune/Cargo.toml -p rune-window --features wayland --lib unix::wayland::session
-      - run: cargo clippy -p rune-desktop -p rune-adwaita -p tuna-settings --features window-session -- -D warnings
+      - run: cargo clippy -p rune-adwaita -p tuna-settings --features window-session -- -D warnings
   # Tuna Setup beside GNOME Initial Setup 51, page by page. The pictures are in the
   # "setup-comparison" artifact.
   compare-setup:

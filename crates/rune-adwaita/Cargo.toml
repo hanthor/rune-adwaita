@@ -22,7 +22,7 @@ window-session = ["rune-desktop/window-session"]
 gio = { version = "0.21", optional = true }
 rune = { workspace = true }
 rune-blueprint = { path = "../rune-blueprint", optional = true }
-rune-desktop = { path = "../rune-desktop" }
+rune-desktop = { workspace = true }
 rune-headless = { workspace = true }
 # Its scroll bar.
 rune-kit-core = { workspace = true }
