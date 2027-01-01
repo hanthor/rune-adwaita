@@ -45,7 +45,11 @@ impl Way {
     fn has(self, class: &str) -> bool {
         match self {
             Self::Output => class == "Audio/Sink" || class == "Audio/Duplex",
-            Self::Input => class == "Audio/Source" || class.starts_with("Audio/Source/"),
+            // "Internal" are parts of filters, such as noise cancellation.
+            Self::Input => {
+                class == "Audio/Source"
+                    || class.starts_with("Audio/Source/") && !class.ends_with("/Internal")
+            }
         }
     }
 
@@ -273,6 +277,19 @@ impl Graph {
             }
         }
         all
+    }
+
+    /// Whether this computer has speakers of its own, in use or not: a port that is a speaker, on
+    /// a device that isn't plugged in.
+    fn built_in_speakers(&self) -> bool {
+        self.objects.iter().any(|(id, device)| {
+            !matches!(prop(device, "device.bus"), "usb" | "bluetooth")
+                && self.params(*id, "EnumRoute").iter().any(|route| {
+                    let info = route["info"].as_array().map_or(&[][..], Vec::as_slice);
+                    let kind = info.iter().position(|v| v == "port.type");
+                    kind.is_some_and(|at| info.get(at + 1).is_some_and(|k| k == "speaker"))
+                })
+        })
     }
 
     fn volume(&self, node: u64) -> Option<Volume> {
@@ -805,7 +822,7 @@ fn way_group(t: &Tuna, way: Way) -> PreferencesGroup<Tuna> {
         return group;
     }
     let volume = graph.volume(node).filter(|v| v.channels.len() > 1);
-    group.rows(volume.map(|v| {
+    let group = group.rows(volume.map(|v| {
         let kept = graph.balances.get(&node).copied();
         let now = if v.level() > 0.0 {
             v.balance()
@@ -828,7 +845,13 @@ fn way_group(t: &Tuna, way: Way) -> PreferencesGroup<Tuna> {
             slider,
             after: None,
         }
-    }))
+    }));
+    let key = audio_devices::LOUD_SPEAKERS;
+    group.row(
+        crate::panels::switch(t, key, "Louder Built-In Speakers")
+            .subtitle("Makes quiet sound louder without distorting loud sound")
+            .visible(t.settings.has(key) && graph.built_in_speakers()),
+    )
 }
 
 pub fn panel(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
@@ -1086,7 +1109,8 @@ pub fn sample(t: &mut Tuna) {
             {"subject": 0, "key": "default.audio.sink", "value": {"name": "card"}}]},
         {"id": 40, "info": {"params": {
             "EnumRoute": [
-                {"index": 1, "direction": "Output", "description": "Speakers", "devices": [0]},
+                {"index": 1, "direction": "Output", "description": "Speakers", "devices": [0],
+                    "info": [1, "port.type", "speaker"]},
                 {"index": 2, "direction": "Output", "description": "Headphones", "devices": [0]},
                 {"index": 3, "direction": "Output", "description": "HDMI", "available": "no", "devices": [0]}],
             "Route": [{"index": 1, "device": 0}]}}},
@@ -1124,6 +1148,25 @@ mod tests {
                 ("Headphones – Built-in", false)
             ]
         );
+    }
+
+    #[test]
+    fn only_a_computer_with_speakers_offers_to_make_them_louder() {
+        let mut g = graph();
+        assert!(g.built_in_speakers());
+        let route = |kind| json!([{"index": 1, "info": [1, "port.type", kind]}]);
+        for (bus, kind) in [("usb", "speaker"), ("pci", "headphones"), ("pci", "hdmi")] {
+            g.apply(vec![json!({"id": 40, "info": {
+                "props": {"device.bus": bus}, "params": {"EnumRoute": route(kind)}}})]);
+            assert!(!g.built_in_speakers(), "{bus} {kind}");
+        }
+    }
+
+    #[test]
+    fn the_parts_of_filters_are_not_devices() {
+        assert!(Way::Input.has("Audio/Source/Virtual"));
+        assert!(!Way::Input.has("Audio/Source/Internal"));
+        assert!(!Way::Output.has("Audio/Sink/Internal"));
     }
 
     #[test]
