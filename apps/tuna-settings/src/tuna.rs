@@ -580,26 +580,42 @@ pub fn window_rules(t: &Tuna, page: Page<Tuna>) -> Page<Tuna> {
     })
 }
 
+/// Agents with a window of their own, by their `default-agent` value.
+const AGENT_APPS: [(&str, &str); 6] = [
+    ("", "None"),
+    ("agents", "Agents"),
+    ("claude-desktop", "Claude"),
+    ("codex-desktop", "ChatGPT (Codex)"),
+    ("antigravity", "Antigravity"),
+    ("opencode-desktop", "OpenCode Desktop"),
+];
+
+/// Agents that run in a terminal. They aren't offered, but one that is already set is named.
+const TERMINAL_AGENTS: [(&str, &str); 10] = [
+    ("omp", "Oh My Pi (Terminal)"),
+    ("claude", "Claude Code (Terminal)"),
+    ("codex", "Codex (Terminal)"),
+    ("gemini", "Gemini CLI (Terminal)"),
+    ("opencode", "OpenCode (Terminal)"),
+    ("copilot", "GitHub Copilot CLI (Terminal)"),
+    ("agy", "Antigravity CLI (Terminal)"),
+    ("crush", "Crush (Terminal)"),
+    ("grok", "Grok (Terminal)"),
+    ("pi", "Pi (Terminal)"),
+];
+
+fn agents(now: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let set = TERMINAL_AGENTS
+        .into_iter()
+        .filter(move |(id, _)| *id == now);
+    AGENT_APPS.into_iter().chain(set)
+}
+
 /// The coding agent the desktop opens.
 pub fn agent(t: &Tuna) -> ComboRow<Tuna> {
-    let all = [
-        ("", "None"),
-        ("agents", "Agents"),
-        ("claude-desktop", "Claude"),
-        ("codex-desktop", "ChatGPT (Codex)"),
-        ("antigravity", "Antigravity"),
-        ("omp", "Oh My Pi (Terminal)"),
-        ("claude", "Claude Code (Terminal)"),
-        ("codex", "Codex (Terminal)"),
-        ("gemini", "Gemini CLI (Terminal)"),
-        ("opencode", "OpenCode (Terminal)"),
-        ("copilot", "GitHub Copilot CLI (Terminal)"),
-        ("agy", "Antigravity CLI (Terminal)"),
-        ("crush", "Crush (Terminal)"),
-        ("grok", "Grok (Terminal)"),
-        ("pi", "Pi (Terminal)"),
-    ];
-    ComboRow::new(id(tuna_shell::AGENT), "Coding Agent", all).bind(&t.settings, tuna_shell::AGENT)
+    let key = tuna_shell::AGENT;
+    let all: Vec<_> = agents(&t.settings.string(key)).collect();
+    ComboRow::new(id(key), "Coding Agent", all).bind(&t.settings, key)
 }
 
 /// The app that shows Flatpak apps' pages.
@@ -749,6 +765,13 @@ pub fn sample(t: &mut Tuna) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agents_in_a_terminal_are_only_named_when_already_set() {
+        assert!(agents("").eq(AGENT_APPS) && agents("agents").eq(AGENT_APPS));
+        let set: Vec<_> = agents("claude").skip(AGENT_APPS.len()).collect();
+        assert_eq!(set, [("claude", "Claude Code (Terminal)")]);
+    }
 
     #[test]
     fn lists_of_numbers() {

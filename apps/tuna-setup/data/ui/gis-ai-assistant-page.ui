@@ -28,14 +28,6 @@
         </child>
 
         <child>
-          <object class="AdwPreferencesGroup" id="cli_group">
-            <property name="title" translatable="yes">Command-Line Agents</property>
-            <property name="description" translatable="yes">Found on this computer. They open in a terminal.</property>
-            <property name="visible">False</property>
-          </object>
-        </child>
-
-        <child>
           <object class="AdwPreferencesGroup" id="signin_group">
             <property name="title" translatable="yes">Sign In</property>
             <property name="description" translatable="yes">Optionally sign in to a model provider now. Your sign-in is kept in your home folder.</property>
