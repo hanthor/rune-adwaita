@@ -76,6 +76,7 @@ keys! {
         HIDDEN "excluded-output-names"
         NAMES "output-names-map"
         NOISE "noise-cancelled-inputs"
+        LOUD_SPEAKERS "compress-built-in-speakers"
     }
     wm_preferences "org.gnome.desktop.wm.preferences" {
         WORKSPACES "num-workspaces"
