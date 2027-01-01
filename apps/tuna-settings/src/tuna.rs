@@ -587,7 +587,7 @@ const AGENT_APPS: [(&str, &str); 6] = [
     ("claude-desktop", "Claude"),
     ("codex-desktop", "ChatGPT (Codex)"),
     ("antigravity", "Antigravity"),
-    ("opencode-desktop", "OpenCode"),
+    ("opencode-desktop", "OpenCode Desktop"),
 ];
 
 /// Agents that run in a terminal. They aren't offered, but one that is already set is named.
