@@ -10,6 +10,15 @@ pub enum Mode {
     ExistingUser,
 }
 
+/// A page an extension adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extra {
+    pub id: &'static str,
+    pub title: &'static str,
+    /// The page of this app it comes somewhere after, and where among those that do.
+    pub place: (usize, usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     /// GNOME Initial Setup's welcome page, which shows only when the language page doesn't.
@@ -30,6 +39,7 @@ pub enum Step {
     Phone,
     Assistant,
     Done,
+    Extra(Extra),
 }
 
 impl Step {
@@ -71,6 +81,7 @@ impl Step {
             Step::Phone => "phone",
             Step::Assistant => "assistant",
             Step::Done => "done",
+            Step::Extra(page) => page.id,
         }
     }
 
@@ -105,6 +116,15 @@ impl Step {
             Step::Phone => "Your Phone",
             Step::Assistant => "AI Assistant",
             Step::Done => "Setup Complete",
+            Step::Extra(page) => page.title,
+        }
+    }
+
+    /// Where the page is in GNOME's order.
+    pub fn place(self) -> (usize, usize) {
+        match self {
+            Step::Extra(page) => page.place,
+            own => (Step::ALL.iter().position(|s| *s == own).unwrap_or(0), 0),
         }
     }
 

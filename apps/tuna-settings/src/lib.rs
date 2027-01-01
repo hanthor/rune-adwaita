@@ -24,6 +24,7 @@ mod keys;
 mod mouse;
 mod network;
 mod online;
+mod overlays;
 mod panels;
 mod picker;
 mod printers;
@@ -56,6 +57,8 @@ use panels::{Panel, SECTIONS};
 /// The app.
 pub struct Tuna {
     settings: Settings,
+    /// What extensions bring.
+    overlays: overlays::Overlays,
     bus: Bus,
     panel: &'static Panel,
     /// Whether the app was started for this panel, and not for the one that was open last.
@@ -111,6 +114,7 @@ impl Tuna {
         let asked = panel.and_then(panels::find);
         Self {
             settings,
+            overlays: overlays::Overlays::default(),
             bus,
             panel: asked.unwrap_or(&SECTIONS[1][0]),
             asked: asked.is_some(),
@@ -367,16 +371,22 @@ impl Tuna {
 
     /// Whether there is anything for a panel to be about.
     fn has(&self, panel: &str) -> bool {
-        match panel {
+        let there = match panel {
             "wifi" => network::has_wifi(self),
             "wwan" => wwan::has_modem(self),
             "tablet" => self.input.tablet,
             _ => true,
-        }
+        };
+        there && overlays::shown(self, panel)
     }
 
     fn page(&self, panel: &'static Panel) -> Page<Self> {
-        (panel.build)(self, Page::new(panel.title))
+        overlays::page(self, panel)
+    }
+
+    /// What a panel is called, and its icon in the sidebar.
+    fn look(&self, panel: &'static Panel) -> (&str, &str) {
+        overlays::look(self, panel)
     }
 
     /// What the sidebar shows for `query`: the panels GNOME Settings would, those with it early
@@ -385,14 +395,19 @@ impl Tuna {
         let query = query.trim().to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
         let (mut titles, mut own) = (Vec::new(), Vec::new());
-        let panels = SECTIONS.iter().copied().flatten();
+        let panels: Vec<_> = panels::all().collect();
+        let panels = panels.into_iter();
         let page_of = |title: &str| {
-            let mut own = panels.clone().filter(|p| panels::TUNA.contains(&p.id));
-            own.any(|p| p.title == title)
+            let mut own = panels
+                .clone()
+                .filter(|p| panels::TUNA.contains(&p.id) || overlays::brought(self, p));
+            own.any(|p| self.look(p).0 == title)
         };
-        for panel in panels.clone().filter(|p| self.has(panels::root(p).id)) {
-            let icon = panels::root(panel).icon;
-            let title = panel.title.to_lowercase();
+        let there = |p: &&'static Panel| self.has(p.id) && self.has(panels::root(p).id);
+        for panel in panels.clone().filter(there) {
+            let (name, _) = self.look(panel);
+            let icon = self.look(panels::root(panel)).1;
+            let title = name.to_lowercase();
             if let Some((_, about, others)) = words::WORDS.iter().find(|w| w.0 == panel.id) {
                 let low = about.to_lowercase();
                 let found = words.iter().all(|w| {
@@ -401,35 +416,33 @@ impl Tuna {
                         || others.split(';').any(|k| k.starts_with(w))
                 });
                 if found {
-                    let item = SidebarItem::new(panel.id, panel.title)
+                    let item = SidebarItem::new(panel.id, name)
                         .icon(panels::own_icon(panel).unwrap_or(icon))
                         .subtitle(*about);
                     titles.push((title.find(&query).unwrap_or(usize::MAX), item));
                 }
             }
-            let tunas = panels::TUNA.contains(&panel.id);
+            let brought = overlays::brought(self, panel);
+            let tunas = brought || panels::TUNA.contains(&panel.id);
             let rows = self.page(panel).index();
-            let shown = |key: &str| tunas || key.starts_with("org.tuna.");
+            let shown =
+                |key: &str| tunas || key.starts_with("org.tuna.") || key.starts_with(overlays::ROW);
             let rows: Vec<_> = rows
                 .into_iter()
                 // Rows that lead to a page are listed as that page.
                 .filter(|(_, row)| row.visible && shown(&row.key) && !page_of(&row.title))
                 .collect();
-            if tunas && !rows.is_empty() && words.iter().all(|w| title.contains(w)) {
-                own.push(SidebarItem::new(panel.id, panel.title).icon(icon));
+            if (brought || tunas && !rows.is_empty()) && words.iter().all(|w| title.contains(w)) {
+                own.push(SidebarItem::new(panel.id, name).icon(icon));
             }
             for (group, row) in rows {
-                let text = [&row.title, group.as_deref().unwrap_or(""), panel.title].join(" ");
-                let (text, name) = (text.to_lowercase(), row.title.to_lowercase());
+                let text = [&row.title, group.as_deref().unwrap_or(""), name].join(" ");
+                let (text, own_name) = (text.to_lowercase(), row.title.to_lowercase());
                 // At least one word is about the setting itself, not only where it is.
                 let found = words.iter().all(|w| text.contains(w));
-                if found && words.iter().any(|w| name.contains(w)) {
+                if found && words.iter().any(|w| own_name.contains(w)) {
                     let id = format!("{}#{}", panel.id, row.key);
-                    own.push(
-                        SidebarItem::new(id, row.title)
-                            .subtitle(panel.title)
-                            .icon(icon),
-                    );
+                    own.push(SidebarItem::new(id, row.title).subtitle(name).icon(icon));
                 }
             }
         }
@@ -467,11 +480,13 @@ impl App for Tuna {
                 t.open(id.split('#').next().unwrap_or_default(), ev);
             });
         let sidebar = if cx.search.trim().is_empty() {
-            SECTIONS.iter().fold(sidebar, |sidebar, section| {
-                let own = section
-                    .iter()
-                    .filter(|p| p.parent.is_none() && self.has(p.id));
-                sidebar.section(own.map(|p| SidebarItem::new(p.id, p.title).icon(p.icon)))
+            let sections = overlays::sections(self);
+            sections.into_iter().fold(sidebar, |sidebar, section| {
+                let own = section.into_iter().filter(|p| self.has(p.id));
+                sidebar.section(own.map(|p| {
+                    let (title, icon) = self.look(p);
+                    SidebarItem::new(p.id, title).icon(icon)
+                }))
             })
         } else {
             let (panels, own) = self.matches(&cx.search);
@@ -594,27 +609,43 @@ pub fn main() {
     if std::env::args().nth(1).as_deref() == Some(webcam::SET) {
         return webcam::set(std::env::args().skip(2));
     }
-    let first = std::env::args().nth(1).filter(|a| !a.starts_with("--"));
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `--try FILE` shows what a manifest that isn't installed does.
+    let try_out = tuna_overlay::option(&args, "--try");
+    if let Some(at) = args.iter().position(|a| a == "--try") {
+        args.drain(at..(at + 2).min(args.len()));
+    }
+    let extensions = tuna_overlay::all(try_out.as_deref());
+    overlays::add_panels(&extensions);
+    if args.first().is_some_and(|a| a == "--ids") {
+        return overlays::print_ids(extensions, args.get(1).map(String::as_str));
+    }
+    let first = args.first().filter(|a| !a.starts_with("--")).cloned();
+    let about = args.get(1).cloned();
     if let Some(id) = first.as_deref().filter(|id| panels::find(id).is_none()) {
         eprintln!("There is no panel called {id}. These are:");
-        for panel in SECTIONS.iter().copied().flatten() {
+        for panel in panels::all() {
             eprintln!("  {:18}{}", panel.id, panel.title);
         }
         std::process::exit(1);
     }
-    Application::new("org.tunaos.Settings", "Settings")
-        .size(980.0, 640.0)
-        .single()
-        .saves_state()
-        .run(move |handle| {
-            adw::icon::add(art::ICONS.iter().copied());
-            let settings = Settings::system();
-            settings.watch(handle.clone(), keys::SCHEMAS.iter().copied());
-            let mut tuna = Tuna::new(settings, Bus::system(handle), first.as_deref());
-            tuna.start_at(std::env::args().nth(2));
-            tuna.enter();
-            tuna
-        });
+    let app = Application::new("org.tunaos.Settings", "Settings").size(980.0, 640.0);
+    // One that tries something out is a window of its own, and isn't the one to come back to.
+    let app = match try_out {
+        Some(_) => app,
+        None => app.single().saves_state(),
+    };
+    app.run(move |handle| {
+        adw::icon::add(art::ICONS.iter().copied());
+        let settings = Settings::system().with_schema_dirs(tuna_overlay::schema_dirs());
+        let theirs = overlays::schemas(&extensions);
+        settings.watch(handle.clone(), keys::SCHEMAS.iter().copied().chain(theirs));
+        let mut tuna = Tuna::new(settings, Bus::system(handle), first.as_deref());
+        tuna.overlays = overlays::Overlays::new(extensions);
+        tuna.start_at(about);
+        tuna.enter();
+        tuna
+    });
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ instead of GTK. Write the interface in Rust, or bring the `.blp` or `.ui` files 
 | `crates/adw-preview` | Shows such files in a window, and says what in them isn't covered |
 | `apps/tuna-settings` | The pilot: a settings app for Tuna Desktop |
 | `apps/tuna-setup` | Setup for Tuna Desktop, after GNOME Initial Setup |
+| `apps/tuna-overlay` | What extensions add to and change in those two |
 
 Other desktops have toolkits of their own, on the same base:
 [KDE Plasma](https://github.com/hanthor/rune-plasma), [COSMIC](https://github.com/hanthor/rune-libcosmic),
@@ -203,6 +204,26 @@ is installed.
 `scripts/compare-setup.sh` opens GNOME Initial Setup 51 and Tuna Setup in the same headless
 sway on Fedora 45, one page at a time through `vendor.conf`. CI keeps the pictures of both and
 of where they differ, and fails when more than 15% of a page differs.
+
+
+## Extensions in Settings and Setup
+
+A Tuna Desktop extension can add pages and options to Tuna Settings and Tuna Setup, and rename, hide
+or add to the pages they have. It says so in its manifest, in the tables that tuna-desktop's
+`docs/extensions.md` describes, and the apps draw them with their own widgets. Nothing of the
+extension runs in the apps. Only an extension of the system can hide or rename something, or change
+Setup.
+
+- `tuna-settings --try FILE` and `tuna-setup --try FILE` show what a manifest does before it is
+  installed. Both take the page to open as well: `tuna-settings PANEL --try FILE` and
+  `tuna-setup --existing-user --page ID --try FILE`.
+- `tuna-settings --ids` lists the pages, and `tuna-settings --ids PANEL` the rows of one, by the names
+  a manifest uses. Rows for hardware and services aren't in the list.
+- Setup writes the settings on an extension's page at Next, as it does its own.
+- Groups can't be added to Setup's `intro`, `timezone` and `done` pages.
+
+`apps/tuna-overlay/src/overlay.rs` is the same file as tuna-desktop's
+`crates/extension/src/overlay.rs`. Change both.
 
 ## Desktop shells
 

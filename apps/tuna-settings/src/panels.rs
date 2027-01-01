@@ -1,5 +1,7 @@
 //! Every panel of the app.
 
+use std::cell::RefCell;
+
 use adw::prelude::*;
 
 use crate::art::Illustration;
@@ -414,9 +416,27 @@ pub fn root(panel: &'static Panel) -> &'static Panel {
     panel.parent.and_then(find).map_or(panel, root)
 }
 
+thread_local!(static ADDED: RefCell<Vec<&'static Panel>> = RefCell::default());
+
+/// Has `panel`, which an extension brings, found with the others. An id that is taken stays
+/// what it was.
+pub fn add(panel: Panel) -> bool {
+    let new = find(panel.id).is_none();
+    if new {
+        ADDED.with_borrow_mut(|added| added.push(Box::leak(Box::new(panel))));
+    }
+    new
+}
+
+/// Every panel and inner page, those of extensions last.
+pub fn all() -> impl Iterator<Item = &'static Panel> {
+    let added = ADDED.with_borrow(Vec::clone);
+    SECTIONS.iter().copied().flatten().chain(added)
+}
+
 /// The panel or inner page called `id`.
 pub fn find(id: &str) -> Option<&'static Panel> {
-    SECTIONS.iter().copied().flatten().find(|p| p.id == id)
+    all().find(|p| p.id == id)
 }
 
 pub fn group(title: &str) -> PreferencesGroup<Tuna> {

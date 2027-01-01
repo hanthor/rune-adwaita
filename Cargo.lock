@@ -1437,6 +1437,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]
@@ -1631,6 +1632,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
+name = "tuna-overlay"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "rune-adwaita",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "tuna-settings"
 version = "0.1.0"
 dependencies = [
@@ -1642,6 +1653,7 @@ dependencies = [
  "serde_json",
  "sha-crypt",
  "toml",
+ "tuna-overlay",
 ]
 
 [[package]]
@@ -1654,6 +1666,7 @@ dependencies = [
  "rune-adwaita",
  "serde_json",
  "sha-crypt",
+ "tuna-overlay",
 ]
 
 [[package]]

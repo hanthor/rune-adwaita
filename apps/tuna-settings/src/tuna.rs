@@ -113,6 +113,11 @@ fn capability(id: &str) -> (&str, &str) {
             "Whether a restart is due, and since when it runs",
         ),
         SEARCHES => ("Answer Searches", ""),
+        tuna_overlay::SETTINGS => ("Change Settings", "Adds pages and options to this app"),
+        tuna_overlay::SETUP => (
+            "Change Initial Setup",
+            "Adds pages and options to what a new user sees",
+        ),
         other => (other, ""),
     }
 }

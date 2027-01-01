@@ -2,7 +2,7 @@ use adw::ui::Ui;
 
 use crate::i18n;
 
-const FILES: [&str; 28] = [
+const FILES: [&str; 29] = [
     include_str!("../data/ui/tuna-setup.blp"),
     include_str!("../data/ui/shims.blp"),
     include_str!("../data/ui/network.blp"),
@@ -31,6 +31,7 @@ const FILES: [&str; 28] = [
     include_str!("../data/ui/offline.blp"),
     include_str!("../data/ui/tailscale.blp"),
     include_str!("../data/ui/phone.blp"),
+    include_str!("../data/ui/overlay.blp"),
 ];
 
 pub fn load() -> Ui {

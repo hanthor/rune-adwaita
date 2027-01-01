@@ -1,8 +1,9 @@
 //! Setup for Tuna Desktop, after GNOME Initial Setup, made with rune-adwaita.
 //!
-//! `tuna-setup [--existing-user] [--page ID]`. Without `--existing-user` it sets up a new
+//! `tuna-setup [--existing-user] [--page ID] [--try FILE]`. Without `--existing-user` it sets up a new
 //! computer: language, keyboard, network, privacy, time zone and the first account, then logs
-//! that account in. With it, it walks a person through their first login.
+//! that account in. With it, it walks a person through their first login. `--try` shows what an extension's
+//! manifest that isn't installed adds.
 
 mod account;
 mod accounts;
@@ -21,6 +22,7 @@ mod locale;
 mod network;
 mod omp;
 mod osinfo;
+mod overlays;
 mod parental;
 mod password;
 mod phone;
@@ -131,6 +133,7 @@ pub struct Setup {
     pub tailscale: tailscale::State,
     pub phone: phone::State,
     pub done: done::State,
+    overlays: overlays::State,
     finished: bool,
     config_home: std::path::PathBuf,
 }
@@ -172,6 +175,7 @@ impl Setup {
             tailscale: Default::default(),
             phone: Default::default(),
             done: Default::default(),
+            overlays: Default::default(),
             finished: false,
             config_home: stamps::config_home(),
         };
@@ -258,14 +262,14 @@ impl Setup {
 
     // By position in GNOME's order, so that `--page` can open a page this run would leave out.
     fn next_step(&self) -> Option<Step> {
-        let at = self.step as usize;
-        let mut later = self.pages.iter().copied().filter(|s| *s as usize > at);
+        let at = self.step.place();
+        let mut later = self.pages.iter().copied().filter(|s| s.place() > at);
         later.find(|s| self.shows(*s))
     }
 
     fn previous_step(&self) -> Option<Step> {
-        let at = self.step as usize;
-        let mut earlier = self.pages.iter().copied().filter(|s| (*s as usize) < at);
+        let at = self.step.place();
+        let mut earlier = self.pages.iter().copied().filter(|s| s.place() < at);
         earlier.rfind(|s| self.shows(*s))
     }
 
@@ -304,6 +308,11 @@ impl Setup {
         self.refresh();
     }
 
+    /// The page called `id`, whether or not this run has it.
+    fn find(&self, id: &str) -> Option<Step> {
+        Step::find(id).or_else(|| self.pages.iter().copied().find(|s| s.id() == id))
+    }
+
     fn open(&mut self, step: Step) {
         self.step = step;
         self.show_step();
@@ -318,8 +327,12 @@ impl Setup {
     /// Brings the header bar up to date, as GNOME Initial Setup's assistant does when a page
     /// changes its mind.
     pub fn refresh(&mut self) {
-        self.ui
-            .set("setup_title", "label", i18n::tr(self.step.title()));
+        let title = match overlays::title(self, self.step) {
+            Some(theirs) => theirs.to_owned(),
+            None => i18n::tr(self.step.title()),
+        };
+        self.ui.set("setup_title", "label", title);
+        overlays::relabel(self);
         // The last page and the welcome page have no buttons of the header's own.
         let own = matches!(self.step, Step::Done | Step::Intro);
         let complete = self.complete();
@@ -344,6 +357,7 @@ impl Setup {
     }
 
     fn enter(&mut self, ev: &mut Event<'_>) {
+        overlays::enter(self);
         match self.step {
             Step::Intro => {}
             Step::Welcome => language::enter(self, ev),
@@ -361,12 +375,14 @@ impl Setup {
             Step::Tailscale => tailscale::enter(self, ev),
             Step::Phone => phone::enter(self, ev),
             Step::Done => done::enter(self, ev),
+            Step::Extra(_) => {}
         }
     }
 
     /// Does what the page asks before going on. False when it goes on later, by
     /// [`apply_done`](Self::apply_done).
     fn apply(&mut self, ev: &mut Event<'_>) -> bool {
+        overlays::apply(self);
         match self.step {
             Step::Welcome => language::apply(self),
             Step::Keyboard => keyboard::apply(self),
@@ -461,6 +477,7 @@ impl UiApp for Setup {
             "skip" => self.skip(ev),
             "previous" => self.back(ev),
             "cancel_apply" => self.cancel(),
+            "overlay_activated" => overlays::activated(self, signal, ev),
             _ => {
                 let handled = match self.step {
                     Step::Intro => intro::signal(self, signal, ev),
@@ -478,6 +495,7 @@ impl UiApp for Setup {
                     Step::Tailscale => tailscale::signal(self, signal, ev),
                     Step::Phone => phone::signal(self, signal, ev),
                     Step::Done => done::signal(self, signal, ev),
+                    Step::Extra(_) => false,
                 };
                 if handled {
                     self.refresh();
@@ -542,11 +560,8 @@ fn main() {
     } else {
         Mode::NewUser
     };
-    let first = args
-        .iter()
-        .skip_while(|a| *a != "--page")
-        .nth(1)
-        .and_then(|id| Step::find(id));
+    let first = tuna_overlay::option(&args, "--page");
+    let extensions = tuna_overlay::all(tuna_overlay::option(&args, "--try").as_deref());
     // SAFETY: nothing else runs yet. LANGUAGE would override the language picked here.
     unsafe { std::env::remove_var("LANGUAGE") };
     let set_up = stamps::done_in(&stamps::config_home());
@@ -559,12 +574,13 @@ fn main() {
             let mut setup = Setup::new(
                 mode,
                 pages,
-                Settings::system(),
+                Settings::system().with_schema_dirs(tuna_overlay::schema_dirs()),
                 Services::system(),
                 Some(handle.clone()),
             );
             setup.mock = std::env::var_os("UNDER_JHBUILD").is_some();
-            if let Some(first) = first {
+            overlays::extend(&mut setup, &extensions);
+            if let Some(first) = first.and_then(|id| setup.find(&id)) {
                 setup.open(first);
             }
             handle.update(Setup::start);
@@ -594,6 +610,30 @@ mod tests {
             std::thread::current().id()
         ));
         setup.open(step);
+        let mut t = Tester::new(setup, (1024.0, 900.0));
+        t.act(Setup::start);
+        t
+    }
+
+    /// A run in `mode` from its first page, with an extension of the system that has `tables`.
+    pub fn start_with_extensions(mode: Mode, tables: &str) -> Tester<Setup> {
+        let pages = steps::plan(mode, &steps::Vendor::default(), false);
+        let mut setup = Setup::new(mode, pages, Settings::memory(), Services::fake(), None);
+        setup.config_home = std::env::temp_dir().join(format!(
+            "tuna-setup-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let extension = tuna_overlay::parse(
+            &format!(
+                "api = 1\nid = \"org.example.Test\"\nname = \"Test\"\n\
+             capabilities = [\"extend-setup\"]\n{tables}"
+            ),
+            true,
+        );
+        let mut extension = extension.expect("valid");
+        extension.tried = true;
+        overlays::extend(&mut setup, &[extension]);
         let mut t = Tester::new(setup, (1024.0, 900.0));
         t.act(Setup::start);
         t

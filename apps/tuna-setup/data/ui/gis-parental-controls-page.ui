@@ -3,7 +3,7 @@
   <!-- interface-requires gtk+ 3.0 -->
   <template class="GisParentalControlsPage" parent="GisPage">
     <child>
-      <object class="AdwPreferencesPage">
+      <object class="AdwPreferencesPage" id="groups">
 
         <child>
           <object class="AdwPreferencesGroup">

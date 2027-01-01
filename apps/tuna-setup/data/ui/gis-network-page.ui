@@ -2,7 +2,7 @@
 <interface>
   <template class="GisNetworkPage" parent="GisPage">
     <child>
-      <object class="AdwPreferencesPage">
+      <object class="AdwPreferencesPage" id="groups">
         <child>
           <object class="AdwPreferencesGroup">
             <child>

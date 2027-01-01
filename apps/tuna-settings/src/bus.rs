@@ -314,6 +314,8 @@ enum Link {
         context: glib::MainContext,
         commands: mpsc::Sender<Vec<String>>,
     },
+    /// No services at all, for a program that only prints.
+    Quiet,
     #[cfg(test)]
     Fake(RefCell<Vec<Call>>, RefCell<Vec<Vec<String>>>),
 }
@@ -408,6 +410,15 @@ impl Bus {
         }
     }
 
+    /// Hears and does nothing.
+    pub fn quiet() -> Self {
+        Self {
+            services: HashMap::new(),
+            followed: Vec::new(),
+            link: Link::Quiet,
+        }
+    }
+
     /// Keeps what these services say from now on.
     pub fn follow(&mut self, services: &[Service]) {
         for &service in services {
@@ -415,7 +426,6 @@ impl Bus {
                 continue;
             }
             self.followed.push(service.name);
-            #[cfg_attr(not(test), expect(irrefutable_let_patterns))]
             if let Link::Live {
                 handle, context, ..
             } = &self.link
@@ -468,7 +478,7 @@ impl Bus {
     pub fn calls(&self) -> Vec<Call> {
         match &self.link {
             Link::Fake(calls, _) => calls.take(),
-            Link::Live { .. } => Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -542,6 +552,7 @@ impl Bus {
         then: impl FnOnce(&mut Tuna, Answer, &mut Event<'_>) + Send + 'static,
     ) {
         match &self.link {
+            Link::Quiet => {}
             #[cfg(test)]
             Link::Fake(calls, _) => calls.borrow_mut().push(call),
             Link::Live {
@@ -557,6 +568,7 @@ impl Bus {
     pub fn handle(&self) -> Option<Handle<Tuna>> {
         match &self.link {
             Link::Live { handle, .. } => Some(handle.clone()),
+            Link::Quiet => None,
             #[cfg(test)]
             Link::Fake(..) => None,
         }
@@ -568,6 +580,7 @@ impl Bus {
             Link::Live { commands, .. } => {
                 let _ = commands.send(command);
             }
+            Link::Quiet => {}
             #[cfg(test)]
             Link::Fake(_, ran) => ran.borrow_mut().push(command),
         }
@@ -578,7 +591,7 @@ impl Bus {
     pub fn ran(&self) -> Vec<Vec<String>> {
         match &self.link {
             Link::Fake(_, ran) => ran.take(),
-            Link::Live { .. } => Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -588,7 +601,6 @@ impl Bus {
         job: impl FnOnce() -> T + Send + 'static,
         then: impl FnOnce(&mut Tuna, T, &mut Event<'_>) + Send + 'static,
     ) {
-        #[cfg_attr(not(test), expect(irrefutable_let_patterns))]
         if let Link::Live { handle, .. } = &self.link {
             let handle = handle.clone();
             std::thread::spawn(move || {
@@ -600,7 +612,6 @@ impl Bus {
 
     /// Answers what the Bluetooth agent was asked; none refuses.
     pub fn answer(&self, answer: Option<Option<Variant>>) {
-        #[cfg_attr(not(test), expect(irrefutable_let_patterns))]
         if let Link::Live { context, .. } = &self.link {
             context.invoke(move || crate::agent::reply(answer));
         }

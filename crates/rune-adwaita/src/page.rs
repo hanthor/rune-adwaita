@@ -222,6 +222,15 @@ enum Body<A> {
     Content(Box<dyn Widget<A>>),
 }
 
+/// Which side of something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Above it.
+    Before,
+    /// Below it.
+    After,
+}
+
 /// One screen of content under a header bar: groups of rows, or a [`StatusPage`].
 pub struct Page<A> {
     pub(crate) title: String,
@@ -373,6 +382,56 @@ impl<A: App> Page<A> {
             infos.map(|i| (title.clone(), i)).collect::<Vec<_>>()
         };
         groups.iter().flat_map(rows).collect()
+    }
+
+    /// Takes out the row with this key. A group with nothing left in it goes too. Rows inside
+    /// other rows aren't found.
+    pub fn without_row(mut self, key: &str) -> Self {
+        if let Some((at, row)) = self.place_of(key)
+            && let Body::Groups(groups) = &mut self.body
+        {
+            groups[at].rows.remove(row);
+            if groups[at].rows.is_empty() && groups[at].extra.is_empty() {
+                groups.remove(at);
+            }
+        }
+        self
+    }
+
+    /// Puts a row right before or after the one with this key, or in a group of its own at the
+    /// end when there is none.
+    pub fn row_at(mut self, key: &str, side: Side, row: impl Row<A> + 'static) -> Self {
+        match (self.place_of(key), &mut self.body) {
+            (Some((at, beside)), Body::Groups(groups)) => {
+                let beside = beside + usize::from(side == Side::After);
+                groups[at].rows.insert(beside, Box::new(row));
+                self
+            }
+            _ => self.group(PreferencesGroup::new().row(row)),
+        }
+    }
+
+    /// Puts a group right before or after the one that has the row with this key, or at the end
+    /// when there is none.
+    pub fn group_at(mut self, key: &str, side: Side, group: PreferencesGroup<A>) -> Self {
+        match (self.place_of(key), &mut self.body) {
+            (Some((at, _)), Body::Groups(groups)) => {
+                groups.insert(at + usize::from(side == Side::After), group);
+                self
+            }
+            _ => self.group(group),
+        }
+    }
+
+    /// The group a row is in, and where in it.
+    fn place_of(&self, key: &str) -> Option<(usize, usize)> {
+        let Body::Groups(groups) = &self.body else {
+            return None;
+        };
+        groups.iter().enumerate().find_map(|(at, group)| {
+            let row = group.rows.iter().position(|r| r.info().key == key)?;
+            Some((at, row))
+        })
     }
 
     /// The page below its header bar.
