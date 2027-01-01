@@ -1013,6 +1013,26 @@ mod tests {
     }
 
     #[test]
+    fn noise_cancellation_is_for_one_microphone() {
+        let mut t = start("sound");
+        let chosen = |t: &Tester<Tuna>| t.app().settings.strings(audio_devices::NOISE);
+        t.act(|t, _| crate::sound::sample(t));
+        assert!(!t.has("noise-cancellation"));
+        t.act(|t, _| crate::sound::sample_microphone(t));
+        if !t.app().settings.has(audio_devices::NOISE) {
+            // Tuna Desktop's schemas aren't installed, so there is nothing to set.
+            assert!(!t.has("noise-cancellation"));
+            return;
+        }
+        let other = ["other".to_owned()];
+        assert!(t.app().settings.set_strings(audio_devices::NOISE, &other));
+        t.click("noise-cancellation");
+        assert_eq!(chosen(&t), ["other", "usb-mic"]);
+        t.click("noise-cancellation");
+        assert_eq!(chosen(&t), ["other"]);
+    }
+
+    #[test]
     fn sound_is_set() {
         let mut t = start("sound");
         t.act(|t, _| crate::sound::sample(t));
