@@ -168,6 +168,32 @@ impl Event<'_> {
         self.tx.open_file(options, picked(then));
     }
 
+    /// Asks the user where to save a file, suggesting `name`. `then` runs with the place picked, if
+    /// any was. The file may be there already.
+    pub fn save_file<A: App>(
+        &mut self,
+        title: impl Into<String>,
+        name: impl Into<String>,
+        then: impl FnOnce(&mut A, std::path::PathBuf, &mut Event<'_>) + 'static,
+    ) {
+        let mut options = rune::FileDialogOptions::new();
+        options.title = title.into();
+        options.file_name = Some(name.into());
+        self.tx.save_file(options, picked(then));
+    }
+
+    /// Forgets what is typed in the field with this key and hasn't been applied, such as a
+    /// password that was used. A secret that was shown is hidden again.
+    pub fn forget_typed(&mut self, key: &str) {
+        self.ui.edits.remove(key);
+        self.ui.expanded.remove(&format!("{key}-shown"));
+    }
+
+    /// Moves the keyboard to the field with this key.
+    pub fn focus_field(&mut self, key: &str) {
+        self.tx.focus(format!("{key}-entry"), true);
+    }
+
     /// Asks the user for a folder. `then` runs with the one picked, if any was.
     pub fn open_folder<A: App>(
         &mut self,
@@ -291,6 +317,15 @@ impl<A: App> Shell<A> {
     /// Runs `f` as a handler would, for scenes and tests.
     pub fn act(&mut self, tx: &mut Tx, f: impl FnOnce(&mut A, &mut Event<'_>)) {
         self.event(tx, f);
+    }
+
+    /// A key that no widget used. Whether something here did.
+    pub(crate) fn unused_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let mut used = false;
+        self.event(tx, |app, ev| {
+            used = app.key(key, ev) || start_search(key, ev)
+        });
+        used
     }
 
     fn may_close(&mut self, tx: &mut Tx) -> bool {
@@ -467,6 +502,11 @@ impl<A: App> Handle<A> {
     pub fn update(&self, f: impl FnOnce(&mut A, &mut Event<'_>) + Send + 'static) {
         self.0.update(move |s, tx| s.event(tx, f));
     }
+
+    /// Brings the window to the front, as far as the desktop lets it.
+    pub fn present(&self) {
+        self.0.open();
+    }
 }
 
 /// A named state for `--scene`.
@@ -536,13 +576,7 @@ impl<A: App> Application<A> {
             scenes: self.scenes,
             families: FONTS,
             poll: Some(|s, _, tx| s.poll(tx)),
-            on_key: Some(|s, key, tx| {
-                let mut used = false;
-                s.event(tx, |app, ev| {
-                    used = app.key(key, ev) || start_search(key, ev)
-                });
-                used
-            }),
+            on_key: Some(|s, key, tx| s.unused_key(key, tx)),
             ..AppSpec::without_init(self.title, self.size, |s: &Shell<A>, cx| s.view(cx))
         };
         let app = rune::App::new(spec)

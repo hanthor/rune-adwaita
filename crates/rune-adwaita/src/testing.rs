@@ -19,7 +19,7 @@
 //! assert!(lamp.app().on);
 //! ```
 
-use rune::edit::{Key, KeyEvent};
+use rune::edit::{Key, KeyEvent, Mods};
 use rune::{Env, Runtime};
 
 use crate::app::{App, Event, Shell};
@@ -36,6 +36,7 @@ impl<A: App> Tester<A> {
         let mut tester = Self {
             runtime: Runtime::new(Shell::new(app), view, size, Env::new(false, 1.0)),
         };
+        tester.runtime.on_key = Some(|s, key, tx| s.unused_key(key, tx));
         tester.settle();
         tester
     }
@@ -82,10 +83,23 @@ impl<A: App> Tester<A> {
 
     /// Presses a key.
     pub fn press(&mut self, key: Key) {
-        self.runtime.key(KeyEvent {
-            key,
-            mods: Default::default(),
-        });
+        self.press_with(key, Mods::default());
+    }
+
+    /// Presses Ctrl and a letter.
+    pub fn command(&mut self, letter: char) {
+        let mods = Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        };
+        self.press_with(Key::Command(letter), mods);
+    }
+
+    /// Presses a key while `mods` are held. As in a window, [`App::key`] hears what no widget
+    /// used.
+    pub fn press_with(&mut self, key: Key, mods: Mods) {
+        self.runtime.key(KeyEvent { key, mods });
         self.settle();
     }
 
