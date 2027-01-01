@@ -419,6 +419,11 @@ impl<A: App> Build<'_, A> {
         self.width
     }
 
+    /// Whether the window has the keyboard focus, for what should wait until it is looked at.
+    pub fn window_focused(&self) -> bool {
+        self.focused
+    }
+
     /// How wide the pane a page is in is: the window without its sidebar.
     pub fn pane_width(&self) -> f32 {
         self.pane
