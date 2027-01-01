@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 
@@ -19,12 +20,14 @@ const HELPER: &str = "/usr/libexec/tuna-login-passkeys";
 /// What the login screen's service checks the key for.
 const ORIGIN: &str = "pam://tuna-desktop";
 const SHORTEST_PIN: usize = 4;
+/// How long a person has to unplug the key and plug it in again.
+const REPLUG: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub struct State {
     /// None where a key can't be used to log in.
     keys: Option<Vec<Key>>,
-    adding: Option<Adding>,
+    open: Option<Open>,
     removing: Option<Key>,
 }
 
@@ -36,8 +39,19 @@ struct Key {
     name: String,
 }
 
-struct Adding {
+/// What the dialog does with the key that is plugged in.
+#[derive(Clone, Copy, PartialEq)]
+enum Work {
+    Add,
+    ChangePin,
+    Reset,
+}
+
+struct Open {
+    work: Work,
     name: String,
+    /// The PIN that is changed.
+    old: String,
     pin: String,
     again: String,
     /// None while it is looked for.
@@ -52,6 +66,8 @@ struct Adding {
 #[derive(Clone, Debug, PartialEq)]
 struct Found {
     device: String,
+    /// The maker and model, as `fido2-token -L` has them.
+    model: String,
     has_pin: bool,
 }
 
@@ -91,8 +107,8 @@ pub fn enter(t: &mut Tuna) {
 
 /// Nothing typed stays when the page is left.
 pub fn leave(t: &mut Tuna) {
-    if let Some(adding) = t.passkeys.adding.take() {
-        adding.gone.store(true, Ordering::Relaxed);
+    if let Some(open) = t.passkeys.open.take() {
+        open.gone.store(true, Ordering::Relaxed);
     }
 }
 
@@ -114,9 +130,10 @@ fn run(program: &[&str], typed: &str) -> std::io::Result<Output> {
 }
 
 /// The devices in `fido2-token -L`: a path, a colon, and what it is.
-fn devices(list: &str) -> Vec<String> {
+fn devices(list: &str) -> Vec<(String, String)> {
     list.lines()
-        .filter_map(|line| line.split_once(": ").map(|(path, _)| path.to_owned()))
+        .filter_map(|line| line.split_once(": "))
+        .map(|(path, model)| (path.to_owned(), model.to_owned()))
         .collect()
 }
 
@@ -130,20 +147,26 @@ fn has_pin(about: &str) -> Option<bool> {
     })
 }
 
+/// What `fido2-token` prints.
+fn said(args: &[&str]) -> Result<String, String> {
+    let done = run(&[&["fido2-token"], args].concat(), "").map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+}
+
 fn look() -> Result<Found, String> {
-    let said = |args: &[&str]| {
-        let done = run(args, "").map_err(|e| e.to_string())?;
-        Ok::<_, String>(String::from_utf8_lossy(&done.stdout).into_owned())
-    };
-    let mut found = devices(&said(&["fido2-token", "-L"])?);
-    let Some(device) = found.pop() else {
+    let mut found = devices(&said(&["-L"])?);
+    let Some((device, model)) = found.pop() else {
         return Err("Plug in the security key, then look again.".to_owned());
     };
     if !found.is_empty() {
         return Err("Leave only one security key plugged in, then look again.".to_owned());
     }
-    match has_pin(&said(&["fido2-token", "-I", &device])?) {
-        Some(has_pin) => Ok(Found { device, has_pin }),
+    match has_pin(&said(&["-I", &device])?) {
+        Some(has_pin) => Ok(Found {
+            device,
+            model,
+            has_pin,
+        }),
         None => Err("This key can’t have a PIN, so it can’t be used to log in.".to_owned()),
     }
 }
@@ -158,14 +181,22 @@ fn explain(said: &[u8]) -> String {
         ),
         (
             "PIN_BLOCKED",
-            "The key has blocked itself after too many wrong PINs. It has to be reset before it can be used.",
+            "The key has blocked itself after too many wrong PINs. Close this and choose Reset Security Key.",
         ),
         ("PIN_INVALID", "That isn’t the key’s PIN."),
         (
             "PIN_POLICY",
             "The key doesn’t accept this PIN. Try a longer one.",
         ),
+        (
+            "invalid PIN length",
+            "A PIN has at least 4 characters and at most 63.",
+        ),
         ("TIMEOUT", "The key wasn’t touched in time."),
+        (
+            "NOT_ALLOWED",
+            "The key can only be reset right after it is plugged in. Try again.",
+        ),
     ] {
         if said.contains(code) {
             return why.to_owned();
@@ -223,8 +254,50 @@ fn add(found: &Found, name: &str, pin: &str, gone: &AtomicBool) -> Result<(), St
     change(&["add", name], &made.stdout)
 }
 
-fn begin(t: &mut Tuna) {
-    t.passkeys.adding = Some(Adding {
+fn change_pin(found: &Found, old: &str, pin: &str) -> Result<(), String> {
+    let asked = ["fido2-token", "-C", &found.device];
+    let done = run(&asked, &format!("{old}\n{pin}\n{pin}\n")).map_err(|e| e.to_string())?;
+    match done.status.success() {
+        true => Ok(()),
+        false => Err(explain(&done.stderr)),
+    }
+}
+
+/// Erases the key. A key takes that only within seconds of being plugged in, so this waits until it
+/// was taken out and is back.
+fn reset(found: &Found, gone: &AtomicBool) -> Result<(), String> {
+    let end = Instant::now() + REPLUG;
+    let mut was_out = false;
+    loop {
+        if gone.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if Instant::now() > end {
+            return Err("The key wasn’t unplugged and plugged in again in time.".to_owned());
+        }
+        let now = devices(&said(&["-L"])?);
+        was_out |= now.is_empty();
+        if let ([(device, model)], true) = (&now[..], was_out) {
+            if *model != found.model {
+                return Err("This is another security key. Nothing was erased.".to_owned());
+            }
+            // It answers once udev has let this user have it.
+            if has_pin(&said(&["-I", device])?).is_some() {
+                let done = run(&["fido2-token", "-R", device], "").map_err(|e| e.to_string())?;
+                return match done.status.success() {
+                    true => Ok(()),
+                    false => Err(explain(&done.stderr)),
+                };
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn begin(t: &mut Tuna, work: Work) {
+    t.passkeys.open = Some(Open {
+        work,
+        old: String::new(),
         name: "Security key".to_owned(),
         pin: String::new(),
         again: String::new(),
@@ -237,29 +310,38 @@ fn begin(t: &mut Tuna) {
 }
 
 fn find(t: &mut Tuna) {
-    if let Some(adding) = &mut t.passkeys.adding {
-        adding.found = None;
+    if let Some(open) = &mut t.passkeys.open {
+        open.found = None;
     }
     t.bus.background(look, |t, found, _| {
-        if let Some(adding) = &mut t.passkeys.adding {
-            adding.found = Some(found);
+        if let Some(open) = &mut t.passkeys.open {
+            open.found = Some(found);
         }
     });
 }
 
 fn finish(t: &mut Tuna) {
-    let Some(adding) = &mut t.passkeys.adding else {
+    let Some(open) = &mut t.passkeys.open else {
         return;
     };
-    let Some(Ok(found)) = adding.found.clone() else {
+    let Some(Ok(found)) = open.found.clone() else {
         return;
     };
-    adding.busy = true;
-    adding.problem.clear();
-    let (name, pin) = (adding.name.trim().to_owned(), adding.pin.clone());
-    let (gone, closed) = (adding.gone.clone(), adding.gone.clone());
+    open.busy = true;
+    open.problem.clear();
+    let work = open.work;
+    let (name, old, pin) = (
+        open.name.trim().to_owned(),
+        open.old.clone(),
+        open.pin.clone(),
+    );
+    let (gone, closed) = (open.gone.clone(), open.gone.clone());
     t.bus.background(
-        move || add(&found, &name, &pin, &gone),
+        move || match work {
+            Work::Add => add(&found, &name, &pin, &gone),
+            Work::ChangePin => change_pin(&found, &old, &pin),
+            Work::Reset => reset(&found, &gone),
+        },
         move |t, done, ev| {
             enter(t);
             if closed.load(Ordering::Relaxed) {
@@ -267,17 +349,22 @@ fn finish(t: &mut Tuna) {
             }
             match done {
                 Ok(()) => {
-                    t.passkeys.adding = None;
-                    ev.toast("Passkey added");
+                    t.passkeys.open = None;
+                    ev.toast(match work {
+                        Work::Add => "Passkey added",
+                        Work::ChangePin => "PIN changed",
+                        Work::Reset => "Security key reset",
+                    });
                 }
                 Err(why) => {
-                    if let Some(adding) = &mut t.passkeys.adding {
-                        adding.busy = false;
-                        adding.problem = why;
-                        adding.pin.clear();
-                        adding.again.clear();
+                    if let Some(open) = &mut t.passkeys.open {
+                        open.busy = false;
+                        open.problem = why;
+                        open.old.clear();
+                        open.pin.clear();
+                        open.again.clear();
                     }
-                    // It may have a PIN now.
+                    // It may have a PIN now, or be out.
                     find(t);
                 }
             }
@@ -304,72 +391,123 @@ pub fn group(t: &Tuna) -> Option<PreferencesGroup<Tuna>> {
             .rows(rows.collect::<Vec<_>>())
             .row(
                 ButtonRow::new("passkey-add", "Add Security Key…")
-                    .on_activated(|t: &mut Tuna, _| begin(t)),
+                    .on_activated(|t: &mut Tuna, _| begin(t, Work::Add)),
+            )
+            .row(
+                ButtonRow::new("passkey-change-pin", "Change Security Key PIN…")
+                    .on_activated(|t: &mut Tuna, _| begin(t, Work::ChangePin)),
+            )
+            .row(
+                ButtonRow::new("passkey-reset", "Reset Security Key…")
+                    .on_activated(|t: &mut Tuna, _| begin(t, Work::Reset)),
             ),
     )
 }
 
 pub fn dialog(t: &Tuna) -> Option<Dialog<Tuna>> {
-    let adding = t.passkeys.adding.as_ref()?;
-    let groups =
-        match &adding.found {
-            None => vec![PreferencesGroup::new().description("Looking for the security key…")],
-            Some(Err(why)) => vec![
+    let open = t.passkeys.open.as_ref()?;
+    let groups = match &open.found {
+        None => vec![PreferencesGroup::new().description("Looking for the security key…")],
+        Some(Err(why)) => {
+            vec![
                 PreferencesGroup::new().description(why.clone()).row(
                     ButtonRow::new("passkey-look", "Look Again")
                         .on_activated(|t: &mut Tuna, _| find(t)),
                 ),
+            ]
+        }
+        Some(Ok(found)) => match open.work {
+            Work::Reset => erasing(open, found),
+            Work::ChangePin if !found.has_pin => vec![
+                PreferencesGroup::new()
+                    .description("This key has no PIN yet. You choose one when you add the key."),
             ],
-            Some(Ok(found)) => fields(adding, found),
-        };
+            _ => fields(open, found),
+        },
+    };
+    let title = match open.work {
+        Work::Add => "Add Security Key",
+        Work::ChangePin => "Change Security Key PIN",
+        Work::Reset => "Reset Security Key",
+    };
     Some(
-        Dialog::preferences("Add Security Key", groups)
+        Dialog::preferences(title, groups)
             .size(440.0, 0.0)
             .on_close(|t: &mut Tuna, _| leave(t)),
     )
 }
 
-fn fields(adding: &Adding, found: &Found) -> Vec<PreferencesGroup<Tuna>> {
-    let field = |key: &str, title: &str, text: &str, put: fn(&mut Adding, String)| {
+fn erasing(open: &Open, found: &Found) -> Vec<PreferencesGroup<Tuna>> {
+    let note = match open.busy {
+        true => "Unplug the key and plug it in again. Then touch it when it blinks.",
+        false => &open.problem,
+    };
+    vec![
+        PreferencesGroup::new()
+            .title(found.model.clone())
+            .description(
+                "Reset the key if its PIN is forgotten or blocked. This erases its PIN and every passkey on it, for websites too, and can’t be undone. Your password keeps working. To log in with the key again, remove it from the list and add it again.",
+            ),
+        PreferencesGroup::new().description(note).row(
+            ButtonRow::new("passkey-finish", "Erase and Reset")
+                .destructive()
+                .enabled(!open.busy)
+                .on_activated(|t: &mut Tuna, _| finish(t)),
+        ),
+    ]
+}
+
+fn fields(open: &Open, found: &Found) -> Vec<PreferencesGroup<Tuna>> {
+    let field = |key: &str, title: &str, text: &str, put: fn(&mut Open, String)| {
         EntryRow::new(key, title)
             .text(text)
             .on_change(move |t: &mut Tuna, text, _| {
-                if let Some(adding) = &mut t.passkeys.adding {
-                    put(adding, text);
+                if let Some(open) = &mut t.passkeys.open {
+                    put(open, text);
                 }
             })
     };
-    let long = adding.pin.chars().count() >= SHORTEST_PIN;
-    let same = found.has_pin || adding.pin == adding.again;
+    let adds = open.work == Work::Add;
+    let chooses = !adds || !found.has_pin;
+    let long = open.pin.chars().count() >= SHORTEST_PIN;
+    let same = !chooses || open.pin == open.again;
     let note = match () {
-        () if adding.busy => "Touch the key when it blinks. Then your password is asked.",
-        () if !adding.problem.is_empty() => &adding.problem,
-        () if !long && !adding.pin.is_empty() => "A PIN has four characters or more.",
-        () if !same && !adding.again.is_empty() => "The PINs don’t match.",
+        () if open.busy && adds => "Touch the key when it blinks. Then your password is asked.",
+        () if open.busy => "Changing the PIN…",
+        () if !open.problem.is_empty() => &open.problem,
+        () if !long && !open.pin.is_empty() => "A PIN has four characters or more.",
+        () if !same && !open.again.is_empty() => "The PINs don’t match.",
         () => "",
     };
-    let mut about = PreferencesGroup::new()
-        .description(if found.has_pin {
-            "The PIN is the security key’s own, not your password."
-        } else {
-            "This key has no PIN yet. Choose one: it is asked each time you log in with the key, and other places that use the key may ask for it too."
-        })
-        .row(field("passkey-name", "Name", &adding.name, |a, s| a.name = s))
-        .row(field("passkey-pin", if found.has_pin { "PIN" } else { "New PIN" }, &adding.pin, |a, s| a.pin = s).secret());
-    if !found.has_pin {
+    let mut about = PreferencesGroup::new().description(if found.has_pin {
+        "The PIN is the security key’s own, not your password."
+    } else {
+        "This key has no PIN yet. Choose one: it is asked each time you log in with the key, and other places that use the key may ask for it too."
+    });
+    about = about.row(if adds {
+        field("passkey-name", "Name", &open.name, |o, s| o.name = s)
+    } else {
+        field("passkey-old", "Current PIN", &open.old, |o, s| o.old = s).secret()
+    });
+    let pin = if chooses { "New PIN" } else { "PIN" };
+    about = about.row(field("passkey-pin", pin, &open.pin, |o, s| o.pin = s).secret());
+    if chooses {
         about = about.row(
-            field("passkey-again", "Confirm PIN", &adding.again, |a, s| {
-                a.again = s
+            field("passkey-again", "Confirm PIN", &open.again, |o, s| {
+                o.again = s
             })
             .secret(),
         );
     }
-    let named = !adding.name.trim().is_empty() && adding.name.trim().len() <= 64;
+    let ready = match adds {
+        true => !open.name.trim().is_empty() && open.name.trim().len() <= 64,
+        false => open.old.chars().count() >= SHORTEST_PIN,
+    };
     vec![
         about,
         PreferencesGroup::new().description(note).row(
-            ButtonRow::new("passkey-finish", "Add")
-                .enabled(!adding.busy && named && long && same)
+            ButtonRow::new("passkey-finish", if adds { "Add" } else { "Change PIN" })
+                .enabled(!open.busy && ready && long && same)
                 .on_activated(|t: &mut Tuna, _| finish(t)),
         ),
     ]
@@ -411,8 +549,12 @@ pub fn sample(t: &mut Tuna) {
 #[cfg(test)]
 pub fn plugged_in(t: &mut Tuna, has_pin: bool) {
     let device = "/dev/hidraw1".to_owned();
-    if let Some(adding) = &mut t.passkeys.adding {
-        adding.found = Some(Ok(Found { device, has_pin }));
+    if let Some(open) = &mut t.passkeys.open {
+        open.found = Some(Ok(Found {
+            device,
+            model: "Blue key".to_owned(),
+            has_pin,
+        }));
     }
 }
 
@@ -431,7 +573,8 @@ mod tests {
             }]
         );
         let list = "/dev/hidraw1: vendor=0x1050, product=0x0407 (Yubico YubiKey)\n/dev/hidraw3: vendor=0x1, product=0x2 (A B)\n";
-        assert_eq!(devices(list), ["/dev/hidraw1", "/dev/hidraw3"]);
+        let paths: Vec<_> = devices(list).into_iter().map(|(path, _)| path).collect();
+        assert_eq!(paths, ["/dev/hidraw1", "/dev/hidraw3"]);
         assert!(devices("").is_empty());
         assert_eq!(has_pin("options: rk, up, noclientPin\n"), Some(false));
         assert_eq!(
@@ -447,7 +590,7 @@ mod tests {
         let said = |code: &str| explain(format!("error: FIDO_ERR_{code} (0x31)").as_bytes());
         assert_eq!(said("PIN_INVALID"), "That isn’t the key’s PIN.");
         assert!(said("PIN_AUTH_BLOCKED").contains("plug it in again"));
-        assert!(said("PIN_BLOCKED").contains("reset"));
+        assert!(said("PIN_BLOCKED").contains("Reset Security Key"));
     }
 
     #[test]

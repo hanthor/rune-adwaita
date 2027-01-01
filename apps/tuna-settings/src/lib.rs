@@ -1032,6 +1032,30 @@ mod tests {
     }
 
     #[test]
+    fn a_security_key_s_pin_is_changed_and_the_key_reset_here() {
+        let mut t = start("users");
+        t.act(|t, _| passkeys::sample(t));
+        t.click("passkey-change-pin");
+        t.act(|t, _| passkeys::plugged_in(t, false));
+        assert!(t.reads("This key has no PIN yet. You choose one when you add the key."));
+        t.act(|t, _| passkeys::plugged_in(t, true));
+        for (field, text) in [("old", "1234"), ("pin", "5678"), ("again", "5678")] {
+            assert!(!t.reads("Changing the PIN…"));
+            t.click(&format!("passkey-{field}"));
+            t.type_text(text);
+        }
+        t.click("passkey-finish");
+        assert!(t.reads("Changing the PIN…"));
+
+        let mut t = start("users");
+        t.act(|t, _| passkeys::sample(t));
+        t.click("passkey-reset");
+        t.act(|t, _| passkeys::plugged_in(t, true));
+        t.click("passkey-finish");
+        assert!(t.reads("Unplug the key and plug it in again. Then touch it when it blinks."));
+    }
+
+    #[test]
     fn apps_are_limited() {
         let mut t = start("applications");
         t.act(|t, _| apps::sample(t));
