@@ -10,31 +10,16 @@ use crate::omp::{self, Provider, Session};
 
 const DEFAULT_AGENT: Key = Key::new("org.tuna.shell", "default-agent");
 
-enum Source {
-    App(&'static str),
-    Program(&'static str),
-}
-
+/// An assistant with a window of its own. Agents that run in a terminal aren't offered: nothing in
+/// Setup or Settings may lead to one.
 struct Agent {
     id: &'static str,
     name: &'static str,
-    source: Source,
+    app_id: &'static str,
 }
 
 const fn app(id: &'static str, name: &'static str, app_id: &'static str) -> Agent {
-    Agent {
-        id,
-        name,
-        source: Source::App(app_id),
-    }
-}
-
-const fn cli(id: &'static str, name: &'static str, program: &'static str) -> Agent {
-    Agent {
-        id,
-        name,
-        source: Source::Program(program),
-    }
+    Agent { id, name, app_id }
 }
 
 const APPS: [Agent; 4] = [
@@ -44,21 +29,9 @@ const APPS: [Agent; 4] = [
     app("antigravity", "Antigravity", "com.google.Antigravity"),
 ];
 
-const CLIS: [Agent; 10] = [
-    cli("omp", "Oh My Pi", "omp"),
-    cli("claude", "Claude Code", "claude"),
-    cli("codex", "Codex", "codex"),
-    cli("gemini", "Gemini CLI", "gemini"),
-    cli("opencode", "OpenCode", "opencode"),
-    cli("copilot", "GitHub Copilot CLI", "copilot"),
-    cli("agy", "Antigravity", "agy"),
-    cli("crush", "Crush", "crush"),
-    cli("grok", "Grok", "grok"),
-    cli("pi", "Pi", "pi"),
-];
-
 const AGENTS_APP: &str = "org.tunaos.Agents";
-const SIGN_IN_AGENTS: [&str; 2] = ["agents", "omp"];
+/// The choice whose models are signed in to here, through Oh My Pi, which it runs on.
+const SIGN_IN_AGENT: &str = "agents";
 
 pub trait Backend: Send + Sync {
     fn app_installed(&self, app_id: &str) -> bool;
@@ -166,15 +139,10 @@ struct Found {
 }
 
 fn probe(backend: &dyn Backend) -> Found {
-    let installed = |agent: &&Agent| match agent.source {
-        Source::App(app_id) => backend.app_installed(app_id),
-        Source::Program(program) => backend.program_path(program).is_some(),
-    };
     Found {
         installed: APPS
             .iter()
-            .chain(&CLIS)
-            .filter(installed)
+            .filter(|a| backend.app_installed(a.app_id))
             .map(|a| a.id)
             .collect(),
         omp: backend.program_path("omp"),
@@ -224,7 +192,7 @@ pub struct State {
 
 impl State {
     fn offers_sign_in(&self) -> bool {
-        self.found.omp.is_some() && self.chosen.is_some_and(|id| SIGN_IN_AGENTS.contains(&id))
+        self.found.omp.is_some() && self.chosen == Some(SIGN_IN_AGENT)
     }
 }
 
@@ -507,7 +475,6 @@ fn answer_prompt(app: &mut Setup, accept: bool) {
 }
 
 const APPS_GROUP: &str = "assistant/apps_group";
-const CLI_GROUP: &str = "assistant/cli_group";
 const SIGNIN_GROUP: &str = "assistant/signin_group";
 const PROVIDER_ROW: &str = "assistant/provider_row";
 const SIGN_IN_ROW: &str = "assistant/sign_in_row";
@@ -527,13 +494,12 @@ fn software_button_id(agent_id: &str) -> String {
     format!("software-{agent_id}")
 }
 
-fn choice_subtitle(agent: &Agent, installed: bool, recommended: bool) -> Option<&'static str> {
-    match (&agent.source, installed, recommended) {
-        (Source::Program(program), ..) => Some(program),
-        (_, true, true) => Some("Recommended"),
-        (_, true, false) => None,
-        (_, false, true) => Some("Recommended. Not installed: you can get it from Software later."),
-        (_, false, false) => Some("Not installed: you can get it from Software later."),
+fn choice_subtitle(installed: bool, recommended: bool) -> Option<&'static str> {
+    match (installed, recommended) {
+        (true, true) => Some("Recommended"),
+        (true, false) => None,
+        (false, true) => Some("Recommended. Not installed: you can get it from Software later."),
+        (false, false) => Some("Not installed: you can get it from Software later."),
     }
 }
 
@@ -574,7 +540,7 @@ fn add_software_button(app: &mut Setup, row: &str, agent_id: &str) {
 
 fn add_app_choice(app: &mut Setup, agent: &Agent, recommended: bool, first: &mut Option<String>) {
     let installed = app.assistant.found.installed.contains(&agent.id);
-    let subtitle = choice_subtitle(agent, installed, recommended);
+    let subtitle = choice_subtitle(installed, recommended);
     let row = add_choice(
         app, APPS_GROUP, agent.id, agent.name, subtitle, installed, first,
     );
@@ -584,7 +550,7 @@ fn add_app_choice(app: &mut Setup, agent: &Agent, recommended: bool, first: &mut
 }
 
 fn remove_choices(app: &mut Setup) {
-    for agent in APPS.iter().chain(&CLIS) {
+    for agent in APPS.iter() {
         app.ui.remove(&software_button_id(agent.id));
         app.ui.remove(&row_id(agent.id));
     }
@@ -613,15 +579,6 @@ fn show_choices(app: &mut Setup) {
     );
     app.ui
         .append(APPS_GROUP, "AgentsSetupRow", AGENTS_SETUP_ROW);
-    let mut any_cli = false;
-    for agent in CLIS.iter().filter(|a| found.installed.contains(&a.id)) {
-        let subtitle = choice_subtitle(agent, true, false);
-        add_choice(
-            app, CLI_GROUP, agent.id, agent.name, subtitle, true, &mut first,
-        );
-        any_cli = true;
-    }
-    app.ui.set(CLI_GROUP, "visible", any_cli);
     if app
         .assistant
         .chosen
@@ -701,7 +658,7 @@ fn sync(app: &mut Setup) {
 }
 
 fn agent_named(id: &str) -> Option<&'static Agent> {
-    APPS.iter().chain(&CLIS).find(|a| a.id == id)
+    APPS.iter().find(|a| a.id == id)
 }
 
 fn choose_from_toggle(app: &mut Setup, id: &str) {
@@ -713,7 +670,7 @@ fn choose_from_toggle(app: &mut Setup, id: &str) {
 }
 
 fn open_in_software(app: &mut Setup, id: &str) {
-    if let Some(Source::App(app_id)) = agent_named(id).map(|a| &a.source) {
+    if let Some(app_id) = agent_named(id).map(|a| a.app_id) {
         app.services
             .assistant
             .open_uri(&format!("appstream://{app_id}"));
@@ -831,7 +788,7 @@ mod tests {
 
     #[test]
     fn agents_that_are_not_installed_cannot_be_chosen_but_open_the_software_centre() {
-        let fake = fake_with(&[], &["claude"]);
+        let fake = fake_with(&[], &[]);
         let mut t = assistant_page(&fake);
         assert!(!t.app().ui.bool("agent-agents/check", "sensitive"));
         t.click("agent-agents");
@@ -841,10 +798,13 @@ mod tests {
             *fake.opened.lock().unwrap(),
             ["appstream://org.tunaos.Agents"]
         );
-        assert!(t.has("agent-claude"));
-        assert!(!t.has("agent-gemini"));
-        t.click("agent-claude");
-        assert_eq!(t.app().assistant.chosen, Some("claude"));
+    }
+
+    #[test]
+    fn agents_that_need_a_terminal_are_not_offered() {
+        let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &["claude", "omp"]));
+        assert!(!t.has("agent-claude") && !t.has("agent-omp"));
+        assert!(!t.reads("terminal") && !t.reads("Command-Line"));
     }
 
     #[test]
@@ -859,24 +819,22 @@ mod tests {
     }
 
     #[test]
-    fn sign_in_is_offered_to_omp_and_agents_only_when_omp_exists() {
-        let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &["claude"]));
+    fn sign_in_is_offered_to_agents_only_when_omp_exists() {
+        let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &[]));
         t.click("agent-agents");
         assert!(!offers_sign_in(&t));
 
-        let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &["omp", "claude"]));
+        let mut t = assistant_page(&fake_with(&["org.tunaos.Agents"], &["omp"]));
         assert!(!offers_sign_in(&t));
-        t.click("agent-claude");
-        assert!(!offers_sign_in(&t));
-        t.click("agent-omp");
+        t.click("agent-agents");
         assert!(offers_sign_in(&t));
     }
 
     #[test]
     fn signing_in_through_omp() {
-        let fake = fake_with(&[], &["omp"]);
+        let fake = fake_with(&["org.tunaos.Agents"], &["omp"]);
         let mut t = assistant_page(&fake);
-        t.click("agent-omp");
+        t.click("agent-agents");
         assert!(
             sent(&fake).is_empty(),
             "nothing is written before omp is ready"
@@ -928,9 +886,9 @@ mod tests {
 
     #[test]
     fn a_failed_sign_in_says_why_and_other_dialogs_are_cancelled() {
-        let fake = fake_with(&[], &["omp"]);
+        let fake = fake_with(&["org.tunaos.Agents"], &["omp"]);
         let mut t = assistant_page(&fake);
-        t.click("agent-omp");
+        t.click("agent-agents");
         feed(&mut t, r#"{"type":"ready"}"#);
         feed(
             &mut t,
@@ -959,9 +917,9 @@ mod tests {
 
     #[test]
     fn cancelling_a_sign_in_stops_omp_and_ignores_what_it_says_after() {
-        let fake = fake_with(&[], &["omp"]);
+        let fake = fake_with(&["org.tunaos.Agents"], &["omp"]);
         let mut t = assistant_page(&fake);
-        t.click("agent-omp");
+        t.click("agent-agents");
         let stale = t.app().assistant.sign_in.generation;
         feed(&mut t, r#"{"type":"ready"}"#);
         feed(
@@ -979,9 +937,9 @@ mod tests {
 
     #[test]
     fn closing_the_input_dialog_cancels_the_question() {
-        let fake = fake_with(&[], &["omp"]);
+        let fake = fake_with(&["org.tunaos.Agents"], &["omp"]);
         let mut t = assistant_page(&fake);
-        t.click("agent-omp");
+        t.click("agent-agents");
         feed(&mut t, r#"{"type":"ready"}"#);
         feed(
             &mut t,
@@ -1001,9 +959,9 @@ mod tests {
 
     #[test]
     fn the_sign_in_row_turns_into_cancel_while_signing_in() {
-        let fake = fake_with(&[], &["omp"]);
+        let fake = fake_with(&["org.tunaos.Agents"], &["omp"]);
         let mut t = assistant_page(&fake);
-        t.click("agent-omp");
+        t.click("agent-agents");
         assert!(!t.app().ui.bool("sign_in_row", "sensitive"));
         feed(&mut t, r#"{"type":"ready"}"#);
         feed(
