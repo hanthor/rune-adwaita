@@ -115,7 +115,7 @@ pub const WORDS: &[(&str, &str, &str)] = &[
     (
         "users",
         "Add or remove users and change your password",
-        "login;name;fingerprint;avatar;logo;face;password;parental;restrictions;usage;kid;child",
+        "login;name;fingerprint;passkey;security key;fido;yubikey;avatar;logo;face;password;parental;restrictions;usage;kid;child",
     ),
     (
         "accessibility",

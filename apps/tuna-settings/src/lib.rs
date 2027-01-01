@@ -26,6 +26,7 @@ mod network;
 mod online;
 mod overlays;
 mod panels;
+mod passkeys;
 mod picker;
 mod printers;
 mod privacy;
@@ -86,6 +87,7 @@ pub struct Tuna {
     wwan: wwan::State,
     typing: typing::State,
     users: users::State,
+    passkeys: passkeys::State,
     wallpaper: wallpaper::State,
     webcam: webcam::State,
     wellbeing: wellbeing::State,
@@ -139,6 +141,7 @@ impl Tuna {
             wwan: wwan::State::default(),
             typing: typing::State::default(),
             users: users::State::default(),
+            passkeys: passkeys::State::default(),
             wallpaper: wallpaper::State::default(),
             webcam: webcam::State::default(),
             wellbeing: wellbeing::State::default(),
@@ -289,6 +292,7 @@ impl Tuna {
             "users" | "user" => {
                 self.bus.follow(&[ACCOUNTS]);
                 system::refresh(self);
+                passkeys::enter(self);
             }
             "about" => {
                 self.bus.follow(&[HOSTNAME]);
@@ -311,6 +315,7 @@ impl Tuna {
         read_aloud::leave(self);
         webcam::leave(self);
         encryption::leave(self);
+        passkeys::leave(self);
     }
 
     /// Changes a setting, and says so if it couldn't.
@@ -503,6 +508,7 @@ impl App for Tuna {
             .dialog(network::dialog(self))
             .dialog(wwan::dialog(self))
             .dialog(users::dialog(self))
+            .dialog(passkeys::dialog(self))
             .dialog(system::dialog(self))
             .dialog(remote::dialog(self))
             .dialog(hardware::dialog(self))
@@ -516,6 +522,7 @@ impl App for Tuna {
                 bluetooth::question(self)
                     .or_else(|| network::question(self))
                     .or_else(|| users::question(self))
+                    .or_else(|| passkeys::question(self))
                     .or_else(|| system::question(self))
                     .or_else(|| online::question(self))
                     .or_else(|| printers::question(self))
@@ -999,6 +1006,53 @@ mod tests {
                 .map(|a| a.print(false).to_string()),
             Some("(4242, false)".into())
         );
+    }
+
+    #[test]
+    fn a_passkey_is_added_only_with_a_good_pin() {
+        let mut t = start("users");
+        assert!(!t.reads("Passkeys"), "not where it can't be used");
+        t.act(|t, _| passkeys::sample(t));
+        assert!(t.reads("Blue key") && t.reads("Added 2027-01-01"));
+        t.click("passkey-add");
+        assert!(t.reads("Looking for the security key…"));
+        t.act(|t, _| passkeys::plugged_in(t, false));
+        t.click("passkey-pin");
+        t.type_text("12");
+        assert!(t.reads("A PIN has four characters or more."));
+        t.type_text("34");
+        t.click("passkey-again");
+        t.type_text("1235");
+        assert!(t.reads("The PINs don’t match."));
+        t.click("passkey-finish");
+        assert!(!t.reads("Touch the key when it blinks. Then your password is asked."));
+        t.act(|t, _| passkeys::plugged_in(t, true));
+        t.click("passkey-finish");
+        assert!(t.reads("Touch the key when it blinks. Then your password is asked."));
+    }
+
+    #[test]
+    fn a_security_key_s_pin_is_changed_and_the_key_reset_here() {
+        let mut t = start("users");
+        t.act(|t, _| passkeys::sample(t));
+        t.click("passkey-change-pin");
+        t.act(|t, _| passkeys::plugged_in(t, false));
+        assert!(t.reads("This key has no PIN yet. You choose one when you add the key."));
+        t.act(|t, _| passkeys::plugged_in(t, true));
+        for (field, text) in [("old", "1234"), ("pin", "5678"), ("again", "5678")] {
+            assert!(!t.reads("Changing the PIN…"));
+            t.click(&format!("passkey-{field}"));
+            t.type_text(text);
+        }
+        t.click("passkey-finish");
+        assert!(t.reads("Changing the PIN…"));
+
+        let mut t = start("users");
+        t.act(|t, _| passkeys::sample(t));
+        t.click("passkey-reset");
+        t.act(|t, _| passkeys::plugged_in(t, true));
+        t.click("passkey-finish");
+        assert!(t.reads("Unplug the key and plug it in again. Then touch it when it blinks."));
     }
 
     #[test]
