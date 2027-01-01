@@ -1,0 +1,23 @@
+using Gtk 4.0;
+using Adw 1;
+
+// A page of an extension. Its groups are added by code.
+template $OverlayPage: $GisPage {
+  Adw.PreferencesPage groups {
+    Adw.PreferencesGroup {
+      $GisPageHeader header {
+        margin-top: 24;
+      }
+    }
+  }
+}
+
+template $OverlayLink: Adw.ActionRow {
+  activatable: true;
+  activated => $overlay_activated();
+
+  [suffix]
+  Image {
+    icon-name: "adw-external-link-symbolic";
+  }
+}

@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 adw = { package = "rune-adwaita", path = "../../crates/rune-adwaita" }
+tuna-overlay = { path = "../tuna-overlay" }
 gio = "0.21"
 # The version Tuna Settings draws codes with.
 qrcode = { version = "0.14", default-features = false }

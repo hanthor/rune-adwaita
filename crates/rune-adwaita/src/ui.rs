@@ -2682,6 +2682,10 @@ impl Painting {
         if let Some(subtitle) = self.subtitle(n) {
             row = row.subtitle(subtitle);
         }
+        let icon = self.string(n, "icon-name");
+        if !icon.is_empty() {
+            row = row.icon(icon);
+        }
         Box::new(row)
     }
 
@@ -2698,6 +2702,10 @@ impl Painting {
             });
         if let Some(subtitle) = self.subtitle(n) {
             row = row.subtitle(subtitle);
+        }
+        let icon = self.string(n, "icon-name");
+        if !icon.is_empty() {
+            row = row.icon(icon);
         }
         Box::new(row)
     }

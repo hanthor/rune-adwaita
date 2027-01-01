@@ -1,0 +1,13 @@
+[package]
+name = "tuna-overlay"
+description = "What Tuna Desktop's extensions add to Tuna Settings and Tuna Setup"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-or-later"
+rust-version.workspace = true
+
+[dependencies]
+adw = { package = "rune-adwaita", path = "../../crates/rune-adwaita" }
+gio = "0.21"
+serde = { version = "1", features = ["derive"] }
+toml = "1"

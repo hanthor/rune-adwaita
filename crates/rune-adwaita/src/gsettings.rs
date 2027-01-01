@@ -14,6 +14,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gio::glib::{self, Variant, VariantTy, prelude::*};
@@ -57,6 +58,8 @@ impl Key {
 type Opened = HashMap<(&'static str, Option<&'static str>), Option<gio::Settings>>;
 
 struct Inner {
+    /// Where else to look for a schema that isn't among the system's.
+    dirs: Vec<PathBuf>,
     backend: Option<gio::SettingsBackend>,
     open: RefCell<Opened>,
 }
@@ -69,6 +72,7 @@ impl Settings {
     /// The user's settings.
     pub fn system() -> Self {
         Self(Rc::new(Inner {
+            dirs: Vec::new(),
             backend: None,
             open: RefCell::default(),
         }))
@@ -78,7 +82,17 @@ impl Settings {
     pub fn memory() -> Self {
         let backend = Some(gio::memory_settings_backend_new());
         Self(Rc::new(Inner {
+            dirs: Vec::new(),
             backend,
+            open: RefCell::default(),
+        }))
+    }
+
+    /// Also finds schemas in `dirs`, which hold a `gschemas.compiled`. The system's win.
+    pub fn with_schema_dirs(self, dirs: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self(Rc::new(Inner {
+            dirs: dirs.into_iter().collect(),
+            backend: self.0.backend.clone(),
             open: RefCell::default(),
         }))
     }
@@ -86,7 +100,7 @@ impl Settings {
     fn open(&self, key: Key) -> Option<gio::Settings> {
         let mut open = self.0.open.borrow_mut();
         let settings = open.entry((key.schema, key.path)).or_insert_with(|| {
-            let schema = lookup(key.schema)?;
+            let schema = lookup(key.schema, &self.0.dirs)?;
             // GIO aborts the process if a path is missing, or differs from a fixed one.
             match (schema.path(), key.path) {
                 (None, None) => return None,
@@ -116,7 +130,7 @@ impl Settings {
         thread_local! {
             static NAMES: RefCell<std::collections::HashSet<&'static str>> = RefCell::default();
         }
-        let Some(found) = lookup(schema) else {
+        let Some(found) = lookup(schema, &self.0.dirs) else {
             return Vec::new();
         };
         // Leaked once per name, so that `Key` stays `Copy`.
@@ -321,6 +335,7 @@ impl Settings {
             return;
         }
         let schemas: Vec<_> = schemas.into_iter().collect();
+        let dirs = self.0.dirs.clone();
         // Rune's loop doesn't run GLib's, and sleeps while nothing happens, so changes are
         // heard on a thread that wakes it.
         let run = move || {
@@ -329,7 +344,7 @@ impl Settings {
                 let watched: Vec<_> = schemas
                     .into_iter()
                     .filter_map(|(id, path)| {
-                        let schema = lookup(id)?;
+                        let schema = lookup(id, &dirs)?;
                         if schema.path().is_none() && path.is_none() {
                             return None;
                         }
@@ -374,8 +389,15 @@ pub(crate) fn font_name() -> String {
     SYSTEM.with(|s| s.string(Key::new("org.gnome.desktop.interface", "font-name")))
 }
 
-fn lookup(id: &str) -> Option<gio::SettingsSchema> {
-    gio::SettingsSchemaSource::default()?.lookup(id, true)
+fn lookup(id: &str, dirs: &[PathBuf]) -> Option<gio::SettingsSchema> {
+    let system = gio::SettingsSchemaSource::default();
+    let found = system.as_ref().and_then(|s| s.lookup(id, true));
+    found.or_else(|| {
+        dirs.iter().find_map(|dir| {
+            let source = gio::SettingsSchemaSource::from_directory(dir, system.as_ref(), false);
+            source.ok()?.lookup(id, false)
+        })
+    })
 }
 
 fn number(v: &Variant) -> Option<f64> {

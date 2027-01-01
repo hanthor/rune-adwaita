@@ -28,6 +28,24 @@ pub trait Row<A: App> {
     }
 }
 
+impl<A: App> Row<A> for Box<dyn Row<A>> {
+    fn info(&self) -> RowInfo {
+        (**self).info()
+    }
+
+    fn is_enabled(&self) -> bool {
+        (**self).is_enabled()
+    }
+
+    fn build(self: Box<Self>, b: &mut Build<'_, A>) -> El {
+        (*self).build(b)
+    }
+
+    fn nested(&self) -> Vec<RowInfo> {
+        (**self).nested()
+    }
+}
+
 /// The parts of a row that search and layout need.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowInfo {

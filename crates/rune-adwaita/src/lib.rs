@@ -56,7 +56,7 @@ pub use app::{App, Application, Build, Event, FONTS, Handle, Shell, ViewCx, font
 pub use button::{Button, ButtonStyle};
 pub use controls::{Choice, ToggleGroup};
 pub use dialog::{AboutDialog, AlertDialog, Dialog, ResponseStyle, ShortcutsDialog};
-pub use page::{Page, PreferencesGroup};
+pub use page::{Page, PreferencesGroup, Side};
 pub use rows::{
     ActionRow, ButtonRow, ComboRow, EntryRow, ExpanderRow, NavigationRow, RadioRow, Row, RowInfo,
     SliderRow, SpinRow, SwitchRow,
