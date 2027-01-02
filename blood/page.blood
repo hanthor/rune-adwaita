@@ -1,0 +1,250 @@
+/// Preferences pages and groups (`AdwPreferencesPage` /
+/// `AdwPreferencesGroup`), ported from `crates/rune-adwaita/src/page.rs`.
+///
+/// A page is the body below the header bar: top bar, banner, a scrolling
+/// column of groups (or a status page, or one arbitrary widget), bottom
+/// bar. The header bar itself — title, back button, start/end slots,
+/// title widget — is `window.blood`'s `header_bar`; the page title lives
+/// in `WindowProps.page_title`, not here, so there is one place that owns
+/// it. A standalone page has no title at all: it renders its body only.
+///
+/// Content slots are callbacks because Blood components are plain fns:
+/// `groups` are one zero-argument draw fn per group (an adapter that
+/// calls `preferences_group` with its props baked in), `rows` one per row.
+/// A row fn declares its row under the card this file opens; between rows
+/// this file inserts `group_separator`, so row fns must not add their own.
+///
+/// Gaps, in the Rust order:
+///
+/// - `row_at` / `group_at` / `without_row` / `index` are builder
+///   mutations on the Rust page; in Blood the caller owns the row and
+///   group arrays, so insertion and removal are the caller's array edits.
+///   `Side` names the direction when they do it.
+/// - Per-row corner rounding is replaced by clipping the card
+///   (`group_card` clips its children to the rounded card). The card's
+///   focus ring on an edge row can be clipped by 2 pt; the engine draws
+///   the ring around the focused row, and the card is the clip.
+/// - A group's description link is a separate line under the description,
+///   not an inline link span: inline spans do not exist in this engine.
+///   The link is a flat button in the accent colour.
+/// - A group whose rows are all invisible is treated as empty here: rows
+///   are opaque callbacks, so this file cannot ask whether one is
+///   visible. Callers omit invisible rows from the array instead.
+namespace blood_adwaita
+
+/// Which side of a row or group a new row or group goes on (`Side` in
+/// page.rs). Blood callers own the arrays, so insertion itself is the
+/// caller's array edit; `Side` names the direction when they do it.
+@derive(Eq, Show, Copy)
+pub enum Side { Before, After }
+
+/// A no-op content callback, for slots a caller leaves empty.
+pub fn no_content<Msg>(mut v: ui.slab.View<Msg>) {
+    let _ = v
+}
+
+/// Opens one Adwaita card: the rounded, filled, ringed surface rows sit on
+/// (`AdwStyle::card` in style.rs, via `AdwaitaPalette.card_style`). The
+/// caller declares the card's content, then closes it with `v.end`.
+pub fn group_card<Msg>(mut v: ui.slab.View<Msg>, pal: AdwaitaPalette) -> ui.slab.Group {
+    let card = v.col("card", .Fill, .Hug, 0.0)
+    v.style(pal.card_style())
+    v.clip()
+    card
+}
+
+/// The 1 pt line between rows in a joined card (`list` in page.rs). `ix`
+/// keeps separators distinct under one card; pass the row index.
+pub fn group_separator<Msg>(mut v: ui.slab.View<Msg>, pal: AdwaitaPalette, ix: u64) {
+    let sep = v.col_ix(ix, .Fill, .Fixed { pt: 1.0 }, 0.0)
+    v.style(ui.slab.Style { fill_color: .Some(pal.separator()) })
+    v.end(move sep)
+}
+
+/// The props of one preferences group. `title_suffix` sits beside the
+/// title (a spinner, for example), `suffix` at the end of the header row,
+/// `extra` under the card. `rows` are the row draw fns; `placeholder` is
+/// the dimmed text shown instead of rows when there are none.
+pub struct PreferencesGroupProps<Msg> {
+    pub title: str = ""
+    pub description: str = ""
+    pub placeholder: str = ""
+    pub enabled: bool = true
+    pub separate_rows: bool = false
+    pub rows: [fn(mut ui.slab.View<Msg>)] = []
+    pub title_suffix: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub suffix: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub extra: Option<fn(mut ui.slab.View<Msg>)> = .None
+}
+
+/// Draws one preferences group into `v`, keyed by `key`. A group with no
+/// visible rows, no extra content, no placeholder and no description draws
+/// nothing; a group with no rows but a description draws its header only.
+pub fn preferences_group<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, props: PreferencesGroupProps<Msg>) {
+    let PreferencesGroupProps { title, description, placeholder, enabled, separate_rows, rows, title_suffix, suffix, extra } = props
+    let has_rows = rows.len > 0
+    let has_extra = extra is .Some(_)
+    let has_placeholder = placeholder.len > 0
+    let has_description = description.len > 0
+    if !has_rows && !has_extra && !has_placeholder && !has_description {
+        return
+    }
+    let group = v.col(key, .Fill, .Hug, 6.0)
+    let has_header = title.len > 0 || has_description || suffix is .Some(_)
+    if has_header {
+        let header = v.row("header", .Fill, .Hug, 6.0)
+        if title.len == 0 && !has_description {
+            // A heading alone is as tall as a button, so groups with one line up (page.rs).
+            v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 8.0 } })
+        }
+        let labels = v.col("labels", .Fill, .Hug, 6.0)
+        if title.len > 0 {
+            if title_suffix is .Some(ts) {
+                let trow = v.row("title-row", .Fill, .Hug, 6.0)
+                v.text_in("title", title, pal.heading().font())
+                ts(mut v)
+                v.end(move trow)
+            } else {
+                v.text_in("title", title, pal.heading().font())
+            }
+        }
+        if has_description {
+            v.text_in("description", description, pal.paragraph().font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()) })
+        }
+        v.end(move labels)
+        if suffix is .Some(s) {
+            s(mut v)
+        }
+        v.end(move header)
+    }
+    let body = v.col("body", .Fill, .Hug, if separate_rows { 12.0 } else { 6.0 })
+    if !enabled {
+        v.style(ui.slab.Style { opacity: 0.5 })
+    }
+    if !has_rows && has_placeholder {
+        let card = group_card(mut v, pal)
+        let prow = v.row("placeholder", .Fill, .Hug, 0.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets.all(18.0) })
+        v.text_box("text", placeholder, .Fill, .Hug, pal.body().font())
+        v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()), text_align: .Some(.Center) })
+        v.end(move prow)
+        v.end(move card)
+    }
+    if has_rows {
+        if separate_rows {
+            for draw in rows {
+                let card = group_card(mut v, pal)
+                draw(mut v)
+                v.end(move card)
+            }
+        } else {
+            let card = group_card(mut v, pal)
+            let n = rows.len
+            for i in 0..n {
+                let draw = rows[i]
+                draw(mut v)
+                if i + 1 < n {
+                    group_separator(mut v, pal, i)
+                }
+            }
+            v.end(move card)
+        }
+    }
+    if extra is .Some(e) {
+        e(mut v)
+    }
+    v.end(move body)
+    v.end(move group)
+}
+
+/// The props of one preferences page. `status` renders a `StatusPage` in
+/// place of the groups (`Page::status`); `content` renders one arbitrary
+/// widget instead (`Page::content`); otherwise `groups` are drawn in
+/// order. `pane_w` is the width of the pane the page sits in, for the
+/// `AdwClamp` easing; the window passes it, standalone callers pass
+/// `v.width()`.
+pub struct PreferencesPageProps<Msg> {
+    pub description: str = ""
+    pub description_link: str = ""
+    pub on_description_link: Option<fn() -> Msg> = .None
+    pub groups: [fn(mut ui.slab.View<Msg>)] = []
+    pub status: Option<StatusPageProps<Msg>> = .None
+    pub content: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub top_bar: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub bottom_bar: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub banner: str = ""
+    pub banner_button: str = ""
+    pub on_banner_button: Option<fn() -> Msg> = .None
+}
+
+/// Draws one preferences page body into `v`, keyed by `key`.
+pub fn preferences_page<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, pane_w: f32, props: PreferencesPageProps<Msg>) {
+    let PreferencesPageProps { description, description_link, on_description_link, groups, status, content, top_bar, bottom_bar, banner, banner_button, on_banner_button } = props
+    let page = v.col(key, .Fill, .Fill, 0.0)
+    if top_bar is .Some(t) {
+        t(mut v)
+    }
+    if banner.len > 0 {
+        page_banner(mut v, pal, pane_w, banner, banner_button, on_banner_button)
+    }
+    let scroll = v.scroll("scroll", .Fill, .Fill, 0.0)
+    if content is .Some(c) {
+        c(mut v)
+    } else if status is .Some(s) {
+        status_page(mut v, "status", pal, pane_w, s)
+    } else {
+        let width = clamped(pane_w)
+        let center = v.row("center", .Fill, .Hug, 0.0)
+        v.spacer("lead", .Fill, .Hug)
+        let content_col = v.col("content", .Fixed { pt: width }, .Hug, 24.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 12.0, top: 24.0, right: 12.0, bottom: 24.0 } })
+        if description.len > 0 {
+            v.text_box("description", description, .Fill, .Hug, pal.paragraph().font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()) })
+            if description_link.len > 0 && on_description_link is .Some(link) {
+                v.button_box("description-link", description_link, .Hug, .Hug, pal.paragraph().font(), link())
+                v.style(ui.slab.Style { fill_color: .Some(ui.Color.clear()), ink_color: .Some(pal.accent()) })
+            }
+        }
+        for g in groups {
+            g(mut v)
+        }
+        v.end(move content_col)
+        v.spacer("trail", .Fill, .Hug)
+        v.end(move center)
+    }
+    v.end(move scroll)
+    if bottom_bar is .Some(b) {
+        b(mut v)
+    }
+    v.end(move page)
+}
+
+/// The banner bar at the top of a page (page.rs). 46 pt tall, the banner
+/// colour, the message centred unless the button would crowd it out, and
+/// the button a regular one. `pane_w` is the page pane width.
+priv fn page_banner<Msg>(mut v: ui.slab.View<Msg>, pal: AdwaitaPalette, pane_w: f32, message: str, button: str, on_button: Option<fn() -> Msg>) {
+    let bar = v.aligned("banner", .Fill, .Fixed { pt: 46.0 }, 12.0, .Center)
+    v.style(ui.slab.Style {
+        pad: ui.slab.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 }
+        fill_color: .Some(pal.banner_bg())
+    })
+    // Centred if that leaves room for the button (page.rs: ~7.6 pt a letter).
+    let wide = message.len.to_f32() * 7.6 * pal.text_scale
+    let centered = button.len == 0 || pane_w - wide >= 340.0
+    v.text_box("message", message, .Fill, .Hug, pal.heading().font())
+    if centered {
+        v.style(ui.slab.Style { text_align: .Some(.Center) })
+    }
+    if button.len > 0 && on_button is .Some(b) {
+        v.button_box("banner-button", button, .Hug, .Hug, pal.heading().font(), b())
+        v.style(ui.slab.Style {
+            pad: ui.slab.Insets.xy(17.0, 8.0)
+            radius: BUTTON_RADIUS
+            fill_color: .Some(pal.tint(0.1))
+            ink_color: .Some(pal.fg())
+        })
+    }
+    v.end(move bar)
+}

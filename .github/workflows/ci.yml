@@ -63,6 +63,84 @@ jobs:
       - name: Test the patch
         run: cargo test --manifest-path .deps/rune/Cargo.toml -p rune-window --features wayland --lib unix::wayland::session
       - run: cargo clippy -p rune-adwaita -p tuna-settings --features window-session -- -D warnings
+  # Blood toolchain job: the Blood reimplementation in blood/ (package blood_adwaita).
+  # It cannot build standalone — the Blood workspace it builds against (ui engine, ui_kit,
+  # Linux host libs) lives on the compass switchblade branch — so the job vendors blood/
+  # into a shallow clone of tuna-os/compass@switchblade and checks/tests it there.
+  # Mirrors compass .github/workflows/linux.yml (apt list, wgpu-native) and
+  # compass scripts/install-toolchain.sh (Blood 0.0.28 tarball + SHA256).
+  blood:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install native libraries and wgpu-native
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang lld pkg-config unzip wayland-protocols \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev \
+            libxcb1-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+            libcairo2-dev libpng-dev libvulkan-dev
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          mkdir -p "$RUNNER_TEMP/wgpu"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip \
+            -o "$RUNNER_TEMP/wgpu.zip"
+          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c -
+          unzip -qo "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+          sudo mkdir -p /usr/local/include /usr/local/lib
+          sudo cp -r "$RUNNER_TEMP/wgpu/include/webgpu" /usr/local/include/
+          sudo cp "$RUNNER_TEMP/wgpu/lib/libwgpu_native.a" /usr/local/lib/
+          rm -rf "$RUNNER_TEMP/wgpu" "$RUNNER_TEMP/wgpu.zip"
+      - name: Clone compass (switchblade branch)
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch switchblade https://github.com/tuna-os/compass compass
+      - name: Install Blood 0.0.28
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/blood-dl" compass/.toolchain/0.0.28
+          curl -fsSL --retry 3 --retry-delay 2 \
+            https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz \
+            -o "$RUNNER_TEMP/blood-dl/blood-0.0.28-linux-x86_64.tar.gz"
+          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $RUNNER_TEMP/blood-dl/blood-0.0.28-linux-x86_64.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/blood-dl/blood-0.0.28-linux-x86_64.tar.gz" -C compass/.toolchain/0.0.28 blood std-store
+          chmod +x compass/.toolchain/0.0.28/blood
+          test -f compass/.toolchain/0.0.28/std-store/sysroot.k2
+      - name: Vendor blood-adwaita into the compass checkout
+        run: |
+          set -euo pipefail
+          cp -r blood compass/libs/blood_adwaita
+          # The package globs are repo-relative: blood/ here, libs/blood_adwaita/ there.
+          sed -i 's|"blood/|"libs/blood_adwaita/|g' compass/libs/blood_adwaita/package.blood
+          grep -q 'libs/blood_adwaita/' compass/libs/blood_adwaita/package.blood
+      - name: Build Linux host libs
+        run: |
+          set -euo pipefail
+          host_libs="compass/libs/ui/.build/linux"
+          WGPU_NATIVE_PREFIX=/usr/local bash compass/libs/gui2/linux/build.sh "$host_libs"
+          ln -sfn /usr/local/lib/libwgpu_native.a "$host_libs/libwgpu_native.a"
+      - name: Blood check and tests
+        env:
+          BLOOD_CACHE_DIR: ${{ runner.temp }}/blood-cache
+          SWITCHBLADE_HEADLESS: "1"
+        run: |
+          set -euo pipefail
+          cd compass
+          blood=".toolchain/0.0.28/blood"
+          "$blood" --db .blood/store check --all-errors libs/blood_adwaita
+          # No *_tests.blood files exist in blood/ yet; run the suite once they land
+          # instead of failing the job on an empty glob.
+          shopt -s nullglob
+          tests=(libs/blood_adwaita/*_tests.blood)
+          if [ "${#tests[@]}" -gt 0 ]; then
+            "$blood" --db .blood/store test "${tests[@]}"
+          else
+            echo "no *_tests.blood files yet; skipping blood test"
+          fi
   # Tuna Setup beside GNOME Initial Setup 51, page by page. The pictures are in the
   # "setup-comparison" artifact.
   compare-setup:

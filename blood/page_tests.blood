@@ -1,0 +1,128 @@
+/// Headless tests for `page.blood`: a page renders its groups' rows, a
+/// row press emits its message, the banner button and the description
+/// link emit theirs, and an empty group shows its placeholder.
+namespace blood_adwaita.page_tests
+
+enum Msg { RowA, RowB, Banner, Link }
+
+pub struct App {
+    pub row_a: bool = false
+    pub row_b: bool = false
+    pub banner: bool = false
+    pub link: bool = false
+}
+
+pub fn banner_msg() -> Msg { Msg.Banner }
+pub fn link_msg() -> Msg { Msg.Link }
+
+pub fn row_a(mut v: ui.slab.View<Msg>) {
+    v.button_box("row-a", "Row A", .Fill, .Hug, ui.slab.Font.body(), Msg.RowA)
+}
+
+pub fn row_b(mut v: ui.slab.View<Msg>) {
+    v.button_box("row-b", "Row B", .Fill, .Hug, ui.slab.Font.body(), Msg.RowB)
+}
+
+pub fn group_one(mut v: ui.slab.View<Msg>) {
+    let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    let props: blood_adwaita.PreferencesGroupProps<Msg> = blood_adwaita.PreferencesGroupProps {
+        title: "General",
+        description: "General settings",
+        placeholder: "",
+        enabled: true,
+        separate_rows: false,
+        rows: [row_a, row_b],
+        title_suffix: .None,
+        suffix: .None,
+        extra: .None,
+    }
+    blood_adwaita.preferences_group(mut v, "g1", pal, props)
+}
+
+pub fn group_two(mut v: ui.slab.View<Msg>) {
+    let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    let props: blood_adwaita.PreferencesGroupProps<Msg> = blood_adwaita.PreferencesGroupProps {
+        title: "Empty",
+        description: "",
+        placeholder: "No items yet",
+        enabled: true,
+        separate_rows: false,
+        rows: [],
+        title_suffix: .None,
+        suffix: .None,
+        extra: .None,
+    }
+    blood_adwaita.preferences_group(mut v, "g2", pal, props)
+}
+
+impl ui.slab.App<Msg> for App {
+    fn draw(s: App, mut v: ui.slab.View<Msg>) {
+        let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+        let props: blood_adwaita.PreferencesPageProps<Msg> = blood_adwaita.PreferencesPageProps {
+            description: "Page description",
+            description_link: "Learn more",
+            on_description_link: .Some(link_msg),
+            groups: [group_one, group_two],
+            status: .None,
+            content: .None,
+            top_bar: .None,
+            bottom_bar: .None,
+            banner: "Update available",
+            banner_button: "Update",
+            on_banner_button: .Some(banner_msg),
+        }
+        blood_adwaita.preferences_page(mut v, "page", pal, 800.0, props)
+    }
+    fn on(mut s: App, msg: Msg) -> ui.Cmd<Msg> {
+        match msg {
+            Msg.RowA => { s.row_a = true }
+            Msg.RowB => { s.row_b = true }
+            Msg.Banner => { s.banner = true }
+            Msg.Link => { s.link = true }
+        }
+        ui.Cmd.none<Msg>()
+    }
+}
+
+test "page renders group rows and a row press emits" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let row_a = ui.key("page").child("scroll").child("center").child("content").child("g1").child("body").child("card").child("row-a")
+    assert w.a11y.node(row_a) is .Some(_)
+    let _ = w.input(mut app, .Activate { id: row_a })
+    assert app.row_a
+    let row_b = ui.key("page").child("scroll").child("center").child("content").child("g1").child("body").child("card").child("row-b")
+    let _ = w.input(mut app, .Activate { id: row_b })
+    assert app.row_b
+}
+
+test "banner button and description link emit theirs" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let banner_button = ui.key("page").child("banner").child("banner-button")
+    assert w.a11y.node(banner_button) is .Some(_)
+    let _ = w.input(mut app, .Activate { id: banner_button })
+    assert app.banner
+    let link = ui.key("page").child("scroll").child("center").child("content").child("description-link")
+    let _ = w.input(mut app, .Activate { id: link })
+    assert app.link
+}
+
+test "empty group shows its placeholder" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let placeholder = ui.key("page").child("scroll").child("center").child("content").child("g2").child("body").child("card").child("placeholder").child("text")
+    let node = w.a11y.node(placeholder)
+    assert node is .Some(_)
+    let .Some(sem) = node else { return }
+    assert sem.label_len == 13
+}

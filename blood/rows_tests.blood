@@ -1,0 +1,471 @@
+// Headless tests for blood_adwaita rows, in the FakeShell pattern
+// (libs/ui/tape.blood, libs/ui/s_tier_layout_tests.blood,
+// libs/ui/round21_field_tests.blood). The window is 600x800 with
+// OutlineText, so titles lay out on one line and the wide SliderRow layout
+// is used. No `blood test` run has validated these yet: the validation
+// clone is blocked on a security go-ahead (see rows.blood's report).
+namespace blood_adwaita.rows_tests
+
+enum Msg {
+    Activated { row: u64 }
+    Toggled { on: bool }
+    Selected { id: str }
+    Spin { value: f64 }
+    Slider { value: f64 }
+    Entry { change: ui.FieldChange }
+    ComboOpen { open: bool }
+    ExpanderOpen { open: bool }
+    Enable { on: bool }
+    Picked { ix: u64 }
+    FocusEntry
+    Noop
+}
+
+fn tog(on: bool) -> Msg { .Toggled { on } }
+
+fn select(id: str) -> Msg { .Selected { id: id.clone() } }
+
+fn spin(v: f64) -> Msg { .Spin { value: v } }
+
+fn slider_changed(v: f64) -> Msg { .Slider { value: v } }
+
+fn spin_typed(move change: ui.FieldChange) -> Msg {
+    let _ = change
+    Msg.Noop
+}
+
+fn entry_changed(move change: ui.FieldChange) -> Msg { .Entry { change: move change } }
+
+fn combo_open(open: bool) -> Msg { .ComboOpen { open } }
+
+fn exp_open(open: bool) -> Msg { .ExpanderOpen { open } }
+
+fn enable(on: bool) -> Msg { .Enable { on } }
+
+fn pick(ix: u64) -> Msg { .Picked { ix } }
+
+struct RowsApp {
+    entry: ui.TextField = ui.TextField {}
+    spin_value: f64 = 5.0
+    switch_on: bool = false
+    combo_open: bool = false
+    combo_selected: str = "b"
+    expander_open: bool = false
+    enable_on: bool = true
+    activated: u64 = 0
+    last_row: u64 = 0
+    toggled: u64 = 0
+    last_toggle: bool = false
+    selected_count: u64 = 0
+    last_selected: str = ""
+    spin_count: u64 = 0
+    last_spin: f64 = 0.0
+    slider_count: u64 = 0
+    entry_count: u64 = 0
+    combo_open_count: u64 = 0
+    expander_count: u64 = 0
+    enable_count: u64 = 0
+    last_enable: bool = true
+    picked: u64 = 0
+    last_pick: u64 = 0
+}
+
+fn expander_children(mut v: ui.slab.View<Msg>) -> () {
+    blood_adwaita.ActionRow(mut v, "child1", "Child one", blood_adwaita.AdwaitaPalette {}, true, true, "", "", false, "", false, "", .None, [], 0, pick, blood_adwaita.no_slot, .None, blood_adwaita.no_slot, .None, .Some(Msg.Activated { row: 7 }))
+}
+
+impl ui.slab.App<Msg> for RowsApp {
+    fn draw(s: RowsApp, mut v: ui.slab.View<Msg>) {
+        let pal = blood_adwaita.AdwaitaPalette {}
+        let root = v.col("root", .Fill, .Hug, 0.0)
+        blood_adwaita.ActionRow(mut v, "action", "Action title", pal, true, true, "Action subtitle", "", false, "42", false, "Edit", .Some(Msg.Activated { row: 1 }), ["One", "Two"], 0, pick, blood_adwaita.no_slot, .None, blood_adwaita.no_slot, .Some("Ctrl+K"), .Some(Msg.Activated { row: 1 }))
+        blood_adwaita.ActionRow(mut v, "action_off", "Off title", pal, false, true, "Off subtitle", "", false, "", false, "", .None, [], 0, pick, blood_adwaita.no_slot, .None, blood_adwaita.no_slot, .None, .Some(Msg.Activated { row: 2 }))
+        blood_adwaita.ActionRow(mut v, "action_err", "Error title", pal, true, true, "Error subtitle", "", true, "Bad", true, "", .None, [], 0, pick, blood_adwaita.no_slot, .None, blood_adwaita.no_slot, .None, .None)
+        blood_adwaita.SwitchRow(mut v, "switch", "Switch title", pal, true, true, "Switch subtitle", s.switch_on, blood_adwaita.no_slot, tog)
+        blood_adwaita.ComboRow(mut v, "combo", "Combo title", pal, true, true, "Combo subtitle", [blood_adwaita.ComboOption { id: "a", label: "Alpha" }, blood_adwaita.ComboOption { id: "b", label: "Beta" }, blood_adwaita.ComboOption { id: "c", label: "Gamma" }], s.combo_selected, s.combo_open, combo_open, select)
+        blood_adwaita.SpinRow(mut v, "spin", "Spin title", pal, true, true, "Spin subtitle", 0.0, 10.0, s.spin_value, 1.0, 0, spin, spin_typed)
+        blood_adwaita.SliderRow(mut v, "slider", "Slider title", pal, true, true, "Slider subtitle", 0.0, 100.0, 50.0, 1.0, ("Low", "High"), [blood_adwaita.SliderMark { value: 25.0, label: "" }, blood_adwaita.SliderMark { value: 75.0, label: "" }], 0.0, blood_adwaita.no_slot, slider_changed)
+        blood_adwaita.EntryRow(mut v, "entry", "Entry title", pal, true, true, false, 0, blood_adwaita.no_slot, false, false, s.entry.value, false, entry_changed, .None, .None, .None)
+        blood_adwaita.NavigationRow(mut v, "nav", "Nav title", pal, true, true, "Nav subtitle", .None, "Detail", blood_adwaita.no_slot, false, .Some(Msg.Activated { row: 3 }))
+        blood_adwaita.ButtonRow(mut v, "button", "Apply", pal, true, true, "", true, false, .Some(Msg.Activated { row: 4 }))
+        blood_adwaita.ButtonRow(mut v, "button_del", "Delete", pal, true, true, "", false, true, .Some(Msg.Activated { row: 5 }))
+        blood_adwaita.RadioRow(mut v, "radio_off", "Radio off", pal, true, true, "", false, blood_adwaita.no_slot, blood_adwaita.no_slot, .Some(Msg.Activated { row: 6 }))
+        blood_adwaita.RadioRow(mut v, "radio_on", "Radio on", pal, true, true, "", true, blood_adwaita.no_slot, blood_adwaita.no_slot, .Some(Msg.Activated { row: 6 }))
+        blood_adwaita.ExpanderRow(mut v, "expander", "Expander title", pal, true, true, "Expander subtitle", s.expander_open, .None, "3 items", .Some(blood_adwaita.EnableSwitch { active: s.enable_on, on_toggle: enable }), expander_children, exp_open)
+        blood_adwaita.ActionRow(mut v, "hidden", "Hidden title", pal, true, false, "", "", false, "", false, "", .None, [], 0, pick, blood_adwaita.no_slot, .None, blood_adwaita.no_slot, .None, .None)
+        v.end(move root)
+    }
+    fn on(mut s: RowsApp, msg: Msg) -> ui.Cmd<Msg> {
+        match msg {
+            .Activated { row } => {
+                s.activated = s.activated + 1
+                s.last_row = row
+            }
+            .Toggled { on } => {
+                s.toggled = s.toggled + 1
+                s.last_toggle = on
+                s.switch_on = on
+            }
+            .Selected { id } => {
+                s.selected_count = s.selected_count + 1
+                s.last_selected = id.clone()
+                s.combo_selected = id.clone()
+                s.combo_open = false
+            }
+            .Spin { value } => {
+                s.spin_count = s.spin_count + 1
+                s.last_spin = value
+                s.spin_value = value
+            }
+            .Slider { value } => {
+                s.slider_count = s.slider_count + 1
+                let _ = value
+            }
+            .Entry { change } => {
+                s.entry_count = s.entry_count + 1
+                s.entry.apply_change(change)
+            }
+            .ComboOpen { open } => {
+                s.combo_open_count = s.combo_open_count + 1
+                s.combo_open = open
+            }
+            .ExpanderOpen { open } => {
+                s.expander_count = s.expander_count + 1
+                s.expander_open = open
+            }
+            .Enable { on } => {
+                s.enable_count = s.enable_count + 1
+                s.last_enable = on
+                s.enable_on = on
+                s.expander_open = on
+            }
+            .Picked { ix } => {
+                s.picked = s.picked + 1
+                s.last_pick = ix
+            }
+            .FocusEntry => {
+                let field = ui.key("root").child("entry").child("header").child("labels").child("entry")
+                return ui.Cmd<Msg>.One { effect: ui.Effect<Msg>.Focus { key: field } }
+            }
+            .Noop => {}
+        }
+        ui.Cmd.none<Msg>()
+    }
+}
+
+// -- Assertion helpers -------------------------------------------------------
+
+priv fn ix_of(w: ui.slab.Window<Msg>, id: ui.Id) -> u64 {
+    let .Some(raw) = w.slab.v.decl.find(id) else { assert false; return 0 }
+    raw.to_u64()
+}
+
+priv fn center_of(w: ui.slab.Window<Msg>, id: ui.Id) -> (f32, f32) {
+    let ix = ix_of(w, id)
+    let r = w.slab.shown.presented[ix]
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+priv fn assert_len(w: ui.slab.Window<Msg>, id: ui.Id, len: u32) -> () {
+    assert match w.a11y.node(id) {
+        Option.Some { value } => value.label_len == len
+        Option.None => false
+    }
+}
+
+priv fn assert_button(w: ui.slab.Window<Msg>, id: ui.Id) -> () {
+    assert match w.a11y.node(id) {
+        Option.Some { value } => value.role is ui.slab.Role.Button
+        Option.None => false
+    }
+}
+
+priv fn assert_flag(w: ui.slab.Window<Msg>, id: ui.Id, flag: u8) -> () {
+    assert match w.a11y.node(id) {
+        Option.Some { value } => (value.flags & flag) != 0u8
+        Option.None => false
+    }
+}
+
+priv fn assert_no_flag(w: ui.slab.Window<Msg>, id: ui.Id, flag: u8) -> () {
+    assert match w.a11y.node(id) {
+        Option.Some { value } => (value.flags & flag) == 0u8
+        Option.None => false
+    }
+}
+
+priv fn assert_present(w: ui.slab.Window<Msg>, id: ui.Id) -> () {
+    assert w.a11y.node(id) is Option.Some { value: _ }
+}
+
+priv fn assert_absent(w: ui.slab.Window<Msg>, id: ui.Id) -> () {
+    assert w.a11y.node(id) is Option.None
+}
+
+priv fn typed_key(ch: u32) -> ui.slab.Input {
+    ui.slab.Input.Key { key: ui.slab.KeyIn.Char { ch } }
+}
+
+priv fn action_btn() -> ui.Id { ui.key("root").child("action").child("header").child("action") }
+
+test "rows: every row renders its title and subtitle" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    // ActionRow: the press button carries the title.
+    assert_button(w, action_btn())
+    assert_len(w, action_btn(), 12)
+    assert_len(w, ui.key("root").child("action").child("header").child("labels").child("subtitle"), 15)
+    assert_len(w, ui.key("root").child("action").child("header").child("mid").child("value"), 2)
+    // SwitchRow: the toggle button carries the title.
+    assert_len(w, ui.key("root").child("switch").child("header").child("action"), 12)
+    assert_len(w, ui.key("root").child("switch").child("subtitle"), 15)
+    // ComboRow.
+    assert_len(w, ui.key("root").child("combo").child("header").child("action"), 11)
+    // SpinRow / SliderRow: title text nodes in the labels column.
+    assert_len(w, ui.key("root").child("spin").child("header").child("labels").child("title"), 10)
+    assert_len(w, ui.key("root").child("slider").child("header").child("labels").child("title"), 12)
+    // EntryRow: empty text, so the field's label is the title.
+    assert match w.a11y.node(ui.key("root").child("entry").child("header").child("labels").child("entry")) {
+        Option.Some { value } => value.role is ui.slab.Role.TextField && value.label_len == 11
+        Option.None => false
+    }
+    // NavigationRow, ButtonRows, RadioRows, ExpanderRow.
+    assert_len(w, ui.key("root").child("nav").child("header").child("action"), 9)
+    assert_len(w, ui.key("root").child("button").child("header").child("action"), 5)
+    assert_len(w, ui.key("root").child("button_del").child("header").child("action"), 6)
+    assert_len(w, ui.key("root").child("radio_off").child("header").child("action"), 9)
+    assert_len(w, ui.key("root").child("expander").child("header").child("action"), 14)
+    assert_len(w, ui.key("root").child("expander").child("header").child("labels").child("subtitle"), 17)
+}
+
+test "rows: disabled action row reports DISABLED and takes no press" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let off_btn = ui.key("root").child("action_off").child("header").child("action")
+    assert_flag(w, off_btn, ui.slab.DISABLED)
+    let ix = ix_of(w, ui.key("root").child("action_off"))
+    assert w.slab.shown.style[ix].opacity == 0.5
+    let (cx, cy) = center_of(w, off_btn)
+    w.input(mut app, .Down { x: cx, y: cy })
+    w.input(mut app, .Up { x: cx, y: cy })
+    assert app.activated == 0
+}
+
+test "rows: error action row paints the title in the destructive ink" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let err_btn = ui.key("root").child("action_err").child("header").child("action")
+    let ix = ix_of(w, err_btn)
+    assert w.slab.shown.style[ix].ink_color == .Some(blood_adwaita.AdwaitaPalette {}.destructive())
+}
+
+test "rows: switch toggles and reports its message" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let sw = ui.key("root").child("switch").child("header").child("action")
+    assert match w.a11y.node(sw) {
+        Option.Some { value } => value.role is ui.slab.Role.Switch
+        Option.None => false
+    }
+    assert_no_flag(w, sw, ui.slab.CHECKED)
+    w.input(mut app, .Activate { id: sw })
+    assert app.toggled == 1
+    assert app.last_toggle == true
+    assert app.switch_on == true
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    assert_flag(w, sw, ui.slab.CHECKED)
+    w.input(mut app, .Activate { id: sw })
+    assert app.toggled == 2
+    assert app.last_toggle == false
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    assert_no_flag(w, sw, ui.slab.CHECKED)
+}
+
+test "rows: combo opens and selection emits the message" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let header = ui.key("root").child("combo").child("header").child("action")
+    let pick_c = ui.key("root").child("combo").child("options").child("c").child("pick")
+    assert_absent(w, pick_c)
+    w.input(mut app, .Activate { id: header })
+    assert app.combo_open == true
+    assert app.combo_open_count == 1
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    assert_flag(w, header, ui.slab.EXPANDED)
+    assert_present(w, pick_c)
+    assert_len(w, pick_c, 5)
+    w.input(mut app, .Activate { id: pick_c })
+    assert app.selected_count == 1
+    assert app.last_selected == "c"
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    assert_absent(w, pick_c)
+    assert_no_flag(w, header, ui.slab.EXPANDED)
+}
+
+test "rows: expander closed hides children; opening shows them" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let header = ui.key("root").child("expander").child("header").child("action")
+    let child = ui.key("root").child("expander").child("children").child("child1").child("header").child("action")
+    assert_absent(w, child)
+    assert_no_flag(w, header, ui.slab.EXPANDED)
+    w.input(mut app, .Activate { id: header })
+    assert app.expander_open == true
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    assert_flag(w, header, ui.slab.EXPANDED)
+    assert_present(w, child)
+    assert_len(w, child, 9)
+    w.input(mut app, .Activate { id: header })
+    assert app.expander_open == false
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    assert_absent(w, child)
+}
+
+test "rows: spin step buttons emit clamped values" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let inc = ui.key("root").child("spin").child("header").child("increase")
+    let dec = ui.key("root").child("spin").child("header").child("decrease")
+    w.input(mut app, .Activate { id: inc })
+    assert app.spin_count == 1
+    assert app.last_spin == 6.0
+    for _ in 0..4 {
+        w.input(mut app, .Activate { id: inc })
+        let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    }
+    assert app.last_spin == 10.0
+    assert app.spin_count == 5
+    w.input(mut app, .Activate { id: inc })
+    assert app.spin_count == 5
+    w.input(mut app, .Activate { id: dec })
+    assert app.last_spin == 9.0
+    assert app.spin_count == 6
+}
+
+test "rows: fit_value rounds and clamps" {
+    assert blood_adwaita.fit_value(12.0, 0.0, 10.0, 0) == 10.0
+    assert blood_adwaita.fit_value(-1.0, 0.0, 10.0, 0) == 0.0
+    assert blood_adwaita.fit_value(0.1 + 0.2, 0.0, 1.0, 2) == 0.3
+    assert blood_adwaita.fit_value(5.55, 0.0, 10.0, 1) == 5.6
+    assert blood_adwaita.fit_value(5.0, 0.0, 10.0, 0) == 5.0
+}
+
+test "rows: format_fixed renders exact decimals" {
+    assert blood_adwaita.format_fixed(3.14159, 2) == "3.14"
+    assert blood_adwaita.format_fixed(2.5, 0) == "3"
+    assert blood_adwaita.format_fixed(-1.25, 1) == "-1.3"
+    assert blood_adwaita.format_fixed(0.0, 2) == "0.00"
+    assert blood_adwaita.format_fixed(1.05, 2) == "1.05"
+}
+
+test "rows: slider renders marks and end labels, and emits nothing on click" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let track = ui.key("root").child("slider").child("slider").child("track")
+    let marks = ui.key("root").child("slider").child("slider").child("marks")
+    assert w.slab.v.decl.find(track) is Option.Some { value: _ }
+    assert w.slab.v.decl.find(marks) is Option.Some { value: _ }
+    assert_len(w, ui.key("root").child("slider").child("slider").child("ends").child("low"), 3)
+    assert_len(w, ui.key("root").child("slider").child("slider").child("ends").child("high"), 4)
+    let (cx, cy) = center_of(w, track)
+    w.input(mut app, .Down { x: cx, y: cy })
+    w.input(mut app, .Up { x: cx, y: cy })
+    assert app.slider_count == 0
+    assert app.activated == 0
+}
+
+test "rows: entry edits through FieldChange" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let field = ui.key("root").child("entry").child("header").child("labels").child("entry")
+    ui.slab.dispatch(mut w, mut app, Msg.FocusEntry)
+    assert w.eph.focus == field
+    assert w.eph.caret is Option.Some { value: _ }
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    w.input(mut app, typed_key('a'))
+    assert app.entry.value == "a"
+    assert app.entry_count == 1
+    w.input(mut app, typed_key('b'))
+    assert app.entry.value == "ab"
+    assert app.entry_count == 2
+}
+
+test "rows: navigation, button and radio rows activate" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let nav = ui.key("root").child("nav").child("header").child("action")
+    let btn = ui.key("root").child("button").child("header").child("action")
+    let del = ui.key("root").child("button_del").child("header").child("action")
+    let radio_off = ui.key("root").child("radio_off").child("header").child("action")
+    let radio_on = ui.key("root").child("radio_on").child("header").child("action")
+    w.input(mut app, .Activate { id: nav })
+    assert app.activated == 1
+    assert app.last_row == 3
+    w.input(mut app, .Activate { id: btn })
+    assert app.activated == 2
+    assert app.last_row == 4
+    w.input(mut app, .Activate { id: radio_off })
+    assert app.activated == 3
+    assert app.last_row == 6
+    assert_flag(w, radio_on, ui.slab.CHECKED)
+    assert_no_flag(w, radio_off, ui.slab.CHECKED)
+    // Suggested title ink is the accent foreground; destructive is destructive.
+    let bix = ix_of(w, btn)
+    assert w.slab.shown.style[bix].ink_color == .Some(blood_adwaita.AdwaitaPalette {}.accent_fg())
+    let dix = ix_of(w, del)
+    assert w.slab.shown.style[dix].ink_color == .Some(blood_adwaita.AdwaitaPalette {}.destructive())
+}
+
+test "rows: toggle group picks by index" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let two = ui.key("root").child("action").child("header").child("mid").child("toggles").child("items").child("Two")
+    assert_present(w, two)
+    w.input(mut app, .Activate { id: two })
+    assert app.picked == 1
+    assert app.last_pick == 1
+}
+
+test "rows: row heights are 54 px, button rows 44 px" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    let action_ix = ix_of(w, ui.key("root").child("action"))
+    assert w.slab.laid.target[action_ix].h == 54.0
+    let btn_ix = ix_of(w, ui.key("root").child("button"))
+    assert w.slab.laid.target[btn_ix].h == 44.0
+    let spin_ix = ix_of(w, ui.key("root").child("spin"))
+    assert w.slab.laid.target[spin_ix].h == 54.0
+}
+
+test "rows: invisible row draws nothing" {
+    let app = RowsApp {}
+    let w = ui.slab.Window.open<Msg>(512, 600.0, 800.0)
+    let sh = ui.slab.FakeShell {}
+    let _ = w.step(app, mut sh, ui.slab.OutlineText {})
+    assert w.slab.v.decl.find(ui.key("root").child("hidden")) is Option.None
+    assert_absent(w, ui.key("root").child("hidden").child("header").child("action"))
+}

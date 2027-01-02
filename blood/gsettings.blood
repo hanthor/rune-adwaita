@@ -1,0 +1,478 @@
+/// GSettings binding — STUB. There is no settings source for Blood to bind to yet.
+///
+/// Verdict (checked 2027-01-02 against tuna-os/compass branch `switchblade` @ f2295b45):
+/// no GSettings/dconf/portal read or write API is exposed to Blood anywhere in
+/// Switchblade, so this file mirrors the Rust API shape (`crates/rune-adwaita/src/gsettings.rs`)
+/// with every function unimplemented. Nothing here is faked: the stub behaves exactly like a
+/// system with no schemas installed — `has` is false, reads return defaults, writes fail —
+/// which is the Rust behaviour for a missing schema, so a row bound through it hides instead
+/// of showing a made-up value.
+///
+/// What exists today, and why none of it is a binding source:
+///
+/// - `libs/gui2/linux/os_linux_theme.h`: the C host reads ONE key, `org.freedesktop.appearance
+///   color-scheme`, via the Settings portal (`org.freedesktop.portal.Settings.Read` through
+///   `busctl`/`gdbus`, `os_linux_motion.h: os_lin_portal_appearance_read`) with a `gsettings
+///   get org.gnome.desktop.interface color-scheme` fallback. Read-only, one-shot, C-side only;
+///   the answer reaches Blood as a single dark/light bool posted as
+///   `SWITCHBLADE_MENU_APPEARANCE_CHANGED`, never as a settings value.
+/// - `libs/gui2/linux/os_linux_motion.h`: the same shape for `reduced-motion` (portal) and
+///   `org.gnome.desktop.interface enable-animations` (`gsettings` fallback). Read-only.
+/// - `libs/gui2/linux/icon_linux_theme.h`: `gsettings get org.gnome.desktop.interface
+///   icon-theme`, 250 ms timeout, C-side only, read-only.
+/// - `libs/gui2/linux/shell_linux_hotkeys_portal.h`: the GlobalShortcuts portal only.
+/// - `engine/crates/compass-portals/src/settings.rs` (the old Rust engine): a real Settings
+///   portal client — `color-scheme`, `accent-color`, `text-scaling-factor`, `font-name`, plus
+///   watch streams — but it is Rust-only, and it is NOT exposed over the engine socket: the
+///   Blood side's `engine_sock` (`src/app/app_engine_desktop.blood`) carries window switching,
+///   paste and clipboard only, no settings.
+/// - No Blood package exposes a settings read/write API, and the `ui` package has `caps: []`
+///   with no FFI settings symbols. A pure component library also has no `.Process` cap of its
+///   own to spawn `gsettings` itself, and spawning a CLI per read would not give writes,
+///   locking, ranges, defaults, or change notification anyway.
+///
+/// What the binding waits on (the missing primitive, named per function below): a settings
+/// bridge, either (1) a new `ui`-package FFI service exposing a settings read — the portal's
+/// `Settings.Read` for arbitrary namespaces/keys, reusing the host's existing busctl/gdbus
+/// child-runner — plus a write path, which the Settings portal does NOT have, so writes need
+/// `gsettings set` / `dconf write` spawned by the host or a GIO link in the host, with change
+/// notification delivered as a host event the way appearance changes already are; or (2) an
+/// engine-socket query into `compass-portals` (read-only — the Settings portal cannot write).
+/// Until one of those lands, `Key`/`Settings` below are the API shape only.
+///
+/// Two Rust pieces have no Blood form at all and are omitted, not stubbed:
+/// - `variant` / `default_value` / `set_variant`: Blood has no GVariant type.
+/// - `watch`: live change notification needs a host event stream the Blood side never
+///   receives (only the dark/light bool arrives, via `SWITCHBLADE_MENU_APPEARANCE_CHANGED`).
+///
+/// The row-level `bind` methods of the Rust side (`SwitchRow::bind`, `ComboRow::bind`, …)
+/// cannot exist yet either — rows are plain `pub fn`s over `ui.slab.View<Msg>` and
+/// `rows.blood` does not exist yet. This file instead provides the data-level half:
+/// `bind_bool` / `bind_string` / `bind_number` return the `visible` / `enabled` / current
+/// value a row constructor needs, and `apply_bool` / `apply_string` / `apply_number` are the
+/// handler bodies (`on_toggle` / `on_select` / `on_change`) that store the new value and
+/// report failure so the caller can toast "Couldn't save this setting", as the Rust side does.
+///
+/// A memory backend needs no bridge at all — it is pure Blood over `std.Map` — and could be
+/// implemented genuinely later for tests and screenshots (the Rust `Settings::memory()` use).
+/// It is deliberately NOT implemented here: this file is the stub the task asked for, and a
+/// half-real backend would blur the line between "no schemas installed" and "in-memory".
+namespace blood_adwaita
+
+/// The exact primitive this file waits on. Every function below is unimplemented for want of it.
+pub const MISSING_PRIMITIVE: str = "no GSettings/dconf/portal bridge is exposed to Blood: no FFI settings service in the ui package, no portal Settings.Read binding, no engine-socket settings query, and no write path (the Settings portal has no write method)"
+
+/// Names one setting. Mirrors `adw::gsettings::Key`. Not `Copy`: text never copies in Blood,
+/// so a `Key` is moved or `.clone()`d — non-linear types implement `Clone` automatically.
+/// Callers pass it to the `Settings.*` functions, whose parameters are read borrows, so one
+/// `Key` binding survives any number of calls.
+pub struct Key {
+    /// The schema id.
+    pub schema: str
+    /// Where a relocatable schema is stored. `.None` for a schema with a fixed path.
+    pub path: Option<str>
+    /// The key.
+    pub name: str
+}
+
+/// A key of a schema with a fixed path.
+pub fn Key.new(schema: str, name: str) -> Key {
+    Key { schema: schema.clone(), path: .None, name: name.clone() }
+}
+
+/// A key of a relocatable schema stored at `path`.
+pub fn Key.at(schema: str, path: str, name: str) -> Key {
+    Key { schema: schema.clone(), path: .Some(path.clone()), name: name.clone() }
+}
+
+/// Which store a `Settings` reads. The stub keeps only the choice; neither store exists yet.
+@derive(Copy)
+pub enum Backend {
+    System
+    Memory
+}
+
+/// Reads and writes GSettings. Mirrors `adw::gsettings::Settings`.
+///
+/// UNIMPLEMENTED: the whole struct is the API shape only. There is no backend behind it —
+/// see the module header for the missing bridge.
+@derive(Copy)
+pub struct Settings {
+    pub backend: Backend
+}
+
+/// The user's settings.
+pub fn Settings.system() -> Settings {
+    Settings { backend: .System }
+}
+
+/// Settings that start at their defaults and are never saved, for tests and screenshots.
+///
+/// UNIMPLEMENTED: a genuine memory backend is pure Blood over `std.Map` and needs no
+/// bridge, but it is not implemented here — this file is the stub, and a half-real backend
+/// would blur "no schemas installed" with "in-memory". See the module header.
+pub fn Settings.memory() -> Settings {
+    Settings { backend: .Memory }
+}
+
+/// Also finds schemas in `dirs`, which hold a `gschemas.compiled`. The system's win.
+///
+/// UNIMPLEMENTED: the dirs are ignored — there is no schema source to search.
+pub fn Settings.with_schema_dirs(s: Settings, dirs: [str]) -> Settings {
+    let _ = dirs.len
+    s
+}
+
+/// Whether the key is installed.
+///
+/// UNIMPLEMENTED: always false — no schema source exists to ask. (Matches the Rust
+/// behaviour for a missing schema, so a bound row hides.)
+pub fn Settings.has(s: Settings, key: Key) -> bool {
+    let _ = s
+    let _ = key
+    false
+}
+
+/// The keys of a schema with a fixed path, sorted. Empty when it isn't installed.
+///
+/// UNIMPLEMENTED: always empty — no schema source exists to list.
+pub fn Settings.keys(s: Settings, schema: str) -> Vec<Key> {
+    let _ = s
+    let _ = schema
+    []
+}
+
+/// Whether the user may change the key.
+///
+/// UNIMPLEMENTED: always false — no schema source, and no lock information, exists.
+pub fn Settings.is_writable(s: Settings, key: Key) -> bool {
+    let _ = s
+    let _ = key
+    false
+}
+
+/// The GVariant type of the key, e.g. `as`; empty when it is missing.
+///
+/// UNIMPLEMENTED: always empty — no schema source exists to ask, and Blood has no
+/// GVariant type.
+pub fn Settings.kind(s: Settings, key: Key) -> str {
+    let _ = s
+    let _ = key
+    ""
+}
+
+/// A key of any number type; 0 when it is missing.
+///
+/// UNIMPLEMENTED: always 0.0 — no settings read path is exposed to Blood.
+pub fn Settings.number(s: Settings, key: Key) -> f64 {
+    let _ = s
+    let _ = key
+    0.0
+}
+
+/// A boolean key; false when it is missing.
+///
+/// UNIMPLEMENTED: always false — no settings read path is exposed to Blood.
+pub fn Settings.bool(s: Settings, key: Key) -> bool {
+    let _ = s
+    let _ = key
+    false
+}
+
+/// A string or enum key; empty when it is missing.
+///
+/// UNIMPLEMENTED: always empty — no settings read path is exposed to Blood.
+pub fn Settings.string(s: Settings, key: Key) -> str {
+    let _ = s
+    let _ = key
+    ""
+}
+
+/// A list of strings; empty when it is missing.
+///
+/// UNIMPLEMENTED: always empty — no settings read path is exposed to Blood.
+pub fn Settings.strings(s: Settings, key: Key) -> Vec<str> {
+    let _ = s
+    let _ = key
+    []
+}
+
+/// Pairs of strings; empty when it is missing.
+///
+/// UNIMPLEMENTED: always empty — no settings read path is exposed to Blood.
+pub fn Settings.map(s: Settings, key: Key) -> std.Map<str, str> {
+    let _ = s
+    let _ = key
+    std.Map.new<str, str>()
+}
+
+/// A list of pairs of strings, in order; empty when it is missing.
+///
+/// UNIMPLEMENTED: always empty — no settings read path is exposed to Blood.
+pub fn Settings.pairs(s: Settings, key: Key) -> Vec<(str, str)> {
+    let _ = s
+    let _ = key
+    []
+}
+
+/// The smallest and largest number the schema allows, if it says.
+///
+/// UNIMPLEMENTED: always `.None` — no schema source exists to ask for the range.
+pub fn Settings.range(s: Settings, key: Key) -> Option<(f64, f64)> {
+    let _ = s
+    let _ = key
+    .None
+}
+
+/// The values the schema allows, for an enum or a string with choices.
+///
+/// UNIMPLEMENTED: always empty — no schema source exists to ask for the choices.
+pub fn Settings.choices(s: Settings, key: Key) -> Vec<str> {
+    let _ = s
+    let _ = key
+    []
+}
+
+/// The one-line summary in the schema.
+///
+/// UNIMPLEMENTED: always `.None` — no schema source exists to ask.
+pub fn Settings.summary(s: Settings, key: Key) -> Option<str> {
+    let _ = s
+    let _ = key
+    .None
+}
+
+/// Whether the user has set the key.
+///
+/// UNIMPLEMENTED: always false — no settings read path is exposed to Blood.
+pub fn Settings.is_set(s: Settings, key: Key) -> bool {
+    let _ = s
+    let _ = key
+    false
+}
+
+/// Stores a boolean. False when the key is missing, locked, or can't hold it.
+///
+/// UNIMPLEMENTED: always false — there is no write path at all. The Settings portal has
+/// no write method; writes need `gsettings set` / `dconf write` from the host or a GIO
+/// link in the host, neither of which exists.
+pub fn Settings.set_bool(s: Settings, key: Key, value: bool) -> bool {
+    let _ = s
+    let _ = key
+    let _ = value
+    false
+}
+
+/// Stores a string, or the nick of an enum.
+///
+/// UNIMPLEMENTED: always false — no write path exists (see `set_bool`).
+pub fn Settings.set_string(s: Settings, key: Key, value: str) -> bool {
+    let _ = s
+    let _ = key
+    let _ = value
+    false
+}
+
+/// Stores a list of strings.
+///
+/// UNIMPLEMENTED: always false — no write path exists (see `set_bool`).
+pub fn Settings.set_strings(s: Settings, key: Key, value: Vec<str>) -> bool {
+    let _ = s
+    let _ = key
+    let _ = value
+    false
+}
+
+/// Stores pairs of strings.
+///
+/// UNIMPLEMENTED: always false — no write path exists (see `set_bool`).
+pub fn Settings.set_map(s: Settings, key: Key, value: std.Map<str, str>) -> bool {
+    let _ = s
+    let _ = key
+    let _ = value
+    false
+}
+
+/// Stores a list of pairs of strings, in order.
+///
+/// UNIMPLEMENTED: always false — no write path exists (see `set_bool`).
+pub fn Settings.set_pairs(s: Settings, key: Key, value: Vec<(str, str)>) -> bool {
+    let _ = s
+    let _ = key
+    let _ = value
+    false
+}
+
+/// Stores a number as the key's own type.
+///
+/// UNIMPLEMENTED: always false — no write path exists (see `set_bool`), and the key's own
+/// number type is unknowable without a schema source.
+pub fn Settings.set_number(s: Settings, key: Key, value: f64) -> bool {
+    let _ = s
+    let _ = key
+    let _ = value
+    false
+}
+
+/// Goes back to the default.
+///
+/// UNIMPLEMENTED: no-op — no write path exists (see `set_bool`).
+pub fn Settings.reset(s: Settings, key: Key) {
+    let _ = s
+    let _ = key
+}
+
+/// Lets GSettings update what it has cached. Call it from `App::poll` on the Rust side.
+///
+/// UNIMPLEMENTED: no-op — there is no GLib main context on the Blood side to pump.
+pub fn Settings.pump(s: Settings) {
+    let _ = s
+}
+
+/// Waits until everything set so far is saved. Call it from `App::closing` on the Rust side.
+///
+/// UNIMPLEMENTED: no-op — there is nothing set and no GSettings to sync.
+pub fn Settings.sync(s: Settings) {
+    let _ = s
+}
+
+/// What a row needs to show a boolean key: whether it is visible and enabled, and its value.
+/// The data-level half of the Rust `SwitchRow::bind` / `ExpanderRow::bind_enable` — the row
+/// constructor itself lives in `rows.blood`, which does not exist yet.
+@derive(Copy)
+pub struct BoundBool {
+    pub visible: bool
+    pub enabled: bool
+    pub active: bool
+}
+
+/// What a row needs to show a string or enum key: whether it is visible and enabled, and the
+/// selected value. The data-level half of the Rust `ComboRow::bind` / `ToggleGroup::bind`.
+/// Not `Copy`: `selected` is text, which never copies in Blood.
+pub struct BoundString {
+    pub visible: bool
+    pub enabled: bool
+    pub selected: str
+}
+
+/// What a row needs to show a number key: whether it is visible and enabled, and its value.
+/// The data-level half of the Rust `SpinRow::bind` / `SliderRow::bind`.
+@derive(Copy)
+pub struct BoundNumber {
+    pub visible: bool
+    pub enabled: bool
+    pub value: f64
+}
+
+/// Shows and changes a boolean key. The data-level half of `SwitchRow::bind`.
+///
+/// UNIMPLEMENTED: the stub reports the key missing, so the row hides — the Rust behaviour
+/// for a schema that isn't installed.
+pub fn bind_bool(s: Settings, key: Key) -> BoundBool {
+    BoundBool { visible: Settings.has(s, key), enabled: Settings.is_writable(s, key), active: Settings.bool(s, key) }
+}
+
+/// Like `bind_bool`, for a key that means the opposite of the title.
+/// The data-level half of `SwitchRow::bind_inverted`.
+///
+/// UNIMPLEMENTED: same as `bind_bool` — no settings read path is exposed to Blood.
+pub fn bind_bool_inverted(s: Settings, key: Key) -> BoundBool {
+    BoundBool { visible: Settings.has(s, key), enabled: Settings.is_writable(s, key), active: !Settings.bool(s, key) }
+}
+
+/// Adds a switch that shows and changes a boolean key.
+/// The data-level half of `ExpanderRow::bind_enable`.
+///
+/// UNIMPLEMENTED: same as `bind_bool` — no settings read path is exposed to Blood.
+pub fn bind_enable(s: Settings, key: Key) -> BoundBool {
+    BoundBool { visible: Settings.has(s, key), enabled: Settings.is_writable(s, key), active: Settings.bool(s, key) }
+}
+
+/// Shows and changes a string or enum key. The choices' ids are its values.
+/// The data-level half of `ComboRow::bind` / `ToggleGroup::bind`.
+///
+/// UNIMPLEMENTED: the stub reports the key missing, so the row hides; the selected value is
+/// empty because no settings read path is exposed to Blood.
+pub fn bind_string(s: Settings, key: Key) -> BoundString {
+    BoundString { visible: Settings.has(s, key), enabled: Settings.is_writable(s, key), selected: Settings.string(s, key) }
+}
+
+/// Shows and changes a number key. The choices' ids are its values.
+/// The data-level half of `ComboRow::bind_number`.
+///
+/// UNIMPLEMENTED: same as `bind_string` — no settings read path is exposed to Blood, and
+/// there is no schema source to give the number its type.
+pub fn bind_number_string(s: Settings, key: Key) -> BoundString {
+    BoundString { visible: Settings.has(s, key), enabled: Settings.is_writable(s, key), selected: "" }
+}
+
+/// Shows and changes a number key of any type.
+/// The data-level half of `SpinRow::bind` / `SliderRow::bind`.
+///
+/// UNIMPLEMENTED: the stub reports the key missing, so the row hides; the value is 0.0
+/// because no settings read path is exposed to Blood.
+pub fn bind_number(s: Settings, key: Key) -> BoundNumber {
+    BoundNumber { visible: Settings.has(s, key), enabled: Settings.is_writable(s, key), value: Settings.number(s, key) }
+}
+
+/// Stores a boolean from a toggle handler. False when the key is missing, locked, or can't
+/// hold it — the caller toasts "Couldn't save this setting", as the Rust side does.
+///
+/// UNIMPLEMENTED: always false — no write path exists (see `Settings.set_bool`).
+pub fn apply_bool(s: Settings, key: Key, value: bool) -> bool {
+    Settings.set_bool(s, key, value)
+}
+
+/// Stores a string from a select/apply handler.
+///
+/// UNIMPLEMENTED: always false — no write path exists (see `Settings.set_bool`).
+pub fn apply_string(s: Settings, key: Key, value: str) -> bool {
+    Settings.set_string(s, key, value)
+}
+
+/// Stores a number from a change handler.
+///
+/// UNIMPLEMENTED: always false — no write path exists (see `Settings.set_bool`).
+pub fn apply_number(s: Settings, key: Key, value: f64) -> bool {
+    Settings.set_number(s, key, value)
+}
+
+test "the stub behaves like a system with no schemas installed" {
+    let sys = Settings.system()
+    let key = Key.new("org.gnome.desktop.peripherals.touchpad", "tap-to-click")
+    assert !Settings.has(sys, key)
+    assert !Settings.is_writable(sys, key)
+    assert !Settings.is_set(sys, key)
+    assert !Settings.bool(sys, key)
+    assert Settings.string(sys, key) == ""
+    assert Settings.strings(sys, key).len() == 0u64
+    assert Settings.number(sys, key) == 0.0
+    assert Settings.kind(sys, key) == ""
+    assert Settings.keys(sys, "org.gnome.desktop.peripherals.touchpad").len() == 0u64
+    assert Settings.choices(sys, key).len() == 0u64
+    assert !Settings.set_bool(sys, key, true)
+    assert !Settings.set_string(sys, key, "on")
+    assert !Settings.set_number(sys, key, 1.0)
+    assert !apply_bool(sys, key, true)
+    let bound = bind_bool(sys, key)
+    assert !bound.visible && !bound.enabled && !bound.active
+    let bound_str = bind_string(sys, key)
+    assert !bound_str.visible && bound_str.selected == ""
+    let bound_num = bind_number(sys, key)
+    assert !bound_num.visible && bound_num.value == 0.0
+    Settings.reset(sys, key)
+    Settings.pump(sys)
+    Settings.sync(sys)
+}
+
+test "keys name a schema and an optional relocatable path" {
+    let fixed = Key.new("org.gnome.desktop.interface", "color-scheme")
+    assert fixed.schema == "org.gnome.desktop.interface" && fixed.name == "color-scheme"
+    let Option.None = fixed.path else { assert false; return }
+    let moved = Key.at("org.gnome.desktop.peripherals.touchpad", "/org/gnome/desktop/peripherals/touchpad/", "tap-to-click")
+    let Option.Some { value: path } = moved.path else { assert false; return }
+    assert path == "/org/gnome/desktop/peripherals/touchpad/"
+    let mem = Settings.memory()
+    assert mem.backend is Backend.Memory
+    assert Settings.system().backend is Backend.System
+}

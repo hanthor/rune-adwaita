@@ -1,0 +1,15 @@
+/// `blood_adwaita`: the Adwaita widget set reimplemented in Blood, mirroring
+/// the Rust `adw` crate in `crates/rune-adwaita`. MIT, like the other libraries.
+/// Depends on Switchblade's `ui` frame engine and `ui_kit` controls.
+///
+/// In this repo the package lives at `blood/`; when vendored into the compass
+/// switchblade branch as `libs/blood_adwaita/`, change the `blood/` prefixes
+/// in the `include`/`exclude` globs below to `libs/blood_adwaita/`.
+Package {
+    name: "blood_adwaita"
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui_kit" }]
+    batches: [
+        Batch { name: "adwaita", include: ["blood/*.blood"], exclude: ["blood/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Leaf], include: ["blood/*_tests.blood"] }
+    ]
+}

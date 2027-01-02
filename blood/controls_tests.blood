@@ -1,0 +1,70 @@
+/// Headless tests for `controls.blood`: a toggle group press emits the
+/// chosen id, the newly selected option carries the SELECTED flag, and
+/// the plate sits under the selected option.
+namespace blood_adwaita.controls_tests
+
+enum Msg { Pick { id: str } }
+
+pub struct App {
+    pub picked: str = ""
+}
+
+pub fn pick(move id: str) -> Msg { Msg.Pick { id } }
+
+impl ui.slab.App<Msg> for App {
+    fn draw(s: App, mut v: ui.slab.View<Msg>) {
+        let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+        let props: blood_adwaita.ToggleGroupProps<Msg> = blood_adwaita.ToggleGroupProps {
+            title: "View",
+            choices: [blood_adwaita.Choice.new("list", "List"), blood_adwaita.Choice.new("grid", "Grid"), blood_adwaita.Choice.new("icon", "Icon")],
+            active: s.picked.clone(),
+            enabled: true,
+            flat: false,
+            homogeneous: false,
+            round: false,
+            on_select: pick,
+        }
+        blood_adwaita.toggle_group(mut v, "group", pal, props)
+    }
+    fn on(mut s: App, msg: Msg) -> ui.Cmd<Msg> {
+        match msg {
+            Msg.Pick { id } => { s.picked = id.clone() }
+        }
+        ui.Cmd.none<Msg>()
+    }
+}
+
+test "toggle group selection emits its message" {
+    let app = App { picked: "list" }
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    w.prefer(.Instant)
+    let _ = w.step(app, mut sh, text)
+    let second = ui.key("group").child("option-1").child("action")
+    let _ = w.input(mut app, .Activate { id: second })
+    assert app.picked == "grid"
+}
+
+test "the selected option carries SELECTED and the plate is under it" {
+    let app = App { picked: "grid" }
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    w.prefer(.Instant)
+    let _ = w.step(app, mut sh, text)
+    let second = ui.key("group").child("option-1").child("action")
+    let node = w.a11y.node(second)
+    assert node is .Some(_)
+    let .Some(sem) = node else { return }
+    assert (sem.flags & ui.slab.SELECTED) != 0
+    let first = ui.key("group").child("option-0").child("action")
+    let first_node = w.a11y.node(first)
+    assert first_node is .Some(_)
+    let .Some(first_sem) = first_node else { return }
+    assert (first_sem.flags & ui.slab.SELECTED) == 0
+    let plate = ui.key("group").child("option-1").child("plate")
+    assert w.slab.shown.find(plate) is .Some(_)
+    let other_plate = ui.key("group").child("option-0").child("plate")
+    assert w.slab.shown.find(other_plate) is .None
+}

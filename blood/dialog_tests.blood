@@ -1,0 +1,85 @@
+/// Headless tests for `dialog.blood`: alert responses emit their ids,
+/// a disabled response emits nothing, and Escape answers "close".
+namespace blood_adwaita.dialog_tests
+
+enum Msg { Response { id: str }, Closed, Link { url: str } }
+
+pub struct App {
+    pub response: str = ""
+    pub closed: bool = false
+    pub link: str = ""
+}
+
+pub fn respond(move id: str) -> Msg { Msg.Response { id } }
+pub fn close_msg() -> Msg { Msg.Closed }
+pub fn link_msg(move url: str) -> Msg { Msg.Link { url } }
+
+impl ui.slab.App<Msg> for App {
+    fn draw(s: App, mut v: ui.slab.View<Msg>) {
+        let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+        let props: blood_adwaita.AlertDialogProps<Msg> = blood_adwaita.AlertDialogProps {
+            title: "Delete file?",
+            body: "This cannot be undone.",
+            responses: [blood_adwaita.AlertResponse { id: "cancel", label: "Cancel", style: blood_adwaita.ResponseStyle.Default }, blood_adwaita.AlertResponse { id: "delete", label: "Delete", style: blood_adwaita.ResponseStyle.Destructive }],
+            disabled: ["cancel"],
+            on_response: respond,
+        }
+        blood_adwaita.alert_dialog(mut v, "alert", pal, props)
+    }
+    fn on(mut s: App, msg: Msg) -> ui.Cmd<Msg> {
+        match msg {
+            Msg.Response { id } => { s.response = id.clone() }
+            Msg.Closed => { s.closed = true }
+            Msg.Link { url } => { s.link = url.clone() }
+        }
+        ui.Cmd.none<Msg>()
+    }
+}
+
+test "alert responses emit theirs" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let delete = ui.key("alert").child("wrap").child("panel").child("responses").child("response-delete")
+    assert w.a11y.node(delete) is .Some(_)
+    let _ = w.input(mut app, .Activate { id: delete })
+    assert app.response == "delete"
+}
+
+test "a disabled response emits nothing" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let cancel = ui.key("alert").child("wrap").child("panel").child("responses").child("response-cancel")
+    let node = w.a11y.node(cancel)
+    assert node is .Some(_)
+    let .Some(sem) = node else { return }
+    assert sem.role == ui.slab.Role.Label
+    let _ = w.input(mut app, .Activate { id: cancel })
+    assert app.response == ""
+}
+
+test "escape answers close" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let _ = w.input(mut app, .Key { key: .Escape })
+    assert app.response == "close"
+}
+
+test "the backdrop answers close" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let backdrop = ui.key("alert").child("backdrop")
+    let _ = w.input(mut app, .Activate { id: backdrop })
+    assert app.response == "close"
+}

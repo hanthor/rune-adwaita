@@ -1,0 +1,410 @@
+/// Windows, header bars and sidebars, ported from
+/// `crates/rune-adwaita/src/window.rs`.
+///
+/// The window is one row: a sidebar pane on the left (when there is one)
+/// and the content on the right. On a narrow window (`vw < 550`) only one
+/// pane shows at a time, and which one is caller state — `show_sidebar`
+/// — not something this component decides. Dialogs and alerts are drawn
+/// after the panes, so they stack above them.
+///
+/// Gaps, in the Rust order:
+///
+/// - Minimise and maximise buttons are not rendered: there is no host
+///   effect a component can call for them. The app adds them through the
+///   header bar's start/end slots if it has one.
+/// - The title is not dimmed when the window loses focus: components see
+///   no focus state.
+/// - The sidebar search field has no clear button: clearing is the
+///   caller's text-field edit, and the field's own change message is how
+///   the app learns about it.
+/// - Hover and press tints on sidebar rows are not rendered: the engine
+///   varies only tone-derived fills, and these fills are explicit
+///   colours. Rows use their rest fills.
+/// - The toast (a pill at the bottom of the window) is not in this file;
+///   it belongs to the app layer that owns the window chrome.
+namespace blood_adwaita
+
+/// A flat icon button: 34 x 34, no background, the icon centred, `label`
+/// as its accessible name. The label text is painted transparent and the
+/// icon is a decorative overlay, so the name stays correct for screen
+/// readers without a second visible label (`ui_kit.toggle`'s pattern).
+pub fn flat_icon_button<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, icon: str, label: str, on_press: fn() -> Msg) {
+    let outer = v.stack(key, .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 })
+    v.button_box("action", label, .Fill, .Fill, pal.body().font(), on_press())
+    v.style(ui.slab.Style {
+        radius: BUTTON_RADIUS
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, .Center)
+    v.decorative()
+    let icon_row = v.row("icon-row", .Fill, .Hug, 0.0)
+    v.spacer("lead", .Fill, .Hug)
+    v.icon("icon", icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .Symbol, pt_size: 16.0, tint: .Color { color: pal.fg() } })
+    v.spacer("trail", .Fill, .Hug)
+    v.end(move icon_row)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// A circular icon button: the 34 pt round button with the 24 pt tinted
+/// circle inside, as the window close button (`window_buttons` in
+/// window.rs).
+pub fn circular_icon_button<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, icon: str, label: str, on_press: fn() -> Msg) {
+    let outer = v.stack(key, .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 })
+    v.button_box("action", label, .Fill, .Fill, pal.body().font(), on_press())
+    v.style(ui.slab.Style {
+        radius: 17.0
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, .Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    let circle = v.aligned("circle", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, 0.0, .Center)
+    v.style(ui.slab.Style { radius: 12.0, fill_color: .Some(pal.tint(0.1)) })
+    let icon_row = v.row("icon-row", .Fill, .Hug, 0.0)
+    v.spacer("lead", .Fill, .Hug)
+    v.icon("icon", icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .Symbol, pt_size: 16.0, tint: .Color { color: pal.fg() } })
+    v.spacer("trail", .Fill, .Hug)
+    v.end(move icon_row)
+    v.end(move circle)
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// The centred title of a header bar: a title widget, or title + subtitle
+/// text (`window_title` in window.rs). The caller lays it in a full-width
+/// row with 48 pt side insets so side buttons never cover it.
+priv fn header_title<Msg>(mut v: ui.slab.View<Msg>, pal: AdwaitaPalette, title: str, subtitle: str, title_widget: Option<fn(mut ui.slab.View<Msg>)>) {
+    if title_widget is .Some(w) {
+        w(mut v)
+    } else if subtitle.len > 0 {
+        let titles = v.col("titles", .Fill, .Hug, 0.0)
+        v.text_box("title", title, .Fill, .Hug, pal.heading().font())
+        v.style(ui.slab.Style { text_align: .Some(.Center) })
+        v.text_box("subtitle", subtitle, .Fill, .Hug, pal.smaller().font())
+        v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()), text_align: .Some(.Center) })
+        v.end(move titles)
+    } else {
+        v.text_box("title", title, .Fill, .Hug, pal.heading().font())
+        v.style(ui.slab.Style { text_align: .Some(.Center) })
+    }
+}
+
+/// The props of a header bar. `back` is the back button (shown when set);
+/// `start` / `end` are the caller slots either side of the centred title.
+/// The close button shows when `show_close` and `on_close` are both set.
+pub struct HeaderBarProps<Msg> {
+    pub title: str = ""
+    pub subtitle: str = ""
+    pub title_widget: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub back: Option<fn() -> Msg> = .None
+    pub start: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub end: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub show_close: bool = true
+    pub on_close: Option<fn() -> Msg> = .None
+}
+
+/// Draws one header bar into `v`, keyed by `key`. 46 pt tall; the title
+/// sits in a layer behind the side buttons so it stays centred.
+pub fn header_bar<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, props: HeaderBarProps<Msg>) {
+    let HeaderBarProps { title, subtitle, title_widget, back, start, end, show_close, on_close } = props
+    let bar = v.stack(key, .Fill, .Fixed { pt: HEADER_HEIGHT })
+    let title_row = v.aligned("title", .Fill, .Fill, 0.0, .Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 48.0, top: 0.0, right: 48.0, bottom: 0.0 } })
+    header_title(mut v, pal, title, subtitle, title_widget)
+    v.end(move title_row)
+    let sides = v.row("sides", .Fill, .Fill, 6.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+    let left = v.aligned("left", .Hug, .Fill, 6.0, .Center)
+    if back is .Some(b) {
+        flat_icon_button(mut v, "back", pal, "go-previous-symbolic", "Back", b)
+    }
+    if start is .Some(s) {
+        s(mut v)
+    }
+    v.end(move left)
+    v.spacer("middle", .Fill, .Fill)
+    let right = v.aligned("right", .Hug, .Fill, 6.0, .Center)
+    if end is .Some(e) {
+        e(mut v)
+    }
+    if show_close && on_close is .Some(c) {
+        circular_icon_button(mut v, "window-close", pal, "window-close-symbolic", "Close", c)
+    }
+    v.end(move right)
+    v.end(move sides)
+    v.end(move bar)
+}
+
+/// One row of a sidebar (`SidebarItem` in window.rs). `subtitle` and
+/// `icon` empty mean none; `level` is the tree depth (1 is inside a
+/// level 0 item).
+pub struct SidebarItem {
+    pub id: str = ""
+    pub title: str = ""
+    pub subtitle: str = ""
+    pub icon: str = ""
+    pub level: u64 = 0
+}
+
+/// One section of a sidebar: items set apart from the ones before by a line.
+pub struct SidebarSection {
+    pub items: [SidebarItem] = []
+}
+
+/// The search field of a searchable sidebar. The caller owns the
+/// `ui.TextField` and flips `search` between `Some` and `None` to show
+/// and hide the field; `on_toggle` is the header search button's message.
+/// Needs `Msg: std.Clone` (the field's change message).
+pub struct SidebarSearch<Msg> {
+    pub field: ui.TextField
+    pub on_change: fn(move ui.FieldChange) -> Msg
+    pub on_toggle: fn() -> Msg
+}
+
+/// The props of a sidebar. `row_height` defaults to 42 pt. `on_select`
+/// receives the id of the row pressed. `empty_text` is the status title
+/// shown when there are no items at all.
+pub struct SidebarProps<Msg> {
+    pub title: str = ""
+    pub sections: [SidebarSection] = []
+    pub selected: str = ""
+    pub search: Option<SidebarSearch<Msg>> = .None
+    pub row_height: f32 = 42.0
+    pub on_select: fn(move str) -> Msg
+    pub header_start: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub header_end: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub empty_text: str = "No Results Found"
+}
+
+/// Draws one sidebar into `v`, keyed by `key`. Needs `Msg: std.Clone`
+/// for the search field; callers without search can still pass any `Msg`.
+pub fn sidebar<Msg: std.Clone>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, props: SidebarProps<Msg>) {
+    let SidebarProps { title, sections, selected, search, row_height, on_select, header_start, header_end, empty_text } = props
+    let side = v.col(key, .Fill, .Fill, 0.0)
+    let bar = v.stack("header", .Fill, .Fixed { pt: HEADER_HEIGHT })
+    let title_row = v.aligned("title", .Fill, .Fill, 0.0, .Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 48.0, top: 0.0, right: 48.0, bottom: 0.0 } })
+    header_title(mut v, pal, title, "", .None)
+    v.end(move title_row)
+    let sides = v.row("sides", .Fill, .Fill, 6.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+    let left = v.aligned("left", .Hug, .Fill, 6.0, .Center)
+    if search.clone() is .Some(s) {
+        flat_icon_button(mut v, "search-toggle", pal, "edit-find-symbolic", "Search", s.on_toggle)
+    }
+    if header_start is .Some(h) {
+        h(mut v)
+    }
+    v.end(move left)
+    v.spacer("middle", .Fill, .Fill)
+    let right = v.aligned("right", .Hug, .Fill, 6.0, .Center)
+    if header_end is .Some(h) {
+        h(mut v)
+    }
+    v.end(move right)
+    v.end(move sides)
+    v.end(move bar)
+    if search is .Some(s) {
+        let SidebarSearch { field, on_change, on_toggle } = s
+        let _ = on_toggle
+        let field_row = v.col("search", .Fill, .Hug, 0.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 6.0 } })
+        let field_bar = v.row("search-bar", .Fill, .Hug, 6.0)
+        v.style(ui.slab.Style {
+            pad: ui.slab.Insets { left: 9.0, top: 0.0, right: 9.0, bottom: 0.0 }
+            radius: BUTTON_RADIUS
+            fill_color: .Some(pal.tint(0.1))
+        })
+        v.icon("search-icon", "edit-find-symbolic", ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .Symbol, pt_size: 16.0, tint: .Color { color: pal.dimmed() } })
+        ui_kit.field(mut v, "query", "Search settings", field, on_change)
+        v.end(move field_bar)
+        v.end(move field_row)
+    }
+    let has_items = false
+    for section in sections {
+        if section.items.len > 0 {
+            has_items = true
+        }
+    }
+    if has_items {
+        let scroll = v.scroll("scroll", .Fill, .Fill, 0.0)
+        let items = v.col("items", .Fill, .Hug, 2.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 6.0 } })
+        let section_count = sections.len
+        let first_done = false
+        for si in 0..section_count {
+            let section = sections[si]
+            if section.items.len > 0 {
+                if first_done {
+                    v.spacer("sep-top-$si", .Fill, .Fixed { pt: 6.0 })
+                    let sep = v.col_ix(si, .Fill, .Fixed { pt: 1.0 }, 0.0)
+                    v.style(ui.slab.Style { fill_color: .Some(pal.border()) })
+                    v.end(move sep)
+                    v.spacer("sep-bottom-$si", .Fill, .Fixed { pt: 6.0 })
+                }
+                for item in section.items {
+                    sidebar_item_row(mut v, "nav-${item.id}", pal, item.clone(), selected, row_height, on_select)
+                }
+                first_done = true
+            }
+        }
+        v.end(move items)
+        v.end(move scroll)
+    } else {
+        let empty_props: StatusPageProps<Msg> = StatusPageProps { icon: "edit-find-symbolic", title: empty_text.clone(), description: "Try a different search", compact: true }
+        status_page(mut v, "empty", pal, 280.0, empty_props)
+    }
+    v.end(move side)
+}
+
+/// One sidebar row: the hit target is a `button_box` carrying the title
+/// as its accessible name; the icon and subtitle are paint-only overlays.
+/// `selected` rows fill with `tint(0.1)`; `level` indents 16 pt a level,
+/// capped at 6.
+priv fn sidebar_item_row<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, item: SidebarItem, selected: str, row_height: f32, on_select: fn(move str) -> Msg) {
+    let SidebarItem { id, title, subtitle, icon, level } = item
+    let is_selected = id == selected
+    let has_subtitle = subtitle.len > 0
+    let has_icon = icon.len > 0
+    let line = pal.body().line_px
+    let h = if has_subtitle { std.num.max(row_height, 24.0 + line * 2.0) } else { row_height }
+    let indent = 14.0 + 16.0 * std.num.min(level, 6u64).to_f32()
+    let icon_room = if has_icon { 28.0 } else { 0.0 }
+    let top = if has_subtitle { 12.0 } else { (h - line) / 2.0 }
+    let row = v.stack(key, .Fill, .Fixed { pt: h })
+    let msg = on_select(move id.clone())
+    v.button_box("action", title, .Fill, .Fill, pal.body().font(), move msg)
+    v.style(ui.slab.Style {
+        pad: ui.slab.Insets { left: indent + icon_room, top: top, right: 14.0, bottom: top }
+        radius: MENU_RADIUS
+        fill_color: .Some(if is_selected { pal.tint(0.1) } else { ui.Color.clear() })
+        ink_color: .Some(pal.fg())
+    })
+    if is_selected {
+        v.describe(ui.slab.SELECTABLE | ui.slab.SELECTED, "")
+    } else {
+        v.describe(ui.slab.SELECTABLE, "")
+    }
+    if has_icon || has_subtitle {
+        let overlay = v.col("overlay", .Fill, .Fill, 0.0)
+        v.decorative()
+        if has_icon {
+            let icon_top = if has_subtitle { 13.0 } else { (h - 16.0) / 2.0 }
+            v.spacer("icon-top", .Fill, .Fixed { pt: icon_top })
+            let icon_row = v.row("icon-row", .Fill, .Hug, 0.0)
+            v.spacer("lead", .Fixed { pt: indent }, .Hug)
+            v.icon("icon", icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .Symbol, pt_size: 16.0, tint: .Color { color: pal.fg() } })
+            v.spacer("trail", .Fill, .Hug)
+            v.end(move icon_row)
+            if has_subtitle {
+                v.spacer("icon-sub-gap", .Fill, .Fixed { pt: 1.0 })
+            }
+        } else {
+            v.spacer("sub-top", .Fill, .Fixed { pt: 12.0 + line })
+        }
+        if has_subtitle {
+            let sub_row = v.row("sub-row", .Fill, .Hug, 0.0)
+            v.spacer("lead", .Fixed { pt: indent + icon_room }, .Hug)
+            v.text_box("subtitle", subtitle, .Fill, .Hug, pal.smaller().font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()) })
+            v.end(move sub_row)
+        }
+        v.end(move overlay)
+    }
+    v.end(move row)
+}
+
+/// The props of a window. `sidebar` is the sidebar (when there is one);
+/// `show_sidebar` is the narrow-window switch — true shows the sidebar,
+/// false shows the content. `page` is the preferences page (when there
+/// is one); `custom` draws one arbitrary widget instead of the page.
+/// `dialog` / `alert` are the modal callbacks, drawn last so they stack
+/// above the panes. `on_close` is the header close button's message.
+pub struct WindowProps<Msg> {
+    pub sidebar: Option<SidebarProps<Msg>> = .None
+    pub show_sidebar: bool = true
+    pub show_header: bool = true
+    pub page_title: str = ""
+    pub page_subtitle: str = ""
+    pub page_title_widget: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub page_header_start: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub page_header_end: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub page_back: Option<fn() -> Msg> = .None
+    pub narrow_back: Option<fn() -> Msg> = .None
+    pub on_close: Option<fn() -> Msg> = .None
+    pub page: Option<PreferencesPageProps<Msg>> = .None
+    pub custom: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub dialog: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub alert: Option<fn(mut ui.slab.View<Msg>)> = .None
+}
+
+/// Draws one window into `v`, keyed by `key`. Needs `Msg: std.Clone` for
+/// the sidebar search field.
+pub fn window<Msg: std.Clone>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, props: WindowProps<Msg>) {
+    let WindowProps { sidebar, show_sidebar, show_header, page_title, page_subtitle, page_title_widget, page_header_start, page_header_end, page_back, narrow_back, on_close, page, custom, dialog, alert } = props
+    let vw = v.width()
+    let has_sidebar = sidebar is .Some(_)
+    let narrow = has_sidebar && vw < COLLAPSE_WIDTH
+    let sidebar_w = if has_sidebar && !narrow { std.num.clamp(vw * 0.25, 180.0, 280.0) } else { 0.0 }
+    let show_sidebar_pane = has_sidebar && (!narrow || show_sidebar)
+    let show_content = !narrow || !show_sidebar
+    let root = v.row(key, .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style { fill_color: .Some(pal.window_bg()) })
+    if show_sidebar_pane {
+        let pane_w = if narrow { vw } else { sidebar_w }
+        let pane = v.col("sidebar-pane", .Fixed { pt: pane_w }, .Fill, 0.0)
+        if !narrow {
+            v.style(ui.slab.Style { fill_color: .Some(pal.sidebar_bg()) })
+        }
+        if sidebar is .Some(sb) {
+            blood_adwaita.sidebar(mut v, "sidebar", pal, sb)
+        }
+        v.end(move pane)
+        if !narrow {
+            let sep = v.col("sidebar-sep", .Fixed { pt: 1.0 }, .Fill, 0.0)
+            v.style(ui.slab.Style { fill_color: .Some(pal.sidebar_border()) })
+            v.end(move sep)
+        }
+    }
+    if show_content {
+        let content_w = vw - sidebar_w
+        let content = v.col("content", .Fill, .Fill, 0.0)
+        if show_header {
+            let back = if narrow {
+                if narrow_back is .Some(_) { narrow_back } else { page_back }
+            } else {
+                page_back
+            }
+            let header_props: HeaderBarProps<Msg> = HeaderBarProps {
+                title: page_title.clone(),
+                subtitle: page_subtitle.clone(),
+                title_widget: page_title_widget,
+                back,
+                start: page_header_start,
+                end: page_header_end,
+                show_close: true,
+                on_close,
+            }
+            header_bar(mut v, "header", pal, header_props)
+        }
+        if custom is .Some(c) {
+            c(mut v)
+        } else {
+            if page is .Some(p) {
+                preferences_page(mut v, "page", pal, content_w, p)
+            }
+        }
+        v.end(move content)
+    }
+    v.end(move root)
+    if dialog is .Some(d) {
+        d(mut v)
+    }
+    if alert is .Some(a) {
+        a(mut v)
+    }
+}

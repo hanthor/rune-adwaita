@@ -1,0 +1,243 @@
+/// Headless tests for `blood_adwaita.style`: every token against
+/// `crates/rune-adwaita/src/style.rs`, plus one FakeShell frame proving
+/// the `Style` pieces reach the engine. Pure value tests run with no
+/// window; the last test steps `ui.slab.FakeShell` like
+/// `libs/ui_kit/toggle_tests.blood` does.
+namespace blood_adwaita.style_tests
+
+const ACCENT_RGB: [u32; 9] = [0x3584e4, 0x2190a4, 0x3a944a, 0xc88800, 0xed5b00, 0xe62d42, 0xd56199, 0x9141ac, 0x6f8396]
+const ACCENT_NICK: [str; 9] = ["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate"]
+const ACCENT_NAME: [str; 9] = ["Blue", "Teal", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Slate"]
+/// `standalone` of each accent on light, from the CSS `oklab()` reading
+/// of the formula in style.rs (see the header of `style.blood`).
+const STANDALONE_LIGHT: [u32; 9] = [0x0461be, 0x007081, 0x15772e, 0x855900, 0xa53d00, 0xbb002a, 0xa2326c, 0x8939a4, 0x526678]
+/// `standalone` of each accent on dark.
+const STANDALONE_DARK: [u32; 9] = [0xadd1ff, 0x7bdff4, 0x8de698, 0xffc164, 0xffbca1, 0xffb9b6, 0xffb4d4, 0xebb7ff, 0xbbd1e5]
+
+priv fn approx(a: f32, b: f32) -> bool {
+    let d = if a > b { a - b } else { b - a }
+    d < 0.001
+}
+
+test "every accent maps to its Adwaita hex and round-trips through its nick" {
+    for i: u64 in 0..9 {
+        let a = blood_adwaita.ACCENT_ALL[i]
+        assert a.color() == ui.Color.from_rgb(ACCENT_RGB[i], 1.0)
+        assert a.nick() == ACCENT_NICK[i]
+        assert a.name() == ACCENT_NAME[i]
+        let Option.Some { value: back } = blood_adwaita.Accent.from_nick(a.nick()) else { assert false; return }
+        assert back == a
+    }
+    assert blood_adwaita.Accent.from_nick("beige") is Option.None
+    assert blood_adwaita.Accent.from_nick("") is Option.None
+}
+
+test "resolved surfaces in dark mode match style.rs" {
+    let p = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    assert p.window_bg() == ui.Color.from_rgb(0x222226, 1.0)
+    assert p.view_bg() == ui.Color.from_rgb(0x1d1d20, 1.0)
+    assert p.fg() == blood_adwaita.white()
+    assert p.sidebar_bg() == ui.Color.from_rgb(0x2e2e32, 1.0)
+    assert approx(p.sidebar_border().a, 0.36)
+    assert approx(p.card_bg().a, 0.08) && p.card_bg().r == 1.0
+    assert approx(p.card_shade().a, 0.36)
+    assert p.dialog_bg() == ui.Color.from_rgb(0x36363a, 1.0)
+    assert p.popover_bg() == ui.Color.from_rgb(0x36363a, 1.0)
+    assert p.accent_bg() == ui.Color.from_rgb(0x3584e4, 1.0)
+    assert p.accent_fg() == blood_adwaita.white()
+    assert p.active_toggle_bg() == blood_adwaita.with_alpha(blood_adwaita.white(), 0.2)
+    assert p.toast_bg() == ui.Color.from_rgb(0x505053, 1.0)
+    assert approx(p.scrim().a, 0.5)
+}
+
+test "resolved surfaces in light mode match style.rs" {
+    let p = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Light, accent: blood_adwaita.Accent.Blue }
+    assert p.window_bg() == ui.Color.from_rgb(0xfafafb, 1.0)
+    assert p.view_bg() == ui.Color.from_rgb(0xffffff, 1.0)
+    assert approx(p.fg().a, 0.8)
+    assert p.sidebar_bg() == ui.Color.from_rgb(0xebebed, 1.0)
+    assert approx(p.sidebar_border().a, 0.07)
+    assert p.card_bg() == blood_adwaita.white()
+    assert approx(p.card_shade().a, 0.07)
+    assert p.dialog_bg() == ui.Color.from_rgb(0xfafafb, 1.0)
+    assert p.popover_bg() == ui.Color.from_rgb(0xffffff, 1.0)
+    assert p.accent_bg() == ui.Color.from_rgb(0x3584e4, 1.0)
+    assert p.active_toggle_bg() == blood_adwaita.white()
+    assert p.toast_bg() == ui.Color.from_rgb(0x505053, 1.0)
+    assert approx(p.scrim().a, 0.14)
+}
+
+test "tint, dimmed, border, separator, focus and trough follow the mode and contrast" {
+    let dark = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    assert approx(dark.tint(0.5).a, 0.5)
+    assert approx(dark.dimmed().a, 0.55)
+    assert approx(dark.border().a, 0.15)
+    assert dark.separator() == dark.card_shade()
+    assert approx(dark.focus().a, 0.5) && dark.focus().r == dark.accent().r
+    assert approx(dark.trough().a, 0.15)
+    let light = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Light, accent: blood_adwaita.Accent.Blue }
+    assert approx(light.tint(0.5).a, 0.4)
+    assert approx(light.dimmed().a, 0.44)
+    assert approx(light.border().a, 0.12)
+    assert light.separator() == light.card_shade()
+    assert approx(light.focus().a, 0.5)
+    assert approx(light.trough().a, 0.12)
+    let hc = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue, high_contrast: true }
+    assert approx(hc.dimmed().a, 0.9)
+    assert approx(hc.border().a, 0.5)
+    assert hc.separator() == hc.border()
+    assert approx(hc.focus().a, 0.8)
+    assert approx(hc.trough().a, 0.3)
+}
+
+test "banner_bg blends toward grey exactly as the Rust test pins it" {
+    let light = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Light, accent: blood_adwaita.Accent.Blue }
+    assert light.banner_bg() == ui.Color.from_rgb(0xd5d5d7, 1.0)
+    let dark = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    assert dark.banner_bg() == ui.Color.from_rgb(0x3d3d42, 1.0)
+}
+
+test "standalone accent, destructive, warning and success colours in both modes" {
+    for i: u64 in 0..9 {
+        let a = blood_adwaita.ACCENT_ALL[i]
+        let light = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Light, accent: a }
+        let dark = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: a }
+        assert light.accent() == ui.Color.from_rgb(STANDALONE_LIGHT[i], 1.0)
+        assert dark.accent() == ui.Color.from_rgb(STANDALONE_DARK[i], 1.0)
+    }
+    let light = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Light, accent: blood_adwaita.Accent.Blue }
+    let dark = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    assert light.destructive() == ui.Color.from_rgb(0xbc0015, 1.0)
+    assert dark.destructive() == ui.Color.from_rgb(0xffb9b3, 1.0)
+    assert light.warning() == ui.Color.from_rgb(0x825b00, 1.0)
+    assert dark.warning() == ui.Color.from_rgb(0xffc252, 1.0)
+    assert light.success() == ui.Color.from_rgb(0x007748, 1.0)
+    assert dark.success() == ui.Color.from_rgb(0x78e9ab, 1.0)
+}
+
+test "type scale follows style.rs at text scale 1" {
+    let p = blood_adwaita.AdwaitaPalette {}
+    let body = p.body()
+    assert approx(body.size_px, 14.6666667) && approx(body.line_px, 18.0) && approx(body.weight, 400.0)
+    let para = p.paragraph()
+    assert approx(para.size_px, 14.6666667) && approx(para.line_px, 20.5333338)
+    let head = p.heading()
+    assert approx(head.size_px, 14.6666667) && approx(head.line_px, 18.0) && approx(head.weight, 700.0)
+    let small = p.smaller()
+    assert approx(small.size_px, 12.2222223) && approx(small.line_px, 15.0)
+    let t1 = p.title_1()
+    assert approx(t1.size_px, 26.5466671) && approx(t1.line_px, 32.0) && approx(t1.weight, 800.0)
+    let t2 = p.title_2()
+    assert approx(t2.size_px, 19.9466667) && approx(t2.line_px, 24.0) && approx(t2.weight, 800.0)
+    let t3 = p.title_3()
+    assert approx(t3.size_px, 19.9466667) && approx(t3.line_px, 24.0) && approx(t3.weight, 700.0)
+    let t4 = p.title_4()
+    assert approx(t4.size_px, 17.3066673) && approx(t4.line_px, 21.0) && approx(t4.weight, 700.0)
+    let cap = p.caption()
+    assert approx(cap.size_px, 12.0266666) && approx(cap.line_px, 17.0) && approx(cap.weight, 400.0)
+    let caph = p.caption_heading()
+    assert approx(caph.size_px, 12.0266666) && approx(caph.line_px, 15.0) && approx(caph.weight, 700.0)
+    let num = p.numeric()
+    assert approx(num.size_px, body.size_px) && approx(num.line_px, body.line_px) && num.tabular
+    let mono = p.monospace()
+    assert approx(mono.size_px, body.size_px) && mono.mono
+    assert p.label(blood_adwaita.LabelKind.Title1).size_px == t1.size_px
+    assert p.label(blood_adwaita.LabelKind.Caption).size_px == cap.size_px
+    assert p.label(blood_adwaita.LabelKind.Numeric).tabular
+    assert p.label(blood_adwaita.LabelKind.Monospace).mono
+    assert approx(ui.slab.Font.effective_pt(body.font()), 11.0)
+    assert approx(p.sp(10.0), 10.0)
+    let big = blood_adwaita.AdwaitaPalette { text_scale: 2.0 }
+    assert approx(big.body().size_px, 29.3333330) && approx(big.sp(10.0), 20.0)
+}
+
+test "metrics match style.rs and clamped eases to its maximum" {
+    assert blood_adwaita.BUTTON_RADIUS == 9.0
+    assert blood_adwaita.CARD_RADIUS == 12.0
+    assert blood_adwaita.MENU_RADIUS == 9.0
+    assert blood_adwaita.POPOVER_RADIUS == 15.0
+    assert blood_adwaita.ALERT_RADIUS == 18.0
+    assert blood_adwaita.HEADER_HEIGHT == 46.0
+    assert blood_adwaita.PAGE_CLAMP == 600.0
+    assert blood_adwaita.COLLAPSE_WIDTH == 550.0
+    assert blood_adwaita.FOCUS_RING_WIDTH == 2.0
+    assert blood_adwaita.FOCUS_RING_OFFSET == -2.0
+    assert blood_adwaita.clamped(360.0) == 360.0
+    assert blood_adwaita.clamped(2000.0) == 600.0
+    assert blood_adwaita.clamped(734.0) == 582.0
+}
+
+test "a palette resolves identically for the same inputs" {
+    let a = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Teal, high_contrast: true, text_scale: 1.25 }
+    let b = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Teal, high_contrast: true, text_scale: 1.25 }
+    assert a.window_bg() == b.window_bg()
+    assert a.view_bg() == b.view_bg()
+    assert a.fg() == b.fg()
+    assert a.accent() == b.accent()
+    assert a.destructive() == b.destructive()
+    assert a.dimmed() == b.dimmed()
+    assert a.border() == b.border()
+    assert a.separator() == b.separator()
+    assert a.focus() == b.focus()
+    assert a.trough() == b.trough()
+    assert a.banner_bg() == b.banner_bg()
+    assert a.body().size_px == b.body().size_px && a.body().line_px == b.body().line_px
+    let other = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Light, accent: blood_adwaita.Accent.Teal, high_contrast: true, text_scale: 1.25 }
+    assert a.window_bg() != other.window_bg()
+    assert a.accent() != other.accent()
+}
+
+test "from_palette maps the palette onto Style pieces" {
+    let p = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    let s = blood_adwaita.AdwaitaStyle.from_palette(p)
+    assert s.fill == p.window_bg()
+    assert s.view_fill == p.view_bg()
+    assert s.fg == p.fg()
+    assert s.dimmed == p.dimmed()
+    assert s.border == p.border()
+    assert s.accent == p.accent()
+    assert s.accent_bg == p.accent_bg()
+    assert s.accent_fg == p.accent_fg()
+    assert s.focus == p.focus()
+    assert s.card_radius == blood_adwaita.CARD_RADIUS
+    assert s.popover_radius == blood_adwaita.POPOVER_RADIUS
+    assert s.button_radius == blood_adwaita.BUTTON_RADIUS
+    let card = p.card_style()
+    assert card.radius == blood_adwaita.CARD_RADIUS && card.fill_color == .Some(p.card_bg())
+    assert card.border_w == 1.0
+    let pop = p.popover_style()
+    assert pop.radius == blood_adwaita.POPOVER_RADIUS && pop.fill_color == .Some(p.popover_bg())
+    assert pop.border_w == 1.0
+}
+
+enum Msg { Noop }
+
+pub struct ThemeApp {
+    palette: blood_adwaita.AdwaitaPalette
+}
+
+impl ui.slab.App<Msg> for ThemeApp {
+    fn draw(s: ThemeApp, mut v: ui.slab.View<Msg>) {
+        let root = v.col("root", .Fill, .Fill, 0.0)
+        v.style(s.palette.card_style())
+        let pop = v.col("pop", .Fill, .Fill, 0.0)
+        v.style(s.palette.popover_style())
+        v.end(move pop)
+        v.end(move root)
+    }
+    fn on(mut s: ThemeApp, msg: Msg) -> ui.Cmd<Msg> {
+        ui.Cmd.none<Msg>()
+    }
+}
+
+test "card and popover styles reach a headless frame" {
+    let app = ThemeApp { palette: blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue } }
+    let w = ui.slab.Window.open<Msg>(32, 416.0, 140.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    assert sh.core.fb.quads.len() >= 2
+    let light = ThemeApp { palette: blood_adwaita.AdwaitaPalette { mode: ui.Theme.Light, accent: blood_adwaita.Accent.Red } }
+    let _ = w.step(light, mut sh, text)
+    assert sh.core.fb.quads.len() >= 2
+}

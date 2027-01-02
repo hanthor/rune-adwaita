@@ -1,0 +1,109 @@
+/// Headless tests for `window.blood`: a sidebar row press emits its
+/// message, and a narrow window shows the sidebar or the content —
+/// never both — according to `show_sidebar`.
+namespace blood_adwaita.window_tests
+
+enum Msg { Pick { id: str }, Back, Close }
+
+pub struct App {
+    pub selected: str = "a"
+    pub show_sidebar: bool = true
+    pub back: bool = false
+    pub close: bool = false
+}
+
+pub fn pick(move id: str) -> Msg { Msg.Pick { id } }
+pub fn back_msg() -> Msg { Msg.Back }
+pub fn close_msg() -> Msg { Msg.Close }
+
+impl ui.slab.App<Msg> for App {
+    fn draw(s: App, mut v: ui.slab.View<Msg>) {
+        let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+        let sidebar_props: blood_adwaita.SidebarProps<Msg> = blood_adwaita.SidebarProps {
+            title: "Settings",
+            sections: [blood_adwaita.SidebarSection { items: [blood_adwaita.SidebarItem { id: "a", title: "General", subtitle: "", icon: "emblem-system-symbolic", level: 0 }, blood_adwaita.SidebarItem { id: "b", title: "Appearance", subtitle: "Theme and fonts", icon: "preferences-desktop-theme-symbolic", level: 0 }] }],
+            selected: s.selected.clone(),
+            search: .None,
+            row_height: 42.0,
+            on_select: pick,
+            header_start: .None,
+            header_end: .None,
+            empty_text: "No Results Found",
+        }
+        let page_props: blood_adwaita.PreferencesPageProps<Msg> = blood_adwaita.PreferencesPageProps {
+            description: "Settings page",
+            description_link: "",
+            on_description_link: .None,
+            groups: [],
+            status: .None,
+            content: .None,
+            top_bar: .None,
+            bottom_bar: .None,
+            banner: "",
+            banner_button: "",
+            on_banner_button: .None,
+        }
+        let window_props: blood_adwaita.WindowProps<Msg> = blood_adwaita.WindowProps {
+            sidebar: .Some(sidebar_props),
+            show_sidebar: s.show_sidebar,
+            show_header: true,
+            page_title: "Settings",
+            page_subtitle: "",
+            page_title_widget: .None,
+            page_header_start: .None,
+            page_header_end: .None,
+            page_back: .Some(back_msg),
+            narrow_back: .None,
+            on_close: .Some(close_msg),
+            page: .Some(page_props),
+            custom: .None,
+            dialog: .None,
+            alert: .None,
+        }
+        blood_adwaita.window(mut v, "win", pal, window_props)
+    }
+    fn on(mut s: App, msg: Msg) -> ui.Cmd<Msg> {
+        match msg {
+            Msg.Pick { id } => { s.selected = id.clone() }
+            Msg.Back => { s.back = true }
+            Msg.Close => { s.close = true }
+        }
+        ui.Cmd.none<Msg>()
+    }
+}
+
+test "sidebar selection emits its message" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let row_b = ui.key("win").child("sidebar-pane").child("sidebar").child("scroll").child("items").child("nav-b").child("action")
+    assert w.a11y.node(row_b) is .Some(_)
+    let _ = w.input(mut app, .Activate { id: row_b })
+    assert app.selected == "b"
+}
+
+test "narrow window shows the sidebar when show_sidebar is true" {
+    let app = App { selected: "a", show_sidebar: true, back: false, close: false }
+    let w = ui.slab.Window.open<Msg>(64, 400.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let row_b = ui.key("win").child("sidebar-pane").child("sidebar").child("scroll").child("items").child("nav-b").child("action")
+    assert w.a11y.node(row_b) is .Some(_)
+    let description = ui.key("win").child("content").child("page").child("scroll").child("center").child("content").child("description")
+    assert w.a11y.node(description) is .None
+}
+
+test "narrow window shows the content when show_sidebar is false" {
+    let app = App { selected: "a", show_sidebar: false, back: false, close: false }
+    let w = ui.slab.Window.open<Msg>(64, 400.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let description = ui.key("win").child("content").child("page").child("scroll").child("center").child("content").child("description")
+    assert w.a11y.node(description) is .Some(_)
+    let row_b = ui.key("win").child("sidebar-pane").child("sidebar").child("scroll").child("items").child("nav-b").child("action")
+    assert w.a11y.node(row_b) is .None
+}

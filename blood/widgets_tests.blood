@@ -1,0 +1,294 @@
+namespace blood_adwaita.widgets_tests
+
+enum Msg {
+    ToggleSwitch, ToggleCheck, ToggleRadio,
+    SetVolume { value: f32 },
+    NameChange { event: ui.FieldChange },
+    MenuToggle, MenuPick { item: u64 },
+    PickView { item: u64 },
+    PickTab { item: u64 }, CloseTab { item: u64 },
+    GoPage { page: u64 },
+    FollowLink { link: u64 },
+    SpinTo { value: u32 },
+    SpinEdit { event: ui.FieldChange },
+}
+
+struct Widgets {
+    switch_on: bool = false
+    check_on: bool = false
+    radio_on: bool = true
+    volume: f32 = 0.0
+    name: ui.TextField = ui.TextField { value: "cat" }
+    name_edits: u64 = 0
+    menu_open: bool = false
+    menu_pick: u64 = 99
+    view_pick: u64 = 99
+    tab_pick: u64 = 99
+    tab_closed: u64 = 99
+    page: u64 = 0
+    link: u64 = 99
+    spin_value: u32 = 5
+    spin_field: ui.TextField = ui.TextField { value: "05" }
+    spin_edits: u64 = 0
+}
+
+fn set_volume(value: f32) -> Msg { .SetVolume { value } }
+fn name_change(move event: ui.FieldChange) -> Msg { .NameChange { event: move event } }
+fn pick_menu(item: u64) -> Msg { .MenuPick { item } }
+fn pick_view(item: u64) -> Msg { .PickView { item } }
+fn pick_tab(item: u64) -> Msg { .PickTab { item } }
+fn close_tab(item: u64) -> Msg { .CloseTab { item } }
+fn go_page(page: u64) -> Msg { .GoPage { page } }
+fn follow_link(link: u64) -> Msg { .FollowLink { link } }
+fn spin_to(value: u32) -> Msg { .SpinTo { value } }
+fn spin_edit(move event: ui.FieldChange) -> Msg { .SpinEdit { event: move event } }
+
+fn render_page(page: u64, mut v: ui.slab.View<Msg>) {
+    let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    blood_adwaita.widgets.label(mut v, "pagetext", "Page $page", blood_adwaita.LabelKind.Body, false, false, "", false, pal)
+}
+
+impl ui.slab.App<Msg> for Widgets {
+    fn draw(s: Widgets, mut v: ui.slab.View<Msg>) {
+        let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+        let root = v.col("root", .Fill, .Fill, 8.0)
+        blood_adwaita.widgets.switch(mut v, "sw", "Wi-Fi", s.switch_on, true, Msg.ToggleSwitch, pal)
+        blood_adwaita.widgets.switch(mut v, "sw-off", "Bluetooth", false, false, Msg.ToggleSwitch, pal)
+        blood_adwaita.widgets.check_button(mut v, "chk", "Remember me", s.check_on, false, true, Msg.ToggleCheck, pal)
+        blood_adwaita.widgets.check_button(mut v, "rad", "Option A", s.radio_on, true, true, Msg.ToggleRadio, pal)
+        blood_adwaita.widgets.slider(mut v, "vol", "Volume", s.volume, 0.0, 100.0, 10.0, [blood_adwaita.widgets.SliderMark { value: 0.0, label: "Low" }, blood_adwaita.widgets.SliderMark { value: 50.0, label: "Mid" }, blood_adwaita.widgets.SliderMark { value: 100.0, label: "High" }], true, Option.None, true, set_volume, pal)
+        let name_field = s.name.clone()
+        let off_field = ui.TextField { value: "off" }
+        blood_adwaita.widgets.entry(mut v, "name", "Name", mut name_field, "Type a name", Option.Some("edit-find-symbolic"), Option.None, false, false, true, name_change, pal)
+        blood_adwaita.widgets.entry(mut v, "disabled-name", "Disabled", mut off_field, "", Option.None, Option.None, false, false, false, name_change, pal)
+        blood_adwaita.widgets.progress_bar(mut v, "p25", 0.25, "Quarter", pal)
+        blood_adwaita.widgets.progress_bar(mut v, "p75", 0.75, "Three quarters", pal)
+        blood_adwaita.widgets.spinner(mut v, "spin", 64.0, true, pal)
+        blood_adwaita.widgets.label(mut v, "title", "Hello", blood_adwaita.LabelKind.Title1, false, false, "", false, pal)
+        blood_adwaita.widgets.label(mut v, "bold", "make this bold now", blood_adwaita.LabelKind.Body, false, false, "bold", false, pal)
+        blood_adwaita.widgets.separator(mut v, "sep", false, pal)
+        let menu = blood_adwaita.widgets.Menu.new().item("Open").item("Save").check_item("Bold", true).section().item("Quit")
+        blood_adwaita.widgets.menu_button(mut v, "mb", "File", Option.None, true, s.menu_open, Option.None, Msg.MenuToggle, menu, pick_menu, pal)
+        blood_adwaita.widgets.view_switcher(mut v, "vs", [blood_adwaita.widgets.View { id: "a", title: "Alpha" }, blood_adwaita.widgets.View { id: "b", title: "Beta" }], "a", false, pick_view, pal)
+        blood_adwaita.widgets.tab_bar(mut v, "tabs", [blood_adwaita.widgets.View { id: "t1", title: "Tab One" }, blood_adwaita.widgets.View { id: "t2", title: "Tab Two" }], "t1", pick_tab, close_tab, pal)
+        blood_adwaita.widgets.carousel(mut v, "car", 3u64, s.page, true, render_page, go_page, pal)
+        blood_adwaita.widgets.shortcut_label(mut v, "keys", "<Control><Shift>q", pal)
+        blood_adwaita.widgets.spin_button(mut v, "spinbtn", "Count", s.spin_value, 0u32, 99u32, s.spin_field, true, spin_to, spin_edit, pal)
+        blood_adwaita.widgets.paragraph(mut v, "para", "See the docs for details.", [blood_adwaita.widgets.ParagraphLink { words: "docs" }], false, follow_link, pal)
+        v.end(move root)
+    }
+    fn on(mut s: Widgets, msg: Msg) -> ui.Cmd<Msg> {
+        match msg {
+            Msg.ToggleSwitch => s.switch_on = !s.switch_on
+            Msg.ToggleCheck => s.check_on = !s.check_on
+            Msg.ToggleRadio => s.radio_on = true
+            Msg.SetVolume { value } => s.volume = value
+            Msg.NameChange { event } => { let _ = s.name.apply_change(event); s.name_edits += 1u64 }
+            Msg.MenuToggle => s.menu_open = !s.menu_open
+            Msg.MenuPick { item } => s.menu_pick = item
+            Msg.PickView { item } => s.view_pick = item
+            Msg.PickTab { item } => s.tab_pick = item
+            Msg.CloseTab { item } => s.tab_closed = item
+            Msg.GoPage { page } => s.page = page
+            Msg.FollowLink { link } => s.link = link
+            Msg.SpinTo { value } => s.spin_value = value
+            Msg.SpinEdit { event } => { let _ = s.spin_field.apply_change(event); s.spin_edits += 1u64 }
+        }
+        ui.Cmd.none<Msg>()
+    }
+}
+
+test "switch emits its message and reports its state" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 900.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Widgets {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("sw").child("action")
+    let ix = w.slab.shown.find(id) ?? 0u64
+    let at = w.slab.shown.presented[ix]
+    w.input(mut app, .Down { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    w.input(mut app, .Up { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    assert app.switch_on
+    let _ = w.step(app, mut sh, text)
+    let Option.Some { value: node } = w.a11y.node(id) else { assert false; return }
+    assert node.role is .Switch
+    assert (node.flags & ui.slab.CHECKED) != 0u8
+    // The disabled switch never dispatches.
+    let off = ui.key("root").child("sw-off").child("action")
+    let off_ix = w.slab.shown.find(off) ?? 0u64
+    let off_at = w.slab.shown.presented[off_ix]
+    w.input(mut app, .Down { x: off_at.x + off_at.w / 2.0, y: off_at.y + off_at.h / 2.0 })
+    w.input(mut app, .Up { x: off_at.x + off_at.w / 2.0, y: off_at.y + off_at.h / 2.0 })
+    assert app.switch_on
+    let Option.Some { value: off_node } = w.a11y.node(off) else { assert false; return }
+    assert (off_node.flags & ui.slab.DISABLED) != 0u8
+}
+
+test "check button emits and reports checked; a radio stays on" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 900.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Widgets {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("chk").child("hit")
+    let ix = w.slab.shown.find(id) ?? 0u64
+    let at = w.slab.shown.presented[ix]
+    w.input(mut app, .Down { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    w.input(mut app, .Up { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    assert app.check_on
+    let _ = w.step(app, mut sh, text)
+    let Option.Some { value: node } = w.a11y.node(id) else { assert false; return }
+    assert (node.flags & ui.slab.CHECKED) != 0u8
+    let rad = ui.key("root").child("rad").child("hit")
+    let rad_ix = w.slab.shown.find(rad) ?? 0u64
+    let rad_at = w.slab.shown.presented[rad_ix]
+    w.input(mut app, .Down { x: rad_at.x + rad_at.w / 2.0, y: rad_at.y + rad_at.h / 2.0 })
+    w.input(mut app, .Up { x: rad_at.x + rad_at.w / 2.0, y: rad_at.y + rad_at.h / 2.0 })
+    assert app.radio_on
+}
+
+test "slider zone click sets the value; slider helpers are exact" {
+    assert blood_adwaita.widgets.slider_zones(0.0, 100.0, 10.0) == 11u64
+    assert blood_adwaita.widgets.slider_zones(0.0, 100.0, 3.0) == 16u64
+    assert blood_adwaita.widgets.slider_snap(47.0, 0.0, 10.0) == 50.0
+    assert blood_adwaita.widgets.slider_snap(44.0, 0.0, 10.0) == 40.0
+    assert blood_adwaita.widgets.slider_stepped(50.0, 0.0, 100.0, 10.0, 1.0) == 60.0
+    assert blood_adwaita.widgets.slider_stepped(100.0, 0.0, 100.0, 10.0, 1.0) == 100.0
+    assert blood_adwaita.widgets.slider_mark_zone(50.0, 0.0, 100.0, 11u64) == 5u64
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 900.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Widgets {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("vol").child("bar").child("zones").child("zone-5").child("hit")
+    let ix = w.slab.shown.find(id) ?? 0u64
+    let at = w.slab.shown.presented[ix]
+    w.input(mut app, .Down { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    w.input(mut app, .Up { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    assert app.volume == 50.0
+}
+
+test "entry edits emit field changes; a disabled entry rejects them" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 900.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Widgets {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("name").child("field")
+    let change = ui.FieldChange { operation: .Paste, text: "!", selection: ui.FieldSelection { anchor: 3, caret: 3 } }
+    assert !w.edit_field(mut app, id, change)
+    w.input(mut app, .Focus { id })
+    assert w.edit_field(mut app, id, change)
+    let _ = w.step(app, mut sh, text)
+    assert app.name_edits == 1u64 && app.name.value == "cat!"
+    let off = ui.key("root").child("disabled-name").child("field")
+    w.input(mut app, .Focus { id: off })
+    assert !w.edit_field(mut app, id, change) && app.name_edits == 1u64
+}
+
+test "progress bar fill grows with fraction; spinner paints two strokes" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 900.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Widgets {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let lo = w.slab.shown.find(ui.key("root").child("p25").child("fill").child("done")) ?? 0u64
+    let hi = w.slab.shown.find(ui.key("root").child("p75").child("fill").child("done")) ?? 0u64
+    let w25 = w.slab.shown.presented[lo].w
+    let w75 = w.slab.shown.presented[hi].w
+    assert w75 > w25 * 2.5 && w75 < w25 * 3.5
+    assert w.slab.v.decl.strokes.len() == 2u64
+    let spin = w.slab.shown.find(ui.key("root").child("spin")) ?? 0u64
+    assert w.slab.shown.presented[spin].w == 64.0 && w.slab.shown.presented[spin].h == 64.0
+}
+
+test "label styles differ by kind; avatar and shortcut text match Rust" {
+    let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    assert pal.label(blood_adwaita.LabelKind.Title1).size_px > pal.label(blood_adwaita.LabelKind.Body).size_px
+    assert pal.label(blood_adwaita.LabelKind.Title1).size_px > pal.label(blood_adwaita.LabelKind.Title2).size_px
+    assert pal.label(blood_adwaita.LabelKind.Heading).weight == 700.0
+    assert pal.label(blood_adwaita.LabelKind.Monospace).mono
+    assert pal.label(blood_adwaita.LabelKind.Caption).size_px < pal.label(blood_adwaita.LabelKind.Body).size_px
+    assert blood_adwaita.widgets.avatar_initials("ada king lovelace") == "AL"
+    assert blood_adwaita.widgets.avatar_initials("tuna") == "T"
+    assert blood_adwaita.widgets.avatar_initials(" ") == ""
+    assert blood_adwaita.widgets.avatar_hash("a") == 177670u64
+    assert blood_adwaita.widgets.avatar_hash("a") % 14u64 == 10u64
+    assert blood_adwaita.widgets.shortcut_text("<Control><Shift>q") == "Ctrl+Shift+Q"
+    assert blood_adwaita.widgets.shortcut_text("<Super>Left <Super>Page_Up") == "Super+← or Super+Page Up"
+    assert blood_adwaita.widgets.shortcut_text("") == ""
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 900.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Widgets {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let Option.Some { value: node } = w.a11y.node(ui.key("root").child("title")) else { assert false; return }
+    assert node.label_len == 5u64
+    let Option.Some { value: keys } = w.a11y.node(ui.key("root").child("keys")) else { assert false; return }
+    assert keys.value_len == 12u64
+}
+
+test "menu pick dispatches its index; the check item reports checked" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 900.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Widgets { menu_open: true }
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let save = ui.key("root").child("mb").child("menu").child("list").child("item-1").child("hit")
+    w.input(mut app, .Activate { id: save })
+    assert app.menu_pick == 1u64
+    let Option.Some { value: bold } = w.a11y.node(ui.key("root").child("mb").child("menu").child("list").child("item-2").child("hit")) else { assert false; return }
+    assert (bold.flags & ui.slab.CHECKED) != 0u8
+    // The toggle opens and closes the panel.
+    let app2 = Widgets {}
+    let _ = w.step(app2, mut sh, text)
+    assert w.a11y.node(ui.key("root").child("mb").child("menu")) is .None
+    w.input(mut app2, .Activate { id: ui.key("root").child("mb").child("button").child("hit") })
+    assert app2.menu_open
+}
+
+test "view switcher, tab bar and carousel dispatch" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 900.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Widgets {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    w.input(mut app, .Activate { id: ui.key("root").child("vs").child("view-1").child("hit") })
+    assert app.view_pick == 1u64
+    let Option.Some { value: first } = w.a11y.node(ui.key("root").child("vs").child("view-0").child("hit")) else { assert false; return }
+    assert (first.flags & ui.slab.SELECTED) != 0u8
+    w.input(mut app, .Activate { id: ui.key("root").child("tabs").child("tab-1").child("hit") })
+    assert app.tab_pick == 1u64
+    w.input(mut app, .Activate { id: ui.key("root").child("tabs").child("tab-1").child("close").child("closebtn").child("hit") })
+    assert app.tab_closed == 1u64
+    w.input(mut app, .Activate { id: ui.key("root").child("car").child("dots").child("dot-2").child("hit") })
+    assert app.page == 2u64
+    let _ = w.step(app, mut sh, text)
+    let Option.Some { value: page } = w.a11y.node(ui.key("root").child("car").child("page").child("pagetext")) else { assert false; return }
+    assert page.label_len == 6u64
+    w.input(mut app, .Activate { id: ui.key("root").child("para").child("link-1") })
+    assert app.link == 0u64
+}
+
+test "spin button steps, wraps, and formats" {
+    assert blood_adwaita.widgets.spin_wrap(99u32, 0u32, 99u32, 100i64) == 0u32
+    assert blood_adwaita.widgets.spin_wrap(0u32, 0u32, 99u32, -1i64) == 99u32
+    assert blood_adwaita.widgets.spin_wrap(5u32, 0u32, 99u32, 6i64) == 6u32
+    assert blood_adwaita.widgets.spin_shown(5u32, 99u32) == "05"
+    assert blood_adwaita.widgets.spin_shown(5u32, 9u32) == "5"
+    assert blood_adwaita.widgets.decimal_digits(99u32) == 2u64
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 900.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Widgets {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    w.input(mut app, .Activate { id: ui.key("root").child("spinbtn").child("up").child("hit") })
+    assert app.spin_value == 6u32
+    w.input(mut app, .Activate { id: ui.key("root").child("spinbtn").child("down").child("hit") })
+    assert app.spin_value == 5u32
+    let app2 = Widgets { spin_value: 99u32 }
+    let _ = w.step(app2, mut sh, text)
+    w.input(mut app2, .Activate { id: ui.key("root").child("spinbtn").child("up").child("hit") })
+    assert app2.spin_value == 0u32
+}

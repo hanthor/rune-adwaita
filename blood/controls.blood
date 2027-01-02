@@ -1,0 +1,170 @@
+/// A segmented choice control (`AdwToggleGroup` / `Choice` in
+/// `crates/rune-adwaita/src/controls.rs`).
+///
+/// `ui_kit.segments` was checked first and does NOT cover this: it takes a
+/// fixed width (no flowing/Fill layout), equal segments only, labels only
+/// (no ids or icons), no flat/round/enabled variants, and a 30 pt track
+/// with a 12 pt font where Adwaita wants 34 pt and a heading font. So this
+/// is a native implementation, following the Rust geometry: 34 pt track,
+/// 3 pt inset, 3 pt gap, 28 pt items (34 flat), the selected item carrying
+/// a plate that slides between options (a shared-element tag, the same
+/// mechanism `ui.slab` uses for moving chips between parents).
+///
+/// The plate moves with `v.shared("toggle-plate-$key")` on the selected
+/// item's plate node. If that tag does not animate under a headless shell,
+/// the plate still renders in the right place on every frame; only the
+/// slide is lost.
+///
+/// Gaps, in the Rust order:
+///
+/// - Hover and press tints are not rendered: the engine varies only
+///   tone-derived fills, and these fills are explicit colours. The track
+///   and the plate use their rest fills.
+/// - Homogeneous labels (Rust holds all the labels at one width) are not
+///   laid out here: with `homogeneous` the options share the track width
+///   equally, which is the same result when the labels fit.
+/// - A disabled group is drawn at half opacity with no hit target; the
+///   selected plate stays visible under it, as in Rust.
+namespace blood_adwaita
+
+/// One choice in a toggle group (`Choice` in controls.rs). `icon` empty
+/// means the option shows its label; with an icon the label is the
+/// tooltip / accessible name and the icon is what shows.
+pub struct Choice {
+    pub id: str = ""
+    pub label: str = ""
+    pub icon: str = ""
+}
+
+/// Builds a choice with a label and no icon.
+pub fn Choice.new(id: str, label: str) -> Choice {
+    Choice { id: id.clone(), label: label.clone(), icon: "" }
+}
+
+/// Builds a choice that shows `icon` instead of its label.
+pub fn Choice.icon(choice: Choice, icon: str) -> Choice {
+    Choice { icon: icon.clone(), ..choice.clone() }
+}
+
+/// The props of one toggle group. `active` is the id of the selected
+/// choice; `title` is the accessible label of the whole group. `flat`
+/// drops the track background, `round` makes the track a pill, and
+/// `homogeneous` shares the track width equally between the options.
+pub struct ToggleGroupProps<Msg> {
+    pub title: str = ""
+    pub choices: [Choice] = []
+    pub active: str = ""
+    pub enabled: bool = true
+    pub flat: bool = false
+    pub homogeneous: bool = false
+    pub round: bool = false
+    pub on_select: fn(move str) -> Msg
+}
+
+/// Draws one toggle group into `v`, keyed by `key`.
+pub fn toggle_group<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, props: ToggleGroupProps<Msg>) {
+    let ToggleGroupProps { title, choices, active, enabled, flat, homogeneous, round, on_select } = props
+    let inset = if flat { 0.0 } else { 3.0 }
+    let item_h = if flat { 34.0 } else { 28.0 }
+    let radius = if round { 17.0 } else { BUTTON_RADIUS }
+    let side = if round { 15.0 } else { 11.0 }
+    let sep_h = if round { 16.0 } else { 22.0 }
+    let track = v.aligned(key, .Fill, .Fixed { pt: 34.0 }, 3.0, .Center)
+    v.style(ui.slab.Style {
+        pad: ui.slab.Insets.xy(inset, inset)
+        radius
+        fill_color: .Some(if flat { ui.Color.clear() } else { pal.tint(0.1) })
+    })
+    if pal.high_contrast && !flat {
+        v.style(ui.slab.Style { border_w: 1.0, border_color: .Some(pal.border()) })
+    }
+    if !enabled {
+        v.style(ui.slab.Style { opacity: 0.5 })
+    }
+    v.describe(ui.slab.SELECTABLE, title)
+    let n = choices.len
+    let sel = 0u64
+    let found = false
+    for i in 0..n {
+        if choices[i].id == active {
+            sel = i
+            found = true
+        }
+    }
+    for i in 0..n {
+        let choice = choices[i].clone()
+        let selected = found && i == sel
+        let skip_sep = found && (i == sel || i == sel + 1)
+        if i > 0 && !flat && !skip_sep {
+            let sep = v.col_ix(i, .Fixed { pt: 1.0 }, .Fixed { pt: sep_h }, 0.0)
+            v.style(ui.slab.Style { fill_color: .Some(pal.border()) })
+            v.end(move sep)
+        }
+        toggle_option(mut v, key, pal, i, choice, selected, enabled, flat, homogeneous, round, item_h, radius, side, on_select)
+    }
+    v.end(move track)
+}
+
+/// One option of a toggle group: the plate (when selected), then the label
+/// or icon over it. The plate is a shared element so it slides to the newly
+/// selected option instead of jumping.
+priv fn toggle_option<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, ix: u64, choice: Choice, selected: bool, enabled: bool, flat: bool, homogeneous: bool, round: bool, item_h: f32, radius: f32, side: f32, on_select: fn(move str) -> Msg) {
+    let Choice { id, label, icon } = choice
+    let has_icon = icon.len > 0
+    let w: ui.slab.Len = if homogeneous { .Fill } else if has_icon { .Fixed { pt: 34.0 } } else { .Hug }
+    let plate_radius = radius - 3.0
+    let opt = v.stack("option-$ix", w, .Fixed { pt: item_h })
+    if selected {
+        let plate = v.col("plate", .Fill, .Fill, 0.0)
+        v.style(ui.slab.Style {
+            radius: plate_radius
+            fill_color: .Some(if flat { pal.tint(0.1) } else { pal.active_toggle_bg() })
+        })
+        if !flat {
+            v.style(ui.slab.Style { shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.1 })
+        }
+        v.shared("toggle-plate-$key")
+        v.end(move plate)
+    }
+    if enabled {
+        let msg = on_select(move id.clone())
+        v.button_box("action", label, .Fill, .Fill, pal.heading().font(), move msg)
+        v.style(ui.slab.Style {
+            pad: ui.slab.Insets { left: side, top: 5.0, right: side, bottom: 5.0 }
+            radius: plate_radius
+            fill_color: .Some(ui.Color.clear())
+            ink_color: .Some(if has_icon { ui.Color.clear() } else { pal.fg() })
+            text_align: .Some(.Center)
+        })
+        if selected {
+            v.describe(ui.slab.SELECTABLE | ui.slab.SELECTED, "")
+        } else {
+            v.describe(ui.slab.SELECTABLE, "")
+        }
+        if has_icon {
+            let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, .Center)
+            v.decorative()
+            let icon_row = v.row("icon-row", .Fill, .Hug, 0.0)
+            v.spacer("lead", .Fill, .Hug)
+            v.icon("icon", icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .Symbol, pt_size: 16.0, tint: .Color { color: pal.fg() } })
+            v.spacer("trail", .Fill, .Hug)
+            v.end(move icon_row)
+            v.end(move overlay)
+        }
+    } else {
+        let label_row = v.aligned("label", .Fill, .Fill, 0.0, .Center)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: side, top: 5.0, right: side, bottom: 5.0 } })
+        if has_icon {
+            let icon_row = v.row("icon-row", .Fill, .Hug, 0.0)
+            v.spacer("lead", .Fill, .Hug)
+            v.icon("icon", icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .Symbol, pt_size: 16.0, tint: .Color { color: pal.fg() } })
+            v.spacer("trail", .Fill, .Hug)
+            v.end(move icon_row)
+        } else {
+            v.text_box("text", label, .Fill, .Hug, pal.heading().font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.fg()), text_align: .Some(.Center) })
+        }
+        v.end(move label_row)
+    }
+    v.end(move opt)
+}

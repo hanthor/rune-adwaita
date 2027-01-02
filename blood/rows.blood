@@ -1,0 +1,988 @@
+// Rows for blood-adwaita: the ten Adwaita row types as plain `pub fn`s over
+// `mut v: ui.slab.View<Msg>`, mirroring `crates/rune-adwaita/src/rows.rs`
+// (1,581 lines; metric/colour values from `src/style.rs` in the same crate).
+//
+// Shared layout contract:
+// - `key: str` is the stable id of the row's outer column; child keys are
+//   relative (each row's doc comment lists its ids).
+// - `enabled: bool` dims the whole row to opacity 0.5 and marks the outer
+//   column DISABLED, so the engine suppresses hits, focus and Tab stops in
+//   the entire subtree. `visible: bool` false draws nothing at all.
+// - Rows are 54 px tall (Rust `Base::layout` min_h 54), except ButtonRow
+//   (44 px). The brief's "50 px action rows" does not match the Rust ground
+//   truth; 54 is what `rows.rs` lays out. (EntryRow with text is taller,
+//   ~68 px, and a SwitchRow with a subtitle is ~66 px; see those rows.)
+// - Title 11 pt regular, subtitle 11/1.2 pt dimmed, heading/bold 11 pt bold,
+//   numeric values tabular-mono. (Blood OutlineText metrics differ slightly
+//   from a real host font; `title_zone` below is sized for the host.)
+// - Slots (`prefix`, `suffix`, `below`, child rows) are
+//   `fn(mut ui.slab.View<Msg>)`; pass `no_slot` when a slot is
+//   empty. A slot may draw interactive content; it must construct its Msg
+//   fresh on every frame. `prefix` is `Option<fn...>` (not a bare slot)
+//   because its presence shifts the title right by 22 px in pressable rows.
+// - The shared chrome (outer column, disabled treatment, pressable/static
+//   header with title, subtitle, padding, min height) lives in the private
+//   helpers `row_outer` and `pressable_header`, not in the rows.
+//
+// Palette: colours come from `AdwaitaPalette` (style.blood), resolved per
+// frame from the palette value the caller passes in: `pal.fg()`,
+// `pal.dimmed()`, `pal.accent()` / `pal.accent_bg()` / `pal.accent_fg()`,
+// `pal.destructive()`, `pal.popover_bg()`, `pal.separator()`,
+// `pal.trough()`, and `pal.tint(amount)` for the fg tints (child rows
+// 0.02, step buttons 0.10). The switch/slider knob is `white()`. Metric
+// constants (`BUTTON_RADIUS`, `CARD_RADIUS`, `MENU_RADIUS`) also come from
+// style.blood.
+//
+// Gaps vs the Rust rows (see also the per-row comments):
+// - No hover/press tint: the engine has no hover-driven style, so rows do
+//   not tint on hover or press. (ui_kit has no hover tint either.)
+// - No Adwaita theme-name icon kind: `icon` names are rendered with
+//   `IconKind.File`; glyphs (› ▸ ▾ ✓) stand in for symbolic icons.
+// - ComboRow has no popover primitive: the option list expands inline below
+//   the header instead of floating; open state is caller-owned (`open` +
+//   `on_open`), not library-managed.
+// - SliderRow has no drag/pointer-position route and no focus-scoped key
+//   route, so `on_change` cannot fire; the slider is visual-only.
+// - EntryRow has no Enter-commit, blur, autofocus-from-draw, secret masking
+//   or multiline field in the engine: `on_apply`/`on_activate`/`on_leave`
+//   are accepted but inert, `secret` renders unmasked, `multiline` renders
+//   single-line, `max_length` is enforced by the app in `on_change`.
+// - SwitchRow cannot render `prefix`/`suffix`/`after`: `ui_kit.toggle`
+//   owns the whole row width, so those slots are not accepted at all.
+// - ExpanderRow's enable switch cannot embed `ui_kit.toggle` (it is a
+//   full-width row), so it uses the same component in a fixed 44 px
+//   container with an empty label: the switch is a11y-visible (Switch role
+//   + checked state) but unnamed.
+// - RadioRow has no Radio a11y role in the engine: it is a Button with the
+//   CHECKED flag. The `!active` guard on activation lives in the app:
+//   the row always emits `on_activated` when pressed.
+// - ToggleGroup selection reports the option INDEX (`ui_kit.segments`),
+//   not an id; labels must be unique (they are button keys and text).
+// - SpinRow typing goes through `on_typed` (a FieldChange); the row cannot
+//   bridge a FieldChange to an f64 itself. Buttons are the f64 editors.
+// - Boxed-list corners and separators between sibling rows belong to the
+//   list container (page.blood), not to the rows. Rows only own the
+//   ExpanderRow internal separator/corners and the suggested ButtonRow
+//   radius.
+namespace blood_adwaita
+
+// -- Palette ---------------------------------------------------------------
+// Colours and metric constants live in style.blood (`AdwaitaPalette`,
+// `BUTTON_RADIUS`, `CARD_RADIUS`, `MENU_RADIUS`, `white()`). Rows take an
+// `AdwaitaPalette` value and resolve colours per frame with its methods.
+
+// -- Option types ------------------------------------------------------------
+
+/// One ComboRow option. No Copy derive: `str` fields never copy.
+pub struct ComboOption {
+    id: str
+    label: str
+}
+
+/// One SliderRow mark. `label` "" draws a tick only; mark labels are not
+/// rendered (there is no primitive for a word centred under an arbitrary
+/// mark; see SliderRow).
+pub struct SliderMark {
+    value: f64
+    label: str
+}
+
+/// The ExpanderRow enable switch, when present. `on_toggle` receives the
+/// NEW enable state; the app must also set the expander open when enabling
+/// (Rust opens the expander when the switch is turned on).
+pub struct EnableSwitch<Msg> {
+    active: bool
+    on_toggle: fn(bool) -> Msg
+}
+
+// -- Pure leaf helpers -------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+fn pow10(digits: u64) -> f64 {
+    let scale = 1.0
+    for _ in 0..digits {
+        scale = scale * 10.0
+    }
+    scale
+}
+
+/// Round `value` to `digits` decimal places, then clamp to `[low, high]`.
+/// Mirrors the `fit` helper in `rows.rs` (unit-tested there).
+@budget(max_heap_allocs: 0)
+pub fn fit_value(value: f64, low: f64, high: f64, digits: u64) -> f64 {
+    let scale = pow10(digits)
+    let rounded = std.f64.round(value * scale) / scale
+    std.num.clamp(rounded, low, high)
+}
+
+@budget(max_heap_allocs: 0)
+fn count_digits(n: i64) -> u64 {
+    if n == 0 { return 1 }
+    let count = 0u64
+    let rest = n
+    while rest > 0 {
+        rest = rest / 10
+        count = count + 1
+    }
+    count
+}
+
+/// Format `value` with exactly `digits` decimals, rounding half away from
+/// zero (`std.f64.round` semantics). Allocates one small string per frame;
+/// never call it on a path annotated `@budget(max_heap_allocs: 0)`.
+pub fn format_fixed(value: f64, digits: u64) -> str {
+    let scale = pow10(digits)
+    let scaled = std.f64.round(value * scale).to_i64()
+    let sign = if scaled < 0 { "-" } else { "" }
+    let mag = if scaled < 0 { -scaled } else { scaled }
+    let int_part = mag / scale.to_i64()
+    let frac_part = mag - int_part * scale.to_i64()
+    let out = ""
+    out.push(sign)
+    out.push_i64(int_part)
+    if digits > 0 {
+        out.push(".")
+        // Zero-pad the fraction to `digits` places.
+        let frac_digits = count_digits(frac_part)
+        for _ in frac_digits..digits {
+            out.push("0")
+        }
+        out.push_i64(frac_part)
+    }
+    out
+}
+
+/// Fraction of the slider range at `value`, clamped to [0, 1]. `0.0` when
+/// the range is degenerate (`high <= low`).
+@budget(max_heap_allocs: 0)
+fn slider_fraction(value: f64, low: f64, high: f64) -> f32 {
+    if high <= low { return 0.0 }
+    let at = (value - low) / (high - low)
+    let clamped = std.num.clamp(at, 0.0, 1.0)
+    clamped.to_f32()
+}
+
+/// Rough width for a toggle group: ~7 px per character plus 24 px per label
+/// for padding. `ui_kit.segments` needs an explicit width.
+@budget(max_heap_allocs: 0)
+fn toggle_width(labels: [str]) -> f32 {
+    let w = 0.0
+    for i in 0..labels.len {
+        w = w + labels[i].len.to_f32() * 7.0 + 24.0
+    }
+    w
+}
+
+// -- Fonts -------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+fn title_font() -> ui.slab.Font {
+    ui.slab.Font.aligned(11.0, ui.FACE_REGULAR, ui.TextAlign.Left)
+}
+
+@budget(max_heap_allocs: 0)
+fn subtitle_font() -> ui.slab.Font {
+    ui.slab.Font.aligned(9.17, ui.FACE_REGULAR, ui.TextAlign.Left)
+}
+
+@budget(max_heap_allocs: 0)
+fn heading_font() -> ui.slab.Font {
+    ui.slab.Font.aligned(11.0, ui.FACE_BOLD, ui.TextAlign.Left)
+}
+
+@budget(max_heap_allocs: 0)
+fn heading_center_font() -> ui.slab.Font {
+    ui.slab.Font.aligned(11.0, ui.FACE_BOLD, ui.TextAlign.Center)
+}
+
+@budget(max_heap_allocs: 0)
+fn numeric_font() -> ui.slab.Font {
+    ui.slab.Font.aligned(11.0, ui.FACE_TABULAR_MONO, ui.TextAlign.Left)
+}
+
+@budget(max_heap_allocs: 0)
+fn glyph_font() -> ui.slab.Font {
+    ui.slab.Font.aligned(11.0, ui.FACE_REGULAR, ui.TextAlign.Center)
+}
+
+/// Distance from the top of a pressable header to its subtitle: top pad 8
+/// + title line (~18 on a real host) + 3 gap. Sized for the host font;
+/// OutlineText (13.5 line) leaves a slightly larger gap in headless tests.
+@budget(max_heap_allocs: 0)
+fn title_zone() -> f32 { 29.0 }
+
+/// The empty slot: pass it for any slot a row does not need.
+pub fn no_slot<Msg>(mut v: ui.slab.View<Msg>) -> () {
+    let _ = v.width()
+}
+
+// -- Shared chrome -----------------------------------------------------------
+
+/// Open a row's outer column and apply the shared disabled treatment
+/// (DISABLED mark on the column, opacity 0.5 through the subtree).
+/// The caller closes the returned group after the header and `below` slot.
+/// `pad` is applied in the same style call as the opacity: `View.style`
+/// replaces the style, so the two must never be set in separate calls.
+priv fn row_outer<Msg>(mut v: ui.slab.View<Msg>, key: str, enabled: bool, pad: ui.slab.Insets) -> ui.slab.Group {
+    let outer = v.col(key, .Fill, .Hug, 0.0)
+    if !enabled {
+        v.describe(ui.slab.DISABLED, "")
+    }
+    if !enabled || pad != ui.slab.Insets.zero() {
+        v.style(ui.slab.Style { pad: pad, opacity: if enabled { 1.0 } else { 0.5 } })
+    }
+    outer
+}
+
+/// Draw the title and (when non-empty) subtitle text into the current
+/// column. Used by the static headers and by Spin/Slider/Entry rows.
+priv fn labels<Msg>(mut v: ui.slab.View<Msg>, title: str, subtitle: str, font: ui.slab.Font, title_ink: ui.Color, sub_ink: ui.Color) -> () {
+    v.text_box("title", title, .Fill, .Hug, font)
+    v.style(ui.slab.Style { ink_color: .Some(title_ink) })
+    if subtitle.len > 0 {
+        v.text_box("subtitle", subtitle, .Fill, .Hug, subtitle_font())
+        v.style(ui.slab.Style { ink_color: .Some(sub_ink) })
+    }
+}
+
+/// Draw the ActionRow suffix button (rounded, tinted) when present: a
+/// non-empty label and a `Some` press. The press is inert without a label.
+priv fn draw_button<Msg>(mut v: ui.slab.View<Msg>, label: str, move on_press: Option<Msg>, pal: AdwaitaPalette) -> () {
+    if label.len == 0 { return }
+    if on_press is .Some(msg) {
+        v.button_box("button", label, .Hug, .Hug, title_font(), move msg)
+        v.style(ui.slab.Style { pad: ui.slab.Insets.xy(8.0, 4.0), fill_color: .Some(pal.tint(0.10)), radius: BUTTON_RADIUS, corners: .Rounded })
+    }
+}
+
+/// The shared row header: title, subtitle, padding, min height, and the
+/// trailing widgets. Two shapes, chosen by `on_activated`:
+/// - `Some(msg)`: a stack whose full-rect `button_box` (label = title) is
+///   the press target; the subtitle and trailing widgets live in overlay
+///   rows above it. The button carries the row's a11y value (`value`).
+/// - `None`: a plain flow row (prefix, icon, labels column, trailing
+///   widgets) with real title/subtitle text nodes.
+/// The trailing widgets are drawn by `content` into the mid-overlay row
+/// (pressable shape) or the header row (static shape); both are rows, so
+/// the same closure works for either. The suffix `button` (ActionRow) is
+/// drawn by this helper before `content` because its Msg must move out of
+/// the helper's own parameter, which a closure cannot do; it therefore
+/// appears before the value when both are present (Rust puts it after).
+/// `a11y_flags` are OR'd into the button's describe (ComboRow passes
+/// EXPANDED when open; RadioRow passes CHECKED when active). `min_h` is 54
+/// for action rows, 44 for ButtonRow; `title_pad_top` is 8, except 13 for
+/// the vertically centred ButtonRow title.
+priv fn pressable_header<Msg>(
+    mut v: ui.slab.View<Msg>,
+    title: str,
+    pal: AdwaitaPalette,
+    subtitle: str,
+    value: str,
+    icon: str,
+    prefix: Option<fn(mut ui.slab.View<Msg>)>,
+    font: ui.slab.Font,
+    title_ink: ui.Color,
+    sub_ink: ui.Color,
+    fill: Option<ui.Color>,
+    radii: Option<ui.CornerRadii>,
+    min_h: f32,
+    title_pad_top: f32,
+    a11y_flags: u8,
+    button_label: str,
+    move button_on_press: Option<Msg>,
+    content: fn(mut ui.slab.View<Msg>),
+    move on_activated: Option<Msg>,
+) -> () {
+    let title_x = 14.0 + (if prefix.is_some() { 22.0 } else { 0.0 }) + (if icon.len > 0 { 22.0 } else { 0.0 })
+    if on_activated is .Some(msg) {
+        // Pressable shape: stack + full-rect button + overlays. The stack
+        // is Fixed height: every stack in the tree uses a Fixed height
+        // (a Hug stack with Fill children has no precedent), and all of
+        // the header's content fits inside `min_h` (subtitle 29 + ~12).
+        let header = v.stack("header", .Fill, .Fixed{pt: min_h})
+        v.style(ui.slab.Style { fill_color: fill, radii: radii })
+        v.button_box("action", title, .Fill, .Fill, font, move msg)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: title_x, top: title_pad_top, right: 14.0, bottom: 8.0 }, ink_color: .Some(title_ink) })
+        v.describe(a11y_flags, value)
+        // Subtitle overlay: a column whose top spacer reserves the title
+        // zone, so the subtitle sits under the title the button drew.
+        if subtitle.len > 0 {
+            let sub = v.col("labels", .Fill, .Fill, 0.0)
+            v.style(ui.slab.Style { pad: ui.slab.Insets { left: title_x, top: 0.0, right: 14.0, bottom: 6.0 } })
+            v.spacer("title_zone", .Fill, .Fixed{pt: title_zone()})
+            v.text_box("subtitle", subtitle, .Fill, .Hug, subtitle_font())
+            v.style(ui.slab.Style { ink_color: .Some(sub_ink) })
+            v.end(move sub)
+        }
+        // Mid overlay: prefix, icon, trailing widgets, vertically centred.
+        let mid = v.aligned("mid", .Fill, .Fill, 6.0, .Center)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 0.0 } })
+        if prefix is .Some(slot) {
+            let pre = v.row("prefix", .Fixed{pt: 22.0}, .Fill, 0.0)
+            slot(mut v)
+            v.end(move pre)
+        }
+        if icon.len > 0 {
+            v.icon("icon", icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .File, pt_size: 16.0, tint: .StyleInk })
+            v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
+        }
+        v.spacer("gap", .Fill, .Hug)
+        draw_button(mut v, button_label, move button_on_press, pal)
+        content(mut v)
+        v.end(move mid)
+        v.end(move header)
+    } else {
+        // Static shape: plain flow row.
+        let header = v.aligned("header", .Fill, .Hug, 6.0, .Center)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 14.0, top: 2.0, right: 14.0, bottom: 2.0 }, fill_color: fill, radii: radii })
+        v.spacer("min_h", .Fixed{pt: 0.0}, .Fixed{pt: min_h - 4.0})
+        if prefix is .Some(slot) {
+            let pre = v.row("prefix", .Hug, .Hug, 0.0)
+            slot(mut v)
+            v.end(move pre)
+        }
+        if icon.len > 0 {
+            v.icon("icon", icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .File, pt_size: 16.0, tint: .StyleInk })
+            v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
+        }
+        let lab = v.col("labels", .Fill, .Hug, 3.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 6.0 } })
+        labels(mut v, title, subtitle, font, title_ink, sub_ink)
+        v.end(move lab)
+        draw_button(mut v, button_label, move button_on_press, pal)
+        content(mut v)
+        v.end(move header)
+    }
+}
+
+/// The slider visual: trough, accent fill to the value, white thumb with a
+/// shadow, ticks for `marks`, and the `ends` words. Paint-only: there is no
+/// drag/pointer-position route and no focus-scoped key route in the engine,
+/// so no message is ever emitted. `width` 0 means flexible; otherwise the
+/// track is that wide. Marks must be passed in ascending order (the tick
+/// grid is built from consecutive fractions; a descending mark clamps its
+/// segment to zero). Mark labels are not rendered (no primitive for a word
+/// centred under an arbitrary mark); the `ends` words carry the labels.
+priv fn slider<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, low: f64, high: f64, value: f64, marks: [SliderMark], ends: (str, str), width: f32) -> () {
+    let at = slider_fraction(value, low, high)
+    let w = if width > 0.0 { ui.slab.Len.Fixed{pt: width} } else { .Fill }
+    let col = v.col(key, w, .Hug, 0.0)
+    // Track: 28 px high (PAD 12 + BAR 4 + PAD 12).
+    let track = v.stack("track", .Fill, .Fixed{pt: 28.0})
+    // Trough.
+    let trough = v.aligned("trough", .Fill, .Fill, 0.0, .Center)
+    v.text_box("bar", "", .Fill, .Fixed{pt: 4.0}, title_font())
+    v.style(ui.slab.Style { fill_color: .Some(pal.trough()), radius: 2.0, corners: .Rounded })
+    v.decorative()
+    v.end(move trough)
+    // Accent fill up to the value.
+    let fill = v.aligned("fill", .Fill, .Fill, 0.0, .Center)
+    let g = v.grid("fill_grid", .Fill, .Fixed{pt: 4.0}, 0.0)
+    v.track(g, .Fr(at))
+    v.track(g, .Fr(1.0 - at))
+    v.text_box("fill_bar", "", .Fill, .Fixed{pt: 4.0}, title_font())
+    v.style(ui.slab.Style { fill_color: .Some(pal.accent_bg()), radius: 2.0, corners: .Rounded })
+    v.decorative()
+    v.spacer("rest", .Fill, .Fixed{pt: 4.0})
+    v.end(move g)
+    v.end(move fill)
+    // Thumb: 20 px white knob with a shadow, on the same grid trick.
+    let thumb = v.aligned("thumb", .Fill, .Fill, 0.0, .Center)
+    let g2 = v.grid("thumb_grid", .Fill, .Fixed{pt: 20.0}, 0.0)
+    v.track(g2, .Fr(at))
+    v.track(g2, .Fixed{pt: 20.0})
+    v.track(g2, .Fr(1.0 - at))
+    v.spacer("before", .Fill, .Fixed{pt: 20.0})
+    v.text_box("knob", "", .Fixed{pt: 20.0}, .Fixed{pt: 20.0}, title_font())
+    v.style(ui.slab.Style { fill_color: .Some(white()), radius: 10.0, corners: .Rounded, shadow_blur: 2.0, shadow_dy: 0.5, shadow_alpha: 0.24 })
+    v.decorative()
+    v.spacer("after", .Fill, .Fixed{pt: 20.0})
+    v.end(move g2)
+    v.end(move thumb)
+    v.end(move track)
+    // Ticks for marks.
+    if marks.len > 0 {
+        let mg = v.grid("marks", .Fill, .Fixed{pt: 6.0}, 0.0)
+        let prev = 0.0
+        for i in 0..marks.len {
+            let f = slider_fraction(marks[i].value, low, high)
+            let seg = if f > prev { f - prev } else { 0.0 }
+            v.track(mg, .Fr(seg))
+            v.track(mg, .Fixed{pt: 1.0})
+            prev = f
+        }
+        let last = slider_fraction(marks[marks.len - 1].value, low, high)
+        v.track(mg, .Fr(1.0 - last))
+        for i in 0..marks.len {
+            let gk = "gap"
+            gk.push(std.text.show(i))
+            v.spacer(gk, .Fill, .Fixed{pt: 6.0})
+            let tk = "tick"
+            tk.push(std.text.show(i))
+            v.text_box(tk, "", .Fixed{pt: 1.0}, .Fixed{pt: 6.0}, title_font())
+            v.style(ui.slab.Style { fill_color: .Some(pal.dimmed()) })
+            v.decorative()
+        }
+        v.spacer("gap", .Fill, .Fixed{pt: 6.0})
+        v.end(move mg)
+    }
+    // End words.
+    let (end_low, end_high) = ends
+    if end_low.len > 0 || end_high.len > 0 {
+        let er = v.row("ends", .Fill, .Hug, 0.0)
+        if end_low.len > 0 {
+            v.text_box("low", end_low, .Hug, .Hug, title_font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()) })
+        }
+        v.spacer("gap", .Fill, .Hug)
+        if end_high.len > 0 {
+            v.text_box("high", end_high, .Hug, .Hug, title_font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()) })
+        }
+        v.end(move er)
+    }
+    v.end(move col)
+}
+
+// -- Rows --------------------------------------------------------------------
+
+/// Action row: title, optional subtitle, value, suffix button, toggle
+/// group, suffix slot, shortcut, and an optional press action. (Rust:
+/// `ActionRow` in rows.rs; `sets(radio, on)` is crate-private and has no
+/// Blood equivalent.) `shortcut`: `.None` renders no shortcut, `.Some("")`
+/// renders the dimmed text "Disabled", `.Some(s)` renders the accelerator
+/// text. The toggle group reports the option INDEX. The suffix button is
+/// drawn before the value (see `pressable_header`).
+/// Ids: `key` (outer col), `key.header.action` (press button),
+/// `key.header.button` (suffix button), `key.header.toggles` (segments).
+pub fn ActionRow<Msg>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    subtitle: str,
+    icon: str,
+    error: bool,
+    value: str,
+    bold_value: bool,
+    button_label: str,
+    move button_on_press: Option<Msg>,
+    toggle_labels: [str],
+    toggle_active: u64,
+    toggle_on_select: fn(u64) -> Msg,
+    suffix: fn(mut ui.slab.View<Msg>),
+    prefix: Option<fn(mut ui.slab.View<Msg>)>,
+    below: fn(mut ui.slab.View<Msg>),
+    shortcut: Option<str>,
+    move on_activated: Option<Msg>,
+) -> () {
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
+    let title_ink = if error { pal.destructive() } else { pal.fg() }
+    let sub_ink = if error { pal.destructive() } else { pal.dimmed() }
+    let value_ink = if error { pal.destructive() } else { pal.dimmed() }
+    let value_font = if bold_value { heading_font() } else { title_font() }
+    pressable_header(mut v, title, pal, subtitle, value, icon, prefix, title_font(), title_ink, sub_ink, .None, .None, 54.0, 8.0, 0u8, button_label, move button_on_press, |mut v: ui.slab.View<Msg>| -> () {
+        if value.len > 0 {
+            v.text_box("value", value, .Hug, .Hug, value_font)
+            v.style(ui.slab.Style { ink_color: .Some(value_ink) })
+        }
+        if toggle_labels.len > 0 {
+            ui_kit.segments(mut v, "toggles", toggle_labels, toggle_active, toggle_width(toggle_labels), toggle_on_select)
+        }
+        suffix(mut v)
+        if shortcut is .Some(s) {
+            if s.len == 0 {
+                v.text_box("shortcut", "Disabled", .Hug, .Hug, title_font())
+                v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()) })
+            } else {
+                v.text_box("shortcut", s, .Hug, .Hug, title_font())
+                v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()) })
+            }
+        }
+    }, move on_activated)
+    below(mut v)
+    v.end(move outer)
+}
+
+/// Switch row. Built on `ui_kit.toggle` (the switch itself is never
+/// reimplemented). `ui_kit.toggle` owns the whole row width, so `prefix`,
+/// `suffix` and `after` cannot be rendered and are not accepted at all.
+/// The subtitle sits below the 42 px toggle, so a row with a subtitle is
+/// ~66 px tall, not 54 (Rust fits both in 54; the toggle's fixed height
+/// leaves no room). `on_toggle` receives the NEW state.
+/// Ids: `key` (outer col), `key.header.action` (the toggle's button).
+pub fn SwitchRow<Msg>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    subtitle: str,
+    active: bool,
+    below: fn(mut ui.slab.View<Msg>),
+    on_toggle: fn(bool) -> Msg,
+) -> () {
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 6.0 })
+    let colors = ui_kit.SwitchPalette { on: pal.accent_bg(), off: pal.trough(), thumb: white() }
+    ui_kit.toggle(mut v, "header", title, active, on_toggle(!active), colors)
+    if subtitle.len > 0 {
+        v.text_box("subtitle", subtitle, .Fill, .Hug, subtitle_font())
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 16.0, top: 0.0, right: 14.0, bottom: 0.0 }, ink_color: .Some(pal.dimmed()) })
+    }
+    below(mut v)
+    v.end(move outer)
+}
+
+/// Combo row. There is no dropdown/popover primitive in the engine (and the
+/// app's `view_popover.blood` is an app-specific ⌘K popover, not a library
+/// primitive), so the option list expands INLINE below the header instead
+/// of floating, and open state is caller-owned (`open` + `on_open`), not
+/// library-managed. The app closes the menu in its `on()` when it handles
+/// the selection message. With fewer than 2 options there is no popup at
+/// all (matching Rust): the header is static. `on_select` receives the
+/// option id; an unknown `selected` id is shown as-is.
+/// Ids: `key` (outer col), `key.header.action` (header button),
+/// `key.options.<option id>.pick` (option buttons).
+pub fn ComboRow<Msg>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    subtitle: str,
+    options: [ComboOption],
+    selected: str,
+    open: bool,
+    on_open: fn(bool) -> Msg,
+    on_select: fn(str) -> Msg,
+) -> () {
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
+    // Current label: the matching option's label, else the id as-is.
+    let current = selected
+    for i in 0..options.len {
+        if options[i].id == selected { current = options[i].label }
+    }
+    let openable = options.len >= 2
+    let flags = if open && openable { ui.slab.EXPANDED } else { 0u8 }
+    let open_msg = if openable { Option.Some(on_open(!open)) } else { Option.None }
+    pressable_header(mut v, title, pal, subtitle, current, "", .None, title_font(), pal.fg(), pal.dimmed(), .None, .None, 54.0, 8.0, flags, "", .None, |mut v: ui.slab.View<Msg>| -> () {
+        if current.len > 0 {
+            v.text_box("value", current, .Hug, .Hug, title_font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
+        }
+        if openable {
+            v.text_box("chevron", "▾", .Hug, .Hug, title_font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()) })
+            v.decorative()
+        }
+    }, move open_msg)
+    if open && openable {
+        let list = v.col("options", .Fill, .Hug, 0.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets.xy(6.0, 6.0), fill_color: .Some(pal.popover_bg()), radius: MENU_RADIUS, corners: .Rounded, border_w: 1.0, border_color: .Some(pal.separator()) })
+        for i in 0..options.len {
+            let row = v.aligned(options[i].id, .Fill, .Hug, 12.0, .Center)
+            v.spacer("min_h", .Fixed{pt: 0.0}, .Fixed{pt: 32.0})
+            if options[i].id == selected {
+                v.text_box("check", "✓", .Hug, .Hug, title_font())
+                v.style(ui.slab.Style { ink_color: .Some(pal.accent()) })
+                v.decorative()
+            } else {
+                v.spacer("check", .Fixed{pt: 12.0}, .Fixed{pt: 12.0})
+            }
+            v.button_box("pick", options[i].label, .Fill, .Fill, title_font(), on_select(options[i].id))
+            v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 8.0 } })
+            if options[i].id == selected {
+                v.describe(ui.slab.SELECTED, "")
+            }
+            v.end(move row)
+        }
+        v.end(move list)
+    }
+    v.end(move outer)
+}
+
+/// One SpinRow round step button: a 30 px circle, tinted; when blocked
+/// (at the range end) a paint-only circle with no hit target.
+priv fn spin_button<Msg>(mut v: ui.slab.View<Msg>, key: str, glyph: str, blocked: bool, next: f64, on_change: fn(f64) -> Msg, pal: AdwaitaPalette) -> () {
+    if blocked {
+        v.text_box(key, glyph, .Fixed{pt: 30.0}, .Fixed{pt: 30.0}, glyph_font())
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 }, fill_color: .Some(pal.tint(0.10)), radius: 15.0, corners: .Rounded, opacity: 0.5 })
+        v.decorative()
+    } else {
+        v.button_box(key, glyph, .Fixed{pt: 30.0}, .Fixed{pt: 30.0}, glyph_font(), on_change(next))
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 }, fill_color: .Some(pal.tint(0.10)), radius: 15.0, corners: .Rounded })
+    }
+}
+
+/// Spin row: title/subtitle, an editable numeric field, and − / + round
+/// buttons. The buttons are the f64 editors (`on_change` receives the new
+/// value, rounded to `digits` and clamped by `fit_value`). The field is
+/// editable through `on_typed` (a FieldChange the app applies to its own
+/// state); the row cannot bridge a FieldChange to an f64 itself, so typing
+/// and button presses are two separate handlers by necessity. `digits` is
+/// the number of decimals shown (0 for integers). When disabled the field
+/// is replaced by static text (Rust behaviour). `Msg: std.Clone` is
+/// required by the field declaration.
+/// Ids: `key` (outer col), `key.header.field` (the field),
+/// `key.header.decrease` / `key.header.increase` (step buttons).
+pub fn SpinRow<Msg: std.Clone>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    subtitle: str,
+    low: f64,
+    high: f64,
+    value: f64,
+    step: f64,
+    digits: u64,
+    on_change: fn(f64) -> Msg,
+    on_typed: fn(move ui.FieldChange) -> Msg,
+) -> () {
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
+    let header = v.aligned("header", .Fill, .Hug, 6.0, .Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 14.0, top: 2.0, right: 14.0, bottom: 2.0 } })
+    v.spacer("min_h", .Fixed{pt: 0.0}, .Fixed{pt: 50.0})
+    let lab = v.col("labels", .Fill, .Hug, 3.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 6.0 } })
+    labels(mut v, title, subtitle, title_font(), pal.fg(), pal.dimmed())
+    v.end(move lab)
+    let shown = format_fixed(value, digits)
+    if enabled {
+        let f = ui.TextField {}
+        f.set(shown)
+        v.field_in("field", title, .Fixed{pt: 60.0}, .Fixed(34.0), ui.slab.Font.aligned(11.0, ui.FACE_TABULAR_MONO, ui.TextAlign.Right), f, on_typed)
+        v.style(ui.slab.Style { pad: ui.slab.Insets.xy(10.0, 6.0), radius: 6.0, corners: .Rounded, tone: .Sunken, focus_for: v.last_id() })
+    } else {
+        v.text_box("value", shown, .Hug, .Hug, numeric_font())
+        v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
+    }
+    spin_button(mut v, "decrease", "-", value <= low, fit_value(value - step, low, high, digits), on_change, pal)
+    spin_button(mut v, "increase", "+", value >= high, fit_value(value + step, low, high, digits), on_change, pal)
+    v.end(move header)
+    v.end(move outer)
+}
+
+/// Slider row. The slider is visual-only: there is no drag or
+/// pointer-position delivery to messages in the engine, and `v.key`
+/// bindings are global first-match (unsafe with several rows on one screen),
+/// so `on_change` and `step` are accepted for API parity but INERT — the
+/// row never emits them. A window narrower than 450 px puts the title above
+/// the slider (Rust's rule, using the window width as a proxy for the
+/// content width). `slider_width` 0 means flexible (the slider and the
+/// labels share the row width); otherwise the track is that wide.
+/// Ids: `key` (outer col), `key.slider.track`, `key.slider.marks`,
+/// `key.slider.ends`.
+pub fn SliderRow<Msg>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    subtitle: str,
+    low: f64,
+    high: f64,
+    value: f64,
+    step: f64,
+    ends: (str, str),
+    marks: [SliderMark],
+    slider_width: f32,
+    suffix: fn(mut ui.slab.View<Msg>),
+    on_change: fn(f64) -> Msg,
+) -> () {
+    // `on_change` and `step` are inert (see the doc comment above).
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
+    if v.width() < 450.0 {
+        // Title above the slider.
+        let lab = v.col("labels", .Fill, .Hug, 3.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 14.0, top: 8.0, right: 14.0, bottom: 0.0 } })
+        labels(mut v, title, subtitle, title_font(), pal.fg(), pal.dimmed())
+        v.end(move lab)
+        slider(mut v, "slider", pal, low, high, value, marks, ends, slider_width)
+        suffix(mut v)
+    } else {
+        let header = v.aligned("header", .Fill, .Hug, 6.0, .Center)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 14.0, top: 2.0, right: 14.0, bottom: 2.0 } })
+        v.spacer("min_h", .Fixed{pt: 0.0}, .Fixed{pt: 50.0})
+        let lab = v.col("labels", .Fill, .Hug, 3.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 6.0 } })
+        labels(mut v, title, subtitle, title_font(), pal.fg(), pal.dimmed())
+        v.end(move lab)
+        slider(mut v, "slider", pal, low, high, value, marks, ends, slider_width)
+        suffix(mut v)
+        v.end(move header)
+    }
+    v.end(move outer)
+}
+
+/// Entry row: a labelled text field. The field is built on `ui_kit.field`
+/// over a `ui.TextField` the row rebuilds from `text` each frame; the app
+/// owns the real field state and passes its value in as `text` (the caret
+/// returns to the end on each edit, and the app must enforce `max_length`
+/// in `on_change` — the engine has no max-length on fields). Layout follows
+/// Rust: empty text shows the title at body size as the placeholder (the
+/// field's own placeholder, dimmed ink); non-empty text shows the title
+/// small above the field. Inert by engine limitation: `on_apply` (no
+/// Enter-commit route), `on_activate` and `on_leave` (no blur route),
+/// `autofocus` (focus comes from the app via `Effect.Focus`), `secret`
+/// (no password field kind — the text renders UNMASKED rather than faking
+/// bullets, which would corrupt edits), `multiline` (fields are single-line
+/// only; the multiline editor is `ui.editor`, a document editor). When
+/// disabled the field is replaced by static text (Rust behaviour).
+/// `Msg: std.Clone` is required by the field declaration.
+/// Ids: `key` (outer col), `key.header.labels.entry` (the field).
+pub fn EntryRow<Msg: std.Clone>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    error: bool,
+    max_length: u64,
+    suffix: fn(mut ui.slab.View<Msg>),
+    secret: bool,
+    multiline: bool,
+    text: str,
+    autofocus: bool,
+    on_change: fn(move ui.FieldChange) -> Msg,
+    on_apply: Option<fn(str) -> Msg>,
+    move on_activate: Option<Msg>,
+    move on_leave: Option<Msg>,
+) -> () {
+    // Inert by engine limitation (see the doc comment above). The discards
+    // keep the parameters named in the signature for API parity.
+    let _ = on_apply
+    let _ = on_activate
+    let _ = on_leave
+    let _ = secret
+    let _ = multiline
+    let _ = max_length
+    let _ = autofocus
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
+    let header = v.aligned("header", .Fill, .Hug, 6.0, .Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 14.0, top: 8.0, right: 14.0, bottom: 8.0 } })
+    v.spacer("min_h", .Fixed{pt: 0.0}, .Fixed{pt: 38.0})
+    let title_ink = if error { pal.destructive() } else { pal.dimmed() }
+    if enabled {
+        if text.len == 0 {
+            // Empty: the field's placeholder (label = title, dimmed ink)
+            // IS the title; no title text node is drawn.
+            let lab = v.stack("labels", .Fill, .Hug)
+            let f = ui.TextField {}
+            f.set(text)
+            ui_kit.field(mut v, "entry", title, f, on_change)
+            v.style(ui.slab.Style { pad: ui.slab.Insets.xy(10.0, 6.0), radius: 6.0, corners: .Rounded, tone: .Sunken, focus_for: v.last_id(), ink_color: .Some(title_ink) })
+            v.end(move lab)
+        } else {
+            let lab = v.col("labels", .Fill, .Hug, 6.0)
+            v.text_box("title", title, .Fill, .Hug, subtitle_font())
+            v.style(ui.slab.Style { ink_color: .Some(title_ink) })
+            let f = ui.TextField {}
+            f.set(text)
+            ui_kit.field(mut v, "entry", title, f, on_change)
+            v.style(ui.slab.Style { pad: ui.slab.Insets.xy(10.0, 6.0), radius: 6.0, corners: .Rounded, tone: .Sunken, focus_for: v.last_id(), ink_color: .Some(if error { pal.destructive() } else { pal.fg() }) })
+            v.end(move lab)
+        }
+    } else {
+        // Disabled: static body text instead of a field (Rust behaviour).
+        let lab = v.col("labels", .Fill, .Hug, 6.0)
+        v.text_box("title", title, .Fill, .Hug, subtitle_font())
+        v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
+        v.text_box("value", text, .Fill, .Hug, title_font())
+        v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
+        v.end(move lab)
+    }
+    suffix(mut v)
+    v.end(move header)
+    v.end(move outer)
+}
+
+/// Navigation row: title, optional subtitle/value, suffix slot, and a
+/// chevron (›, or ↗ when `external`). Always pressable in Rust; here the
+/// press is `on_activated` (None renders a static row).
+/// Ids: `key` (outer col), `key.header.action` (press button).
+pub fn NavigationRow<Msg>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    subtitle: str,
+    prefix: Option<fn(mut ui.slab.View<Msg>)>,
+    value: str,
+    suffix: fn(mut ui.slab.View<Msg>),
+    external: bool,
+    move on_activated: Option<Msg>,
+) -> () {
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
+    let chevron = if external { "↗" } else { "›" }
+    pressable_header(mut v, title, pal, subtitle, value, "", prefix, title_font(), pal.fg(), pal.dimmed(), .None, .None, 54.0, 8.0, 0u8, "", .None, |mut v: ui.slab.View<Msg>| -> () {
+        if value.len > 0 {
+            v.text_box("value", value, .Hug, .Hug, title_font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()) })
+        }
+        suffix(mut v)
+        v.text_box("chevron", chevron, .Hug, .Hug, title_font())
+        v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
+        v.decorative()
+    }, move on_activated)
+    v.end(move outer)
+}
+
+/// Button row: a centred heading-font title, 44 px tall. `suggested`
+/// fills the header with the accent background and white ink;
+/// `destructive` paints the title in the destructive colour (and wins over
+/// `suggested` for the ink). No subtitle (Rust's ButtonRow does not render
+/// one either).
+/// Ids: `key` (outer col), `key.header.action` (press button).
+pub fn ButtonRow<Msg>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    end_icon: str,
+    suggested: bool,
+    destructive: bool,
+    move on_activated: Option<Msg>,
+) -> () {
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
+    let title_ink = if destructive { pal.destructive() } else if suggested { pal.accent_fg() } else { pal.fg() }
+    let fill = if suggested { Option.Some(pal.accent_bg()) } else { Option.None }
+    let radii = if suggested { .Some(ui.CornerRadii { tl: CARD_RADIUS, tr: CARD_RADIUS, br: CARD_RADIUS, bl: CARD_RADIUS }) } else { .None }
+    pressable_header(mut v, title, pal, "", "", "", .None, heading_center_font(), title_ink, pal.dimmed(), fill, radii, 44.0, 13.0, 0u8, "", .None, |mut v: ui.slab.View<Msg>| -> () {
+        if end_icon.len > 0 {
+            v.icon("end_icon", end_icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .File, pt_size: 16.0, tint: .StyleInk })
+            v.style(ui.slab.Style { ink_color: .Some(title_ink) })
+        }
+    }, move on_activated)
+    v.end(move outer)
+}
+
+/// Radio row: a 20 px radio mark (accent-filled with an 8 px dot when on,
+/// 2 px trough border when off), title/subtitle, suffix and below slots.
+/// There is no Radio a11y role in the engine, so the row is a Button with
+/// the CHECKED flag and the mark is paint-only. The row always emits
+/// `on_activated` when pressed, even when already active: the `!active`
+/// guard lives in the app (a Blood row cannot conditionally emit a
+/// pre-built Msg). (Rust fires the handler only when `!active`.)
+/// Ids: `key` (outer col), `key.header.action` (press button).
+pub fn RadioRow<Msg>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    subtitle: str,
+    active: bool,
+    below: fn(mut ui.slab.View<Msg>),
+    suffix: fn(mut ui.slab.View<Msg>),
+    move on_activated: Option<Msg>,
+) -> () {
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
+    let flags = if active { ui.slab.CHECKED } else { 0u8 }
+    pressable_header(mut v, title, pal, subtitle, "", "", .None, title_font(), pal.fg(), pal.dimmed(), .None, .None, 54.0, 8.0, flags, "", .None, |mut v: ui.slab.View<Msg>| -> () {
+        let mark = v.col("mark", .Fixed{pt: 20.0}, .Fixed{pt: 20.0}, 0.0)
+        v.decorative()
+        if active {
+            v.style(ui.slab.Style { fill_color: .Some(pal.accent_bg()), radius: 10.0, corners: .Rounded, pad: ui.slab.Insets.xy(6.0, 6.0) })
+            v.text_box("dot", "", .Fill, .Fill, title_font())
+            v.style(ui.slab.Style { fill_color: .Some(pal.accent_fg()), radius: 4.0, corners: .Rounded })
+            v.decorative()
+        } else {
+            v.style(ui.slab.Style { border_w: 2.0, border_color: .Some(pal.trough()), radius: 10.0, corners: .Rounded })
+            v.spacer("pad", .Fill, .Fill)
+        }
+        v.end(move mark)
+        suffix(mut v)
+    }, move on_activated)
+    below(mut v)
+    v.end(move outer)
+}
+
+/// Expander row: a pressable header (title, subtitle, value, optional
+/// enable switch, arrow) plus child rows shown when open. The arrow is ▸
+/// closed / ▾ open, accent-coloured when open, dimmed when closed. The
+/// header gets top-only 12 px radii and the children bottom-only 12 px
+/// radii when open, with a 1 px separator line between them; when closed
+/// the row has no radii of its own (the list container owns them). When an
+/// enable switch is present and off, the children are hidden and the header
+/// press does nothing (Rust behaviour); turning the switch on must also
+/// open the expander, which the app does when it handles the toggle
+/// message. The enable switch is `ui_kit.toggle` in a fixed 44 px
+/// container with an empty label: Switch role + checked state, but
+/// unnamed (the toggle's label is the row title, so it cannot serve as a
+/// trailing control with its own accessible name).
+/// Ids: `key` (outer col), `key.header.action` (header button),
+/// `key.header.enable.switch.action` (enable switch button),
+/// `key.children` (child rows).
+pub fn ExpanderRow<Msg>(
+    mut v: ui.slab.View<Msg>,
+    key: str,
+    title: str,
+    pal: AdwaitaPalette,
+    enabled: bool,
+    visible: bool,
+    subtitle: str,
+    open: bool,
+    prefix: Option<fn(mut ui.slab.View<Msg>)>,
+    value: str,
+    enable_switch: Option<EnableSwitch<Msg>>,
+    child_rows: fn(mut ui.slab.View<Msg>),
+    on_open: fn(bool) -> Msg,
+) -> () {
+    if !visible { return }
+    let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
+    let enable_on = if enable_switch is .Some(sw) { sw.active } else { true }
+    let show = open && enable_on
+    // Header press is inert while the enable switch is off (Rust).
+    let open_msg = if enable_on { Option.Some(on_open(!open)) } else { Option.None }
+    let radii = if show { .Some(ui.CornerRadii { tl: CARD_RADIUS, tr: CARD_RADIUS, br: 0.0, bl: 0.0 }) } else { .None }
+    let flags = if show { ui.slab.EXPANDED } else { 0u8 }
+    pressable_header(mut v, title, pal, subtitle, value, "", prefix, title_font(), pal.fg(), pal.dimmed(), .None, radii, 54.0, 8.0, flags, "", .None, |mut v: ui.slab.View<Msg>| -> () {
+        if value.len > 0 {
+            v.text_box("value", value, .Hug, .Hug, title_font())
+            v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
+        }
+        if enable_switch is .Some(sw) {
+            let swc = v.row("enable", .Fixed{pt: 44.0}, .Fixed{pt: 42.0}, 0.0)
+            ui_kit.toggle(mut v, "switch", "", sw.active, sw.on_toggle(!sw.active), ui_kit.SwitchPalette { on: pal.accent_bg(), off: pal.trough(), thumb: white() })
+            v.end(move swc)
+        }
+        let arrow = if show { "▾" } else { "▸" }
+        v.text_box("arrow", arrow, .Hug, .Hug, title_font())
+        v.style(ui.slab.Style { ink_color: .Some(if show { pal.accent() } else { pal.dimmed() }), opacity: if enable_on { 1.0 } else { 0.5 } })
+        v.decorative()
+    }, move open_msg)
+    if show {
+        // Separator + tinted children, bottom corners only.
+        v.text_box("separator", "", .Fill, .Fixed{pt: 1.0}, title_font())
+        v.style(ui.slab.Style { fill_color: .Some(pal.separator()) })
+        v.decorative()
+        let kids = v.col("children", .Fill, .Hug, 0.0)
+        v.style(ui.slab.Style { fill_color: .Some(pal.tint(0.02)), radii: .Some(ui.CornerRadii { tl: 0.0, tr: 0.0, br: CARD_RADIUS, bl: CARD_RADIUS }) })
+        child_rows(mut v)
+        v.end(move kids)
+    }
+    v.end(move outer)
+}
