@@ -1,4 +1,3 @@
-
 /// Adwaita widgets (widgets; see `crates/rune-adwaita/src/widgets.rs` and
 /// `src/controls.rs` for the switch, check button and slider).
 ///
@@ -21,14 +20,13 @@
 /// - `hbox` and `vbox` are NOT reimplemented: `v.row` and `v.col` are
 ///   already the engine equivalents. `wrap_box` below is a plain row: the
 ///   engine has no wrapping layout, so it may overflow.
+namespace blood_adwaita.widgets
 
 /// A container. `child` renders the content inside; a function pointer
 /// cannot capture, so content that needs locals must be rendered by a
 /// named function. `margin` is (x, y) in points; `centered` centres the
 /// content in the available space; `expand` fills the available width;
 /// `card` paints the Adwaita card background.
-namespace blood_adwaita.widgets
-
 pub fn container<Msg>(mut v: ui.slab.View<Msg>, key: str, margin_x: f32, margin_y: f32, centered: bool, expand: bool, card: bool, child: fn(mut ui.slab.View<Msg>), p: blood_adwaita.AdwaitaPalette) {
     let outer = v.stack(key, if expand { .Fill } else { .Hug }, .Hug)
     v.style(ui.slab.Style {

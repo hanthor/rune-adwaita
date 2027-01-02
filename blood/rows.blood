@@ -16,7 +16,7 @@
 //   numeric values tabular-mono. (Blood OutlineText metrics differ slightly
 //   from a real host font; `title_zone` below is sized for the host.)
 // - Slots (`prefix`, `suffix`, `below`, child rows) are
-//   `fn(mut v: ui.slab.View<Msg>) -> ()`; pass `no_slot` when a slot is
+//   `fn(mut ui.slab.View<Msg>)`; pass `no_slot` when a slot is
 //   empty. A slot may draw interactive content; it must construct its Msg
 //   fresh on every frame. `prefix` is `Option<fn...>` (not a bare slot)
 //   because its presence shifts the title right by 22 px in pressable rows.
@@ -279,7 +279,7 @@ priv fn pressable_header<Msg>(
     subtitle: str,
     value: str,
     icon: str,
-    prefix: Option<fn(mut v: ui.slab.View<Msg>) -> ()>,
+    prefix: Option<fn(mut ui.slab.View<Msg>)>,
     font: ui.slab.Font,
     title_ink: ui.Color,
     sub_ink: ui.Color,
@@ -290,7 +290,7 @@ priv fn pressable_header<Msg>(
     a11y_flags: u8,
     button_label: str,
     move button_on_press: Option<Msg>,
-    content: fn(mut v: ui.slab.View<Msg>) -> (),
+    content: fn(mut ui.slab.View<Msg>),
     move on_activated: Option<Msg>,
 ) -> () {
     let title_x = 14.0 + (if prefix.is_some() { 22.0 } else { 0.0 }) + (if icon.len > 0 { 22.0 } else { 0.0 })
@@ -472,9 +472,9 @@ pub fn ActionRow<Msg>(
     toggle_labels: [str],
     toggle_active: u64,
     toggle_on_select: fn(u64) -> Msg,
-    suffix: fn(mut v: ui.slab.View<Msg>) -> (),
-    prefix: Option<fn(mut v: ui.slab.View<Msg>) -> ()>,
-    below: fn(mut v: ui.slab.View<Msg>) -> (),
+    suffix: fn(mut ui.slab.View<Msg>),
+    prefix: Option<fn(mut ui.slab.View<Msg>)>,
+    below: fn(mut ui.slab.View<Msg>),
     shortcut: Option<str>,
     move on_activated: Option<Msg>,
 ) -> () {
@@ -523,7 +523,7 @@ pub fn SwitchRow<Msg>(
     visible: bool,
     subtitle: str,
     active: bool,
-    below: fn(mut v: ui.slab.View<Msg>) -> (),
+    below: fn(mut ui.slab.View<Msg>),
     on_toggle: fn(bool) -> Msg,
 ) -> () {
     if !visible { return }
@@ -698,7 +698,7 @@ pub fn SliderRow<Msg>(
     ends: (str, str),
     marks: [SliderMark],
     slider_width: f32,
-    suffix: fn(mut v: ui.slab.View<Msg>) -> (),
+    suffix: fn(mut ui.slab.View<Msg>),
     on_change: fn(f64) -> Msg,
 ) -> () {
     // `on_change` and `step` are inert (see the doc comment above).
@@ -752,7 +752,7 @@ pub fn EntryRow<Msg: std.Clone>(
     visible: bool,
     error: bool,
     max_length: u64,
-    suffix: fn(mut v: ui.slab.View<Msg>) -> (),
+    suffix: fn(mut ui.slab.View<Msg>),
     secret: bool,
     multiline: bool,
     text: str,
@@ -823,9 +823,9 @@ pub fn NavigationRow<Msg>(
     enabled: bool,
     visible: bool,
     subtitle: str,
-    prefix: Option<fn(mut v: ui.slab.View<Msg>) -> ()>,
+    prefix: Option<fn(mut ui.slab.View<Msg>)>,
     value: str,
-    suffix: fn(mut v: ui.slab.View<Msg>) -> (),
+    suffix: fn(mut ui.slab.View<Msg>),
     external: bool,
     move on_activated: Option<Msg>,
 ) -> () {
@@ -894,8 +894,8 @@ pub fn RadioRow<Msg>(
     visible: bool,
     subtitle: str,
     active: bool,
-    below: fn(mut v: ui.slab.View<Msg>) -> (),
-    suffix: fn(mut v: ui.slab.View<Msg>) -> (),
+    below: fn(mut ui.slab.View<Msg>),
+    suffix: fn(mut ui.slab.View<Msg>),
     move on_activated: Option<Msg>,
 ) -> () {
     if !visible { return }
@@ -945,10 +945,10 @@ pub fn ExpanderRow<Msg>(
     visible: bool,
     subtitle: str,
     open: bool,
-    prefix: Option<fn(mut v: ui.slab.View<Msg>) -> ()>,
+    prefix: Option<fn(mut ui.slab.View<Msg>)>,
     value: str,
     enable_switch: Option<EnableSwitch<Msg>>,
-    child_rows: fn(mut v: ui.slab.View<Msg>) -> (),
+    child_rows: fn(mut ui.slab.View<Msg>),
     on_open: fn(bool) -> Msg,
 ) -> () {
     if !visible { return }

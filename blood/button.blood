@@ -1,4 +1,3 @@
-
 /// Adwaita buttons (buttons; see `crates/rune-adwaita/src/button.rs`).
 ///
 /// A button is a stack holding a real `button_box` hit target (its label is
@@ -17,7 +16,6 @@
 ///   `circular`, a single `radius` otherwise, or the caller-supplied
 ///   `radii` (SplitButton's joined halves). The engine does not squircle
 ///   small radii the way Adwaita does; the shape is approximate.
-
 namespace blood_adwaita.button
 
 @budget(max_heap_allocs: 0)
