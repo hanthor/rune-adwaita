@@ -57,8 +57,10 @@ impl ui.slab.App<Msg> for Widgets {
         blood_adwaita.widgets.check_button(mut v, "chk", "Remember me", s.check_on, false, true, Msg.ToggleCheck, pal)
         blood_adwaita.widgets.check_button(mut v, "rad", "Option A", s.radio_on, true, true, Msg.ToggleRadio, pal)
         blood_adwaita.widgets.slider(mut v, "vol", "Volume", s.volume, 0.0, 100.0, 10.0, [blood_adwaita.widgets.SliderMark { value: 0.0, label: "Low" }, blood_adwaita.widgets.SliderMark { value: 50.0, label: "Mid" }, blood_adwaita.widgets.SliderMark { value: 100.0, label: "High" }], true, Option.None, true, set_volume, pal)
-        blood_adwaita.widgets.entry(mut v, "name", "Name", s.name, "Type a name", Option.Some("edit-find-symbolic"), Option.None, false, false, true, name_change, pal)
-        blood_adwaita.widgets.entry(mut v, "disabled-name", "Disabled", ui.TextField { value: "off" }, "", Option.None, Option.None, false, false, false, name_change, pal)
+        let mut name_field = s.name.clone()
+        let mut off_field = ui.TextField { value: "off" }
+        blood_adwaita.widgets.entry(mut v, "name", "Name", mut name_field, "Type a name", Option.Some("edit-find-symbolic"), Option.None, false, false, true, name_change, pal)
+        blood_adwaita.widgets.entry(mut v, "disabled-name", "Disabled", mut off_field, "", Option.None, Option.None, false, false, false, name_change, pal)
         blood_adwaita.widgets.progress_bar(mut v, "p25", 0.25, "Quarter", pal)
         blood_adwaita.widgets.progress_bar(mut v, "p75", 0.75, "Three quarters", pal)
         blood_adwaita.widgets.spinner(mut v, "spin", 64.0, true, pal)
@@ -205,7 +207,7 @@ test "label styles differ by kind; avatar and shortcut text match Rust" {
     let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
     assert pal.label(blood_adwaita.LabelKind.Title1).size_px > pal.label(blood_adwaita.LabelKind.Body).size_px
     assert pal.label(blood_adwaita.LabelKind.Title1).size_px > pal.label(blood_adwaita.LabelKind.Title2).size_px
-    assert pal.label(blood_adwaita.LabelKind.Heading).weight == 700u64
+    assert pal.label(blood_adwaita.LabelKind.Heading).weight == 700.0
     assert pal.label(blood_adwaita.LabelKind.Monospace).mono
     assert pal.label(blood_adwaita.LabelKind.Caption).size_px < pal.label(blood_adwaita.LabelKind.Body).size_px
     assert blood_adwaita.widgets.avatar_initials("ada king lovelace") == "AL"

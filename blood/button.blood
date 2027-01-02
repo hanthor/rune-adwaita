@@ -103,7 +103,7 @@ pub fn adw_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, style: Bu
         fill_color: .Some(fill),
         ink_color: .Some(ui.Color.clear()),
         border_w: if colors.border is Option.Some { value: _ } { 1.0 } else { 0.0 },
-        border_color: if colors.border is Option.Some { value: b } { b } else { ui.Color.clear() },
+        border_color: if colors.border is Option.Some { value: b } { .Some(b) } else { .Some(ui.Color.clear()) },
         opacity: if enabled { 1.0 } else { 0.5 },
     })
     if !enabled { v.describe(ui.slab.DISABLED, "") }

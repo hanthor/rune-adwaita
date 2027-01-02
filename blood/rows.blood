@@ -365,7 +365,7 @@ priv fn pressable_header<Msg>(
 /// centred under an arbitrary mark); the `ends` words carry the labels.
 priv fn slider<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, low: f64, high: f64, value: f64, marks: [SliderMark], ends: (str, str), width: f32) -> () {
     let at = slider_fraction(value, low, high)
-    let w = if width > 0.0 { .Fixed{pt: width} } else { .Fill }
+    let w = if width > 0.0 { ui.slab.Len.Fixed{pt: width} } else { .Fill }
     let col = v.col(key, w, .Hug, 0.0)
     // Track: 28 px high (PAD 12 + BAR 4 + PAD 12).
     let track = v.stack("track", .Fill, .Fixed{pt: 28.0})
@@ -571,7 +571,7 @@ pub fn ComboRow<Msg>(
     }
     let openable = options.len >= 2
     let flags = if open && openable { ui.slab.EXPANDED } else { 0u8 }
-    let open_msg = if openable { .Some(on_open(!open)) } else { .None }
+    let open_msg = if openable { Option.Some(on_open(!open)) } else { Option.None }
     pressable_header(mut v, title, pal, subtitle, current, "", .None, title_font(), pal.fg(), pal.dimmed(), .None, .None, 54.0, 8.0, flags, "", .None, |mut v: ui.slab.View<Msg>| -> () {
         if current.len > 0 {
             v.text_box("value", current, .Hug, .Hug, title_font())
@@ -662,7 +662,7 @@ pub fn SpinRow<Msg: std.Clone>(
         let f = ui.TextField {}
         f.set(shown)
         v.field_in("field", title, .Fixed{pt: 60.0}, .Fixed(34.0), ui.slab.Font.aligned(11.0, ui.FACE_TABULAR_MONO, ui.TextAlign.Right), f, on_typed)
-        v.style(ui.slab.Style { pad: ui.slab.Insets.xy(10.0, 6.0), radius: 6.0, corners: .Rounded, tone: .Sunken, focus_for: .Some(v.last_id()) })
+        v.style(ui.slab.Style { pad: ui.slab.Insets.xy(10.0, 6.0), radius: 6.0, corners: .Rounded, tone: .Sunken, focus_for: v.last_id() })
     } else {
         v.text_box("value", shown, .Hug, .Hug, numeric_font())
         v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
@@ -785,7 +785,7 @@ pub fn EntryRow<Msg: std.Clone>(
             let f = ui.TextField {}
             f.set(text)
             ui_kit.field(mut v, "entry", title, f, on_change)
-            v.style(ui.slab.Style { pad: ui.slab.Insets.xy(10.0, 6.0), radius: 6.0, corners: .Rounded, tone: .Sunken, focus_for: .Some(v.last_id()), ink_color: .Some(title_ink) })
+            v.style(ui.slab.Style { pad: ui.slab.Insets.xy(10.0, 6.0), radius: 6.0, corners: .Rounded, tone: .Sunken, focus_for: v.last_id(), ink_color: .Some(title_ink) })
             v.end(move lab)
         } else {
             let lab = v.col("labels", .Fill, .Hug, 6.0)
@@ -794,7 +794,7 @@ pub fn EntryRow<Msg: std.Clone>(
             let f = ui.TextField {}
             f.set(text)
             ui_kit.field(mut v, "entry", title, f, on_change)
-            v.style(ui.slab.Style { pad: ui.slab.Insets.xy(10.0, 6.0), radius: 6.0, corners: .Rounded, tone: .Sunken, focus_for: .Some(v.last_id()), ink_color: .Some(if error { pal.destructive() } else { pal.fg() }) })
+            v.style(ui.slab.Style { pad: ui.slab.Insets.xy(10.0, 6.0), radius: 6.0, corners: .Rounded, tone: .Sunken, focus_for: v.last_id(), ink_color: .Some(if error { pal.destructive() } else { pal.fg() }) })
             v.end(move lab)
         }
     } else {
@@ -866,7 +866,7 @@ pub fn ButtonRow<Msg>(
     if !visible { return }
     let outer = row_outer(mut v, key, enabled, ui.slab.Insets.zero())
     let title_ink = if destructive { pal.destructive() } else if suggested { pal.accent_fg() } else { pal.fg() }
-    let fill = if suggested { .Some(pal.accent_bg()) } else { .None }
+    let fill = if suggested { Option.Some(pal.accent_bg()) } else { Option.None }
     let radii = if suggested { .Some(ui.CornerRadii { tl: CARD_RADIUS, tr: CARD_RADIUS, br: CARD_RADIUS, bl: CARD_RADIUS }) } else { .None }
     pressable_header(mut v, title, pal, "", "", "", .None, heading_center_font(), title_ink, pal.dimmed(), fill, radii, 44.0, 13.0, 0u8, "", .None, |mut v: ui.slab.View<Msg>| -> () {
         if end_icon.len > 0 {
@@ -956,7 +956,7 @@ pub fn ExpanderRow<Msg>(
     let enable_on = if enable_switch is .Some(sw) { sw.active } else { true }
     let show = open && enable_on
     // Header press is inert while the enable switch is off (Rust).
-    let open_msg = if enable_on { .Some(on_open(!open)) } else { .None }
+    let open_msg = if enable_on { Option.Some(on_open(!open)) } else { Option.None }
     let radii = if show { .Some(ui.CornerRadii { tl: CARD_RADIUS, tr: CARD_RADIUS, br: 0.0, bl: 0.0 }) } else { .None }
     let flags = if show { ui.slab.EXPANDED } else { 0u8 }
     pressable_header(mut v, title, pal, subtitle, value, "", prefix, title_font(), pal.fg(), pal.dimmed(), .None, radii, 54.0, 8.0, flags, "", .None, |mut v: ui.slab.View<Msg>| -> () {

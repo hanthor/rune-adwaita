@@ -259,7 +259,7 @@ pub struct AdwaitaPalette {
 }
 
 @budget(max_heap_allocs: 0)
-pub fn AdwaitaPalette.dark(p: AdwaitaPalette) -> bool { p.mode == ui.Theme.Dark }
+pub fn AdwaitaPalette.dark(p: AdwaitaPalette) -> bool { p.mode is ui.Theme.Dark }
 
 @budget(max_heap_allocs: 0)
 pub fn AdwaitaPalette.window_bg(p: AdwaitaPalette) -> ui.Color {

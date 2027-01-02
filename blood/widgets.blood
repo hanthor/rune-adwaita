@@ -85,7 +85,7 @@ pub fn label<Msg>(mut v: ui.slab.View<Msg>, key: str, text: str, style: blood_ad
         v.style(ui.slab.Style { ink_color: .Some(ink) })
         v.text_in("bold", bold_words, ui.slab.Font.sized(font.size_pt, ui.FACE_BOLD))
         v.style(ui.slab.Style { ink_color: .Some(ink) })
-        let rest = std.text.join(parts.slice(1, parts.len), bold_words)
+        let rest = std.text.join(parts.slice(1, parts.len()), bold_words)
         if !rest.is_empty() {
             v.text_in("after", rest, font)
             v.style(ui.slab.Style { ink_color: .Some(ink) })
@@ -141,7 +141,7 @@ pub fn avatar_initials(name: str) -> str {
     let first = ""
     let last = ""
     let found = 0u64
-    for i in 0..words.len {
+    for i in 0..words.len() {
         if !words[i].is_empty() {
             if found == 0u64 { first = words[i] }
             last = words[i]
@@ -329,7 +329,7 @@ pub fn switch<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, checked: bool
     })
     let rail = v.aligned("rail", .Fill, .Fill, 0.0, ui.slab.Align.Center)
     v.spacer("pad", .Fixed { pt: 2.0 }, .Fill)
-    let thumb_rect = size.thumb(size, size.thumb_pos(checked, 0.0), false)
+    let thumb_rect = size.thumb(if checked { 1.0 } else { 0.0 }, 0.0)
     let thumb = v.stack("thumb", .Fixed { pt: thumb_rect.w }, .Fixed { pt: thumb_rect.h })
     v.style(ui.slab.Style {
         corners: ui.CornerShape.Capsule,
@@ -512,7 +512,7 @@ pub fn slider<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, value: f32, l
     let g = v.grid("zones", .Fill, .Fill, 0.0)
     for _ in 0..zones { v.track(g, ui.slab.Track.Fr { n: 1.0 }) }
     for z in 0..zones {
-        let cell = v.stack("zone-$z", .Fill, .Fill, 0.0)
+        let cell = v.stack("zone-$z", .Fill, .Fill)
         if filled && z <= active {
             let fillc = v.aligned("fill", .Fill, .Fill, 0.0, ui.slab.Align.Center)
             let fillbar = v.col("fillbar", .Fill, .Fixed { pt: 4.0 }, 0.0)
@@ -658,20 +658,20 @@ pub struct Menu {
 pub fn Menu.new() -> Menu { Menu { items: [], breaks: [] } }
 
 /// Append a plain item.
-pub fn Menu.item(mut m: Menu, label: str) -> Menu {
+pub fn Menu.item(move m: Menu, label: str) -> Menu {
     m.items.push(MenuItem { label: label.clone(), checked: Option.None, enabled: true })
     m
 }
 
 /// Append a check item, checked or not.
-pub fn Menu.check_item(mut m: Menu, label: str, checked: bool) -> Menu {
+pub fn Menu.check_item(move m: Menu, label: str, checked: bool) -> Menu {
     m.items.push(MenuItem { label: label.clone(), checked: .Some(checked), enabled: true })
     m
 }
 
 /// Start a new section before the next item appended.
-pub fn Menu.section(mut m: Menu) -> Menu {
-    m.breaks.push(m.items.len)
+pub fn Menu.section(move m: Menu) -> Menu {
+    m.breaks.push(m.items.len())
     m
 }
 
@@ -689,7 +689,7 @@ pub fn menu_panel<Msg>(mut v: ui.slab.View<Msg>, key: str, menu: Menu, pick: fn(
     v.spacer("minw", .Fixed { pt: 160.0 }, .Fixed { pt: 0.0 })
     let list = v.col("list", .Hug, .Hug, 0.0)
     v.style(ui.slab.Style { pad: ui.slab.Insets.xy(6.0, 6.0) })
-    for i in 0..menu.items.len {
+    for i in 0..menu.items.len() {
         if i > 0u64 && menu.breaks.contains(i) {
             let sep = v.stack("sep-$i", .Fill, .Fixed { pt: 1.0 })
             v.style(ui.slab.Style { pad: ui.slab.Insets.xy(0.0, 6.0), fill_color: .Some(p.border()) })
@@ -735,7 +735,7 @@ pub fn menu_panel<Msg>(mut v: ui.slab.View<Msg>, key: str, menu: Menu, pick: fn(
 pub fn menu_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: Option<str>, raised: bool, open: bool, radii: Option<ui.CornerRadii>, move on_toggle: Msg, menu: Menu, pick: fn(u64) -> Msg, p: blood_adwaita.AdwaitaPalette) {
     let col = v.col(key, .Hug, .Hug, 0.0)
     let style = if raised { blood_adwaita.button.ButtonStyle.Regular } else { blood_adwaita.button.ButtonStyle.Flat }
-    let open_fill = if open { .Some(p.tint(if raised { 0.3 } else { 0.16 })) } else { .None }
+    let open_fill = if open { Option.Some(p.tint(if raised { 0.3 } else { 0.16 })) } else { Option.None }
     if icon is Option.Some { value: name } {
         blood_adwaita.button.adw_button(mut v, "button", label, style, Option.Some(name), Option.None, false, false, false, 34.0, true, open_fill, radii, move on_toggle, p)
     } else {
@@ -963,7 +963,7 @@ pub fn shortcut_modifier(name: str) -> str {
     else if lower == "super" || lower == "mod4" || lower == "meta" { "Super" }
     else if lower == "alt" || lower == "mod1" { "Alt" }
     else if lower == "shift" || lower == "shft" { "Shift" }
-    else { name }
+    else { name.clone() }
 }
 
 /// Map one GTK accelerator key name to its display form. Single ASCII
@@ -1017,9 +1017,9 @@ pub fn shortcut_keys(accelerator: str) -> Vec<str> {
     let keys: Vec<str> = Vec.new()
     if accelerator.is_empty() { return keys }
     let bits = accelerator.split(">")
-    for i in 0..bits.len {
+    for i in 0..bits.len() {
         let bit = bits[i]
-        if i + 1u64 < bits.len {
+        if i + 1u64 < bits.len() {
             let name = if bit.starts_with("<") { bit[1..] } else { bit }
             keys.push(shortcut_modifier(name))
         } else {
@@ -1038,7 +1038,7 @@ pub fn shortcut_text(accelerator: str) -> str {
     if accelerator.is_empty() { return "" }
     let parts: Vec<str> = Vec.new()
     let accs = accelerator.split(" ")
-    for i in 0..accs.len {
+    for i in 0..accs.len() {
         if !accs[i].is_empty() {
             parts.push(std.text.join(shortcut_keys(accs[i]), "+"))
         }
@@ -1057,7 +1057,7 @@ pub fn shortcut_label<Msg>(mut v: ui.slab.View<Msg>, key: str, accelerator: str,
     v.describe(0u8, shortcut_text(accelerator))
     let k = 0u64
     let accs = accelerator.split(" ")
-    for ai in 0..accs.len {
+    for ai in 0..accs.len() {
         let acc = accs[ai]
         if acc.is_empty() { continue }
         if ai > 0u64 {
@@ -1066,7 +1066,7 @@ pub fn shortcut_label<Msg>(mut v: ui.slab.View<Msg>, key: str, accelerator: str,
             k = k + 1u64
         }
         let keys = shortcut_keys(acc)
-        for ki in 0..keys.len {
+        for ki in 0..keys.len() {
             if ki > 0u64 {
                 v.text_in("plus-$k", "+", p.body().font())
                 v.style(ui.slab.Style { ink_color: .Some(p.dimmed()) })
@@ -1201,17 +1201,17 @@ fn paragraph_segments(text: str, links: [ParagraphLink]) -> Vec<ParaSeg> {
         let word = links[li].words
         if word.is_empty() { continue }
         let next: Vec<ParaSeg> = Vec.new()
-        for si in 0..segs.len {
+        for si in 0..segs.len() {
             let seg = segs[si]
             if seg.link is Option.Some { value: _ } {
                 next.push(ParaSeg { text: seg.text.clone(), link: seg.link })
             } else {
                 let parts = seg.text.split(word)
-                for pi in 0..parts.len {
+                for pi in 0..parts.len() {
                     if !parts[pi].is_empty() {
                         next.push(ParaSeg { text: parts[pi].clone(), link: Option.None })
                     }
-                    if pi + 1u64 < parts.len {
+                    if pi + 1u64 < parts.len() {
                         next.push(ParaSeg { text: word.clone(), link: .Some(li) })
                     }
                 }
@@ -1245,7 +1245,7 @@ pub fn paragraph<Msg>(mut v: ui.slab.View<Msg>, key: str, text: str, links: [Par
     }
     let row = v.row(key, .Hug, .Hug, 0.0)
     let segs = paragraph_segments(text, links)
-    for si in 0..segs.len {
+    for si in 0..segs.len() {
         let seg = segs[si]
         if seg.link is Option.Some { value: li } {
             v.button_box("link-$si", seg.text, .Hug, .Hug, font, link_msg(li))
