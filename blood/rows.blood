@@ -323,7 +323,7 @@ priv fn pressable_header<Msg>(
             v.end(move pre)
         }
         if icon.len > 0 {
-            v.icon("icon", icon, ui.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .File, pt_size: 16.0, tint: .StyleInk })
+            v.icon("icon", icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .File, pt_size: 16.0, tint: .StyleInk })
             v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
         }
         v.spacer("gap", .Fill, .Hug)
@@ -342,7 +342,7 @@ priv fn pressable_header<Msg>(
             v.end(move pre)
         }
         if icon.len > 0 {
-            v.icon("icon", icon, ui.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .File, pt_size: 16.0, tint: .StyleInk })
+            v.icon("icon", icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .File, pt_size: 16.0, tint: .StyleInk })
             v.style(ui.slab.Style { ink_color: .Some(pal.fg()) })
         }
         let lab = v.col("labels", .Fill, .Hug, 3.0)
@@ -870,7 +870,7 @@ pub fn ButtonRow<Msg>(
     let radii = if suggested { .Some(ui.CornerRadii { tl: CARD_RADIUS, tr: CARD_RADIUS, br: CARD_RADIUS, bl: CARD_RADIUS }) } else { .None }
     pressable_header(mut v, title, pal, "", "", "", .None, heading_center_font(), title_ink, pal.dimmed(), fill, radii, 44.0, 13.0, 0u8, "", .None, |mut v: ui.slab.View<Msg>| -> () {
         if end_icon.len > 0 {
-            v.icon("end_icon", end_icon, ui.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .File, pt_size: 16.0, tint: .StyleInk })
+            v.icon("end_icon", end_icon, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .File, pt_size: 16.0, tint: .StyleInk })
             v.style(ui.slab.Style { ink_color: .Some(title_ink) })
         }
     }, move on_activated)

@@ -18,7 +18,6 @@
 ///   small radii the way Adwaita does; the shape is approximate.
 namespace blood_adwaita.button
 
-@budget(max_heap_allocs: 0)
 pub enum ButtonStyle { Regular, Flat, Suggested, Destructive }
 
 /// Resting colours for one `ButtonStyle`. `hover` and `press` are the fills
