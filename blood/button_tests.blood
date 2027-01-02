@@ -1,0 +1,134 @@
+namespace blood_adwaita.button_tests
+
+@derive(Eq, Show, Copy)
+pub enum Msg { Pressed, Other }
+
+@derive(Copy)
+pub struct Buttons {
+    presses: u64 = 0
+    other: u64 = 0
+}
+
+impl ui.slab.App<Msg> for Buttons {
+    fn draw(s: Buttons, mut v: ui.slab.View<Msg>) {
+        let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+        let _ = s
+        let root = v.col("root", .Fill, .Fill, 0.0)
+        blood_adwaita.button.button(mut v, "regular", "Save", blood_adwaita.button.ButtonStyle.Regular, Option.None, true, false, false, 34.0, true, Msg.Pressed, pal)
+        blood_adwaita.button.button(mut v, "flat", "Cancel", blood_adwaita.button.ButtonStyle.Flat, Option.None, true, false, false, 34.0, true, Msg.Pressed, pal)
+        blood_adwaita.button.button(mut v, "suggested", "Confirm", blood_adwaita.button.ButtonStyle.Suggested, Option.None, true, false, false, 34.0, true, Msg.Pressed, pal)
+        blood_adwaita.button.button(mut v, "destructive", "Delete", blood_adwaita.button.ButtonStyle.Destructive, Option.None, true, false, false, 34.0, true, Msg.Pressed, pal)
+        blood_adwaita.button.button(mut v, "pill", "Get Started", blood_adwaita.button.ButtonStyle.Suggested, Option.None, true, true, false, 34.0, true, Msg.Pressed, pal)
+        blood_adwaita.button.button(mut v, "wide", "Go", blood_adwaita.button.ButtonStyle.Regular, Option.None, true, false, false, 120.0, true, Msg.Pressed, pal)
+        blood_adwaita.button.button(mut v, "disabled", "Disabled", blood_adwaita.button.ButtonStyle.Regular, Option.None, true, false, false, 34.0, false, Msg.Pressed, pal)
+        blood_adwaita.button.icon_button(mut v, "icon", "pan-down-symbolic", "Menu", true, Msg.Other, pal)
+        v.end(move root)
+    }
+    fn on(mut s: Buttons, msg: Msg) -> ui.Cmd<Msg> {
+        match msg {
+            Msg.Pressed => s.presses += 1u64
+            Msg.Other => s.other += 1u64
+        }
+        ui.Cmd.none<Msg>()
+    }
+}
+
+test "button colors match the Rust mapping" {
+    let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    let regular = blood_adwaita.button.ButtonStyle.Regular.colors(pal)
+    assert regular.fill == pal.tint(0.1)
+    assert regular.hover == pal.tint(0.15)
+    assert regular.press == pal.tint(0.3)
+    assert regular.ink == pal.fg()
+    let flat = blood_adwaita.button.ButtonStyle.Flat.colors(pal)
+    assert flat.fill == ui.Color.clear()
+    assert flat.hover == pal.tint(0.07)
+    assert flat.press == pal.tint(0.16)
+    assert flat.ink == pal.fg()
+    let suggested = blood_adwaita.button.ButtonStyle.Suggested.colors(pal)
+    assert suggested.fill == pal.accent_bg()
+    assert suggested.ink == pal.accent_fg()
+    let destructive = blood_adwaita.button.ButtonStyle.Destructive.colors(pal)
+    assert destructive.fill == blood_adwaita.with_alpha(pal.destructive(), 0.15)
+    assert destructive.hover == blood_adwaita.with_alpha(pal.destructive(), 0.2)
+    assert destructive.press == blood_adwaita.with_alpha(pal.destructive(), 0.35)
+    assert destructive.ink == pal.destructive()
+    assert regular.fill != flat.fill && regular.fill != suggested.fill && suggested.fill != destructive.fill
+    // Light mode: the same mapping, different values.
+    let light = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Light, accent: blood_adwaita.Accent.Blue }
+    assert blood_adwaita.button.ButtonStyle.Regular.colors(light).fill == light.tint(0.1)
+    assert blood_adwaita.button.ButtonStyle.Suggested.colors(light).fill == light.accent_bg()
+}
+
+test "button styles render distinctly" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 400.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Buttons {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+    let regular_ix = (w.slab.v.decl.find(ui.key("root").child("regular").child("hit")) ?? 0u32).to_u64()
+    let regular_fill = w.slab.v.decl.style_of(regular_ix).fill_color
+    let flat_ix = (w.slab.v.decl.find(ui.key("root").child("flat").child("hit")) ?? 0u32).to_u64()
+    let flat_fill = w.slab.v.decl.style_of(flat_ix).fill_color
+    let suggested_ix = (w.slab.v.decl.find(ui.key("root").child("suggested").child("hit")) ?? 0u32).to_u64()
+    let suggested_fill = w.slab.v.decl.style_of(suggested_ix).fill_color
+    let destructive_ix = (w.slab.v.decl.find(ui.key("root").child("destructive").child("hit")) ?? 0u32).to_u64()
+    let destructive_fill = w.slab.v.decl.style_of(destructive_ix).fill_color
+    assert regular_fill == .Some(pal.tint(0.1))
+    assert flat_fill == .Some(ui.Color.clear())
+    assert suggested_fill == .Some(pal.accent_bg())
+    assert destructive_fill == .Some(blood_adwaita.with_alpha(pal.destructive(), 0.15))
+    assert regular_fill != flat_fill && regular_fill != suggested_fill && suggested_fill != destructive_fill
+}
+
+test "pressing a button dispatches its message" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 400.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Buttons {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let ix = w.slab.shown.find(ui.key("root").child("regular").child("hit")) ?? 0u64
+    let at = w.slab.shown.presented[ix]
+    w.input(mut app, .Down { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    w.input(mut app, .Up { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    assert app.presses == 1u64
+    w.input(mut app, .Activate { id: ui.key("root").child("flat").child("hit") })
+    assert app.presses == 2u64
+}
+
+test "a disabled button ignores presses" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 400.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Buttons {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("disabled").child("hit")
+    let ix = w.slab.shown.find(id) ?? 0u64
+    let at = w.slab.shown.presented[ix]
+    w.input(mut app, .Down { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    w.input(mut app, .Up { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    w.input(mut app, .Activate { id })
+    assert app.presses == 0u64
+    let Option.Some { value: node } = w.a11y.node(id) else { assert false; return }
+    assert (node.flags & ui.slab.DISABLED) != 0u8
+    assert node.label_len == 8u64
+}
+
+test "pill is 44 tall, regular is 34, and min width is honoured" {
+    let w = ui.slab.Window.open<Msg>(64, 320.0, 400.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let app = Buttons {}
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let reg = w.slab.shown.find(ui.key("root").child("regular")) ?? 0u64
+    assert w.slab.shown.presented[reg].h == 34.0
+    let pill = w.slab.shown.find(ui.key("root").child("pill")) ?? 0u64
+    assert w.slab.shown.presented[pill].h == 44.0
+    let wide = w.slab.shown.find(ui.key("root").child("wide")) ?? 0u64
+    assert w.slab.shown.presented[wide].w >= 120.0
+    let icon = w.slab.shown.find(ui.key("root").child("icon")) ?? 0u64
+    assert w.slab.shown.presented[icon].w == 34.0 && w.slab.shown.presented[icon].h == 34.0
+    let Option.Some { value: node } = w.a11y.node(ui.key("root").child("icon").child("hit")) else { assert false; return }
+    assert node.label_len == 4u64
+}

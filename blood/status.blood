@@ -1,0 +1,72 @@
+/// A big icon, a title and an explanation (`AdwStatusPage`), ported from
+/// `crates/rune-adwaita/src/status.rs`.
+///
+/// One call renders the whole page. The icon is a named icon (the same
+/// names the Rust side uses, resolved by the Linux icon theme at runtime);
+/// the button is the usual pill button. Gaps, in the Rust order:
+///
+/// - Rust takes several buttons; this port takes one label and one handler
+///   (the usual case). Callers needing more can put their own button row
+///   under the page or call `status_page` twice with a shared key scope.
+/// - The title and description are plain centred text. Rust makes the title
+///   a heading and the description a paragraph; both wrap at 624 pt.
+namespace blood_adwaita
+
+/// The props of one status page. `button_label` empty means no button;
+/// `compact` shrinks the icon (128 to 96 pt) and the gaps (36 to 24 pt).
+pub struct StatusPageProps<Msg> {
+    pub icon: str = ""
+    pub title: str = ""
+    pub description: str = ""
+    pub button_label: str = ""
+    pub on_button: Option<fn() -> Msg> = .None
+    pub compact: bool = false
+}
+
+/// Draws one status page into `v`, keyed by `key`. `pane_w` is the width of
+/// the pane the page sits in; past 624 pt the content is centred with the
+/// extra space split on the sides.
+pub fn status_page<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, pane_w: f32, props: StatusPageProps<Msg>) {
+    let StatusPageProps { icon, title, description, button_label, on_button, compact } = props
+    let page = v.col(key, .Fill, .Fill, 0.0)
+    let gap = if compact { 24.0 } else { 36.0 }
+    let icon_size = if compact { 96.0 } else { 128.0 }
+    let inset = if pane_w > 624.0 { (pane_w - 624.0) / 2.0 } else { 0.0 }
+    let center = v.aligned("center", .Fill, .Fill, 0.0, .Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: inset + 12.0, top: gap, right: inset + 12.0, bottom: gap } })
+    let content = v.col("content", .Fill, .Hug, gap)
+    if icon.len > 0 {
+        let icon_row = v.row("icon-row", .Fill, .Hug, 0.0)
+        v.spacer("lead", .Fill, .Hug)
+        v.icon("icon", icon, ui.slab.Size { w: icon_size, h: icon_size }, ui.slab.IconSpec { kind: .Symbol, pt_size: icon_size, tint: .Color { color: pal.dimmed() } })
+        v.spacer("trail", .Fill, .Hug)
+        v.end(move icon_row)
+    }
+    let labels = v.col("labels", .Fill, .Hug, 12.0)
+    let title_font = if compact { pal.title_2().font() } else { pal.title_1().font() }
+    v.text_box("title", title, .Fill, .Hug, title_font)
+    v.style(ui.slab.Style { text_align: .Some(.Center) })
+    if description.len > 0 {
+        v.text_box("description", description, .Fill, .Hug, pal.paragraph().font())
+        v.style(ui.slab.Style { ink_color: .Some(pal.dimmed()), text_align: .Some(.Center) })
+    }
+    v.end(move labels)
+    if button_label.len > 0 {
+        if on_button is .Some(b) {
+            let btn_row = v.row("button-row", .Fill, .Hug, 0.0)
+            v.spacer("lead", .Fill, .Hug)
+            v.button_box("button", button_label, .Hug, .Hug, pal.heading().font(), b())
+            v.style(ui.slab.Style {
+                pad: ui.slab.Insets.xy(17.0, 8.0)
+                radius: BUTTON_RADIUS
+                fill_color: .Some(pal.tint(0.1))
+                ink_color: .Some(pal.fg())
+            })
+            v.spacer("trail", .Fill, .Hug)
+            v.end(move btn_row)
+        }
+    }
+    v.end(move content)
+    v.end(move center)
+    v.end(move page)
+}

@@ -1,0 +1,699 @@
+/// Gallery: every widget in one window. The Blood equivalent of
+/// `crates/rune-adwaita/examples/gallery.rs`, and the visual acceptance test for blood-adwaita.
+///
+/// Rows page (SwitchRow, ComboRow, SpinRow, EntryRow, SliderRow, NavigationRow, ActionRow with
+/// all four ButtonStyles, ToggleGroup, ExpanderRow with enable-switch, RadioRow, ButtonRow),
+/// status page, sidebar navigation, AlertDialog with Default/Destructive responses, toasts —
+/// plus the `dark`, `status`, `dialog` scenes the Rust gallery's `Application::scenes`
+/// provides for screenshots (`Gallery.dark()` / `.status()` / `.dialog()`).
+///
+/// Shape: this file is a test-batch render, not a runnable app. There is no app host in this
+/// repo — Blood apps run through an entry in a workspace that owns the window (`src/` in
+/// Switchblade; `blood run` takes an entry or a `.blood` script, and `libs/ui/examples/` are
+/// `unloaded` in `libs/ui/package.blood`, i.e. they never load as entries either). So the
+/// gallery is a `ui.slab.App<GalleryMsg>` stepped headlessly (`ui.WindowShell.headless` +
+/// `ui.slab.OutlineText`, the same harness as `libs/ui_kit/toggle_tests.blood`), with tests
+/// asserting the tree, the a11y roles/flags, and the state transitions. To view it, vendor
+/// this package into a compass `switchblade` checkout (see `README.md`) and either run the
+/// tests there or drive `Gallery` from a Switchblade view — a `blood_adwaita.gallery.main`
+/// entry that opens a real window is still owed, because it needs the app's `ui.WindowHost`
+/// wiring, which only exists in the vendored checkout.
+///
+/// Pixel-compare: the Rust side holds libadwaita 1.10 demo ~1.6% differing pixels and GNOME
+/// Settings 51.1 ~0.7% (`scripts/compare-demo.sh`, `scripts/compare-settings.sh` — Xvfb +
+/// `demo_port --snap` vs the real demo, diffed by `scripts/compare_images.py`). There is NO
+/// Blood equivalent yet. What it would need: a small snapshot entry in the vendored checkout
+/// that builds `Gallery` per scene and writes PNGs — the pattern exists in
+/// `libs/ui/examples/smoke.blood` (`ui-smoke --headless-render out.png`, offscreen through the
+/// native GPU) and `WindowShell.screenshot` / `read_pixels` — and then `compare_images.py`
+/// against the same reference shots. Until that runner exists, these tests prove structure and
+/// behaviour, not pixels.
+///
+/// Stand-ins, stated plainly (the real widgets land in `rows.blood` / `widgets.blood`):
+/// - EntryRow shows the stored name and an Apply button; live editing through `ui.TextField`
+///   waits on `rows.blood` (a `TextField` is not `Copy`, so it cannot live in this `Copy`
+///   gallery state — the app that owns the field holds it, as `ui_kit.field` expects).
+/// - SliderRow has a track and a thumb positioned by value plus a Step button; dragging the
+///   thumb waits on `rows.blood` (no slider primitive exists in `ui.slab.View`).
+/// - ComboRow's options render as an inline expansion under the row, not a popover overlay;
+///   the popover positioning waits on `rows.blood`.
+/// - Sidebar items are text buttons; the symbolic icons (`view-list-symbolic`,
+///   `face-smile-big-symbolic`) are drawn only on the status page, where the icon node is
+///   unambiguous. The ExpanderRow's child renders without a disabled dim when animations are
+///   off — the toggle is inert then (enforced in `on`), but the dim itself is not drawn yet.
+/// - Colours and metrics are copied from `crates/rune-adwaita/src/style.rs` (window
+///   `#fafafb`/`#222226`, view `#ffffff`/`#1d1d20`, sidebar `#ebebed`/`#2e2e32`, accent Blue
+///   `#3584e4`, Teal `#2190a4` for the dark scene as in the Rust gallery's `preferences()`,
+///   destructive `#e01b24`/`#c01c28`, toast `#505053`, radii 9/12/15/18, header 46, rows 50).
+///   Blood uses `f32` throughout the engine, so `count`/`speed` are `f32`, not the Rust `f64`.
+///
+/// Stable a11y id paths (keys nest: `gallery.body.content.rows.…`). Tests below rely on:
+/// `gallery.body.sidebar.nav-rows`, `gallery.body.sidebar.nav-status`,
+/// `gallery.body.content.rows.general.general-card.hot-corner.switch.action` (Switch, label
+/// "Hot Corner"), `…rows.general.general-card.layout.value` ("Windowed"/"Scrolling"),
+/// `…rows.status.status-actions.back-to-rows`, `gallery.dialog-scrim.dialog-row.dialog-card.dialog-responses.dialog-cancel` / `.dialog-reset`.
+namespace blood_adwaita
+
+/// Adwaita colours for one mode. Values from `crates/rune-adwaita/src/style.rs`.
+@derive(Copy)
+pub struct AdwColors {
+    pub window: ui.Color
+    pub view: ui.Color
+    pub sidebar: ui.Color
+    pub card: ui.Color
+    pub dialog: ui.Color
+    pub popover: ui.Color
+    pub accent: ui.Color
+    pub accent_text: ui.Color
+    pub destructive: ui.Color
+    pub fg: ui.Color
+    pub dimmed: ui.Color
+    pub border: ui.Color
+    pub toast: ui.Color
+    pub scrim: ui.Color
+}
+
+pub fn AdwColors.for_dark(dark: bool) -> AdwColors {
+    if dark {
+        AdwColors {
+            window: ui.Color.from_rgb(0x222226, 1.0)
+            view: ui.Color.from_rgb(0x1d1d20, 1.0)
+            sidebar: ui.Color.from_rgb(0x2e2e32, 1.0)
+            card: ui.Color.from_rgb(0xffffff, 0.08)
+            dialog: ui.Color.from_rgb(0x36363a, 1.0)
+            popover: ui.Color.from_rgb(0x36363a, 1.0)
+            accent: ui.Color.from_rgb(0x2190a4, 1.0)
+            accent_text: ui.Color.from_rgb(0xffffff, 1.0)
+            destructive: ui.Color.from_rgb(0xc01c28, 1.0)
+            fg: ui.Color.from_rgb(0xffffff, 1.0)
+            dimmed: ui.Color.from_rgb(0xffffff, 0.55)
+            border: ui.Color.from_rgb(0xffffff, 0.15)
+            toast: ui.Color.from_rgb(0x505053, 1.0)
+            scrim: ui.Color.from_rgb(0x000000, 0.5)
+        }
+    } else {
+        AdwColors {
+            window: ui.Color.from_rgb(0xfafafb, 1.0)
+            view: ui.Color.from_rgb(0xffffff, 1.0)
+            sidebar: ui.Color.from_rgb(0xebebed, 1.0)
+            card: ui.Color.from_rgb(0xffffff, 1.0)
+            dialog: ui.Color.from_rgb(0xfafafb, 1.0)
+            popover: ui.Color.from_rgb(0xffffff, 1.0)
+            accent: ui.Color.from_rgb(0x3584e4, 1.0)
+            accent_text: ui.Color.from_rgb(0xffffff, 1.0)
+            destructive: ui.Color.from_rgb(0xe01b24, 1.0)
+            fg: ui.Color.from_rgb(0x000006, 0.8)
+            dimmed: ui.Color.from_rgb(0x000006, 0.44)
+            border: ui.Color.from_rgb(0x000000, 0.12)
+            toast: ui.Color.from_rgb(0x505053, 1.0)
+            scrim: ui.Color.from_rgb(0x000000, 0.14)
+        }
+    }
+}
+
+/// `ButtonStyle` from `crates/rune-adwaita/src/button.rs`: Regular (raised), Flat (no
+/// background until hovered), Suggested (affirmative), Destructive.
+@derive(Eq, Show, Copy)
+pub enum ButtonStyle {
+    Regular
+    Flat
+    Suggested
+    Destructive
+}
+
+@derive(Eq, Show, Copy)
+pub enum GalleryPage {
+    Rows
+    Status
+}
+
+@derive(Eq, Show, Copy)
+pub enum LayoutChoice {
+    Windowed
+    Scrolling
+}
+
+@derive(Eq, Show, Copy)
+pub enum ButtonSide {
+    Left
+    Right
+}
+
+@derive(Eq, Show, Copy)
+pub enum WindowMode {
+    Dynamic
+    Fixed
+}
+
+/// Which toast is showing, if any. A `str` field would stop `Gallery` being `Copy` — text
+/// never copies in Blood — so the toast is an enum and `toast_text` renders it.
+@derive(Eq, Show, Copy)
+pub enum Toast {
+    None
+    ButtonPressed
+    ResetDone
+}
+
+fn toast_text(t: Toast) -> str {
+    match t {
+        Toast.None => ""
+        Toast.ButtonPressed => "Button pressed"
+        Toast.ResetDone => "Everything was reset"
+    }
+}
+
+/// The gallery's state. Mirrors the fields of the `Gallery` struct in `examples/gallery.rs`
+/// (`page`, `hot_corner`, `edges`, `layout`, `count`, `name`, `speed`, `button`, `animations`,
+/// `mode`, `asking`, `dark`), plus `bounce` (the ExpanderRow's child switch), `renamed` (the
+/// EntryRow apply stand-in — the name itself is derived: `"tuna"`, `"tuna-2"` once applied),
+/// `combo_open`, `expander_open`, and the current `toast`. Blood uses `f32` in the engine, so
+/// `count`/`speed` are `f32`, not the Rust `f64`. All fields are `Copy`: no `str` field may
+/// live here, or `@derive(Copy)` is refused.
+@derive(Copy)
+pub struct Gallery {
+    pub page: GalleryPage = GalleryPage.Rows
+    pub hot_corner: bool = true
+    pub edges: bool = false
+    pub layout: LayoutChoice = LayoutChoice.Windowed
+    pub count: f32 = 0.0
+    pub renamed: bool = false
+    pub speed: f32 = 0.5
+    pub button: ButtonSide = ButtonSide.Left
+    pub animations: bool = true
+    pub bounce: bool = false
+    pub expander_open: bool = true
+    pub mode: WindowMode = WindowMode.Dynamic
+    pub asking: bool = false
+    pub dark: bool = false
+    pub toast: Toast = Toast.None
+    pub combo_open: bool = false
+}
+
+/// The gallery as the Rust example opens it.
+pub fn Gallery.new() -> Gallery {
+    Gallery {}
+}
+
+/// The `dark` scene from `Application::scenes`: dark mode, teal accent.
+pub fn Gallery.dark() -> Gallery {
+    let g = Gallery {}
+    g.dark = true
+    g
+}
+
+/// The `status` scene: the status page instead of the rows page.
+pub fn Gallery.status() -> Gallery {
+    let g = Gallery {}
+    g.page = GalleryPage.Status
+    g
+}
+
+/// The `dialog` scene: the reset alert open over the rows page.
+pub fn Gallery.dialog() -> Gallery {
+    let g = Gallery {}
+    g.asking = true
+    g
+}
+
+@derive(Eq, Show, Copy)
+pub enum GalleryMsg {
+    ToggleHotCorner
+    ToggleEdges
+    ToggleCombo
+    SelectWindowed
+    SelectScrolling
+    CountDown
+    CountUp
+    ApplyName
+    SliderStep
+    GoStatus
+    GoRows
+    PressButton
+    SelectLeft
+    SelectRight
+    ToggleAnimations
+    ToggleBounce
+    ToggleExpander
+    SelectDynamic
+    SelectFixed
+    AskReset
+    CancelReset
+    ConfirmReset
+    DismissToast
+}
+
+fn pick_button_side(i: u64) -> GalleryMsg {
+    if i == 0u64 { GalleryMsg.SelectLeft } else { GalleryMsg.SelectRight }
+}
+
+fn row_labels(mut v: ui.slab.View<GalleryMsg>, title: str, subtitle: str) {
+    let labels = v.col("labels", .Fill, .Fill, 0.0)
+    v.text_box("title", title, .Fill, .Fixed { pt: 20.0 }, ui.slab.Font.sized(13.0, ui.FACE_MEDIUM))
+    if subtitle.len > 0 {
+        v.text_box("subtitle", subtitle, .Fill, .Fixed { pt: 18.0 }, ui.slab.Font.sized(12.0, ui.FACE_REGULAR))
+    }
+    v.end(move labels)
+}
+
+fn adw_button(mut v: ui.slab.View<GalleryMsg>, key: str, label: str, style: ButtonStyle, width: ui.slab.Len, pill: bool, msg: GalleryMsg, colors: AdwColors) {
+    v.button_box(key, label, width, .Fixed { pt: 34.0 }, ui.slab.Font.body(), msg)
+    let corners = if pill { ui.CornerShape.Capsule } else { ui.CornerShape.Rounded }
+    match style {
+        ButtonStyle.Regular => v.style(ui.slab.Style { radius: 9.0, corners, fill_color: .Some(colors.card), ink_color: .Some(colors.fg) })
+        ButtonStyle.Flat => v.style(ui.slab.Style { radius: 9.0, corners, fill_color: .Some(ui.Color.clear()) })
+        ButtonStyle.Suggested => v.style(ui.slab.Style { radius: 9.0, corners, fill_color: .Some(colors.accent), ink_color: .Some(colors.accent_text) })
+        ButtonStyle.Destructive => v.style(ui.slab.Style { radius: 9.0, corners, fill_color: .Some(colors.destructive), ink_color: .Some(colors.accent_text) })
+    }
+}
+
+fn switch_row(mut v: ui.slab.View<GalleryMsg>, key: str, title: str, subtitle: str, checked: bool, msg: GalleryMsg, theme: ui.Theme) {
+    let row = v.row(key, .Fill, .Fixed { pt: 50.0 }, 0.0)
+    row_labels(mut v, title, subtitle)
+    ui_kit.toggle(mut v, "switch", title, checked, msg, ui_kit.SwitchPalette.from_theme(theme))
+    v.end(move row)
+}
+
+fn combo_row(s: Gallery, mut v: ui.slab.View<GalleryMsg>, colors: AdwColors) {
+    let row = v.row("layout", .Fill, .Fixed { pt: 50.0 }, 0.0)
+    row_labels(mut v, "Layout", "")
+    let layout_name = match s.layout {
+        LayoutChoice.Windowed => "Windowed"
+        LayoutChoice.Scrolling => "Scrolling"
+    }
+    v.button_box("value", layout_name, .Fixed { pt: 140.0 }, .Fixed { pt: 30.0 }, ui.slab.Font.body(), GalleryMsg.ToggleCombo)
+    v.style(ui.slab.Style { radius: 9.0, fill_color: .Some(ui.Color.clear()) })
+    v.end(move row)
+    if s.combo_open {
+        let pop = v.col("layout-options", .Fill, .Hug, 0.0)
+        v.style(ui.slab.Style { radius: 12.0, fill_color: .Some(colors.popover) })
+        v.button_box("opt-windowed", "Windowed", .Fill, .Fixed { pt: 36.0 }, ui.slab.Font.body(), GalleryMsg.SelectWindowed)
+        v.button_box("opt-scrolling", "Scrolling", .Fill, .Fixed { pt: 36.0 }, ui.slab.Font.body(), GalleryMsg.SelectScrolling)
+        v.end(move pop)
+    }
+}
+
+fn spin_row(s: Gallery, mut v: ui.slab.View<GalleryMsg>, colors: AdwColors) {
+    let row = v.row("count", .Fill, .Fixed { pt: 50.0 }, 0.0)
+    row_labels(mut v, "Count", "")
+    v.button_box("dec", "-", .Fixed { pt: 30.0 }, .Fixed { pt: 30.0 }, ui.slab.Font.body(), GalleryMsg.CountDown)
+    v.style(ui.slab.Style { radius: 9.0, fill_color: .Some(colors.card) })
+    v.text_box("value", "${s.count}", .Fixed { pt: 48.0 }, .Fixed { pt: 20.0 }, ui.slab.Font.body())
+    v.button_box("inc", "+", .Fixed { pt: 30.0 }, .Fixed { pt: 30.0 }, ui.slab.Font.body(), GalleryMsg.CountUp)
+    v.style(ui.slab.Style { radius: 9.0, fill_color: .Some(colors.card) })
+    v.end(move row)
+}
+
+fn entry_row(s: Gallery, mut v: ui.slab.View<GalleryMsg>, colors: AdwColors) {
+    let row = v.row("name", .Fill, .Fixed { pt: 50.0 }, 0.0)
+    row_labels(mut v, "Device Name", "")
+    let shown = if s.renamed { "tuna-2" } else { "tuna" }
+    v.text_box("value", shown, .Fixed { pt: 80.0 }, .Fixed { pt: 20.0 }, ui.slab.Font.body())
+    v.button_box("apply", "Apply", .Fixed { pt: 64.0 }, .Fixed { pt: 30.0 }, ui.slab.Font.body(), GalleryMsg.ApplyName)
+    v.style(ui.slab.Style { radius: 9.0, fill_color: .Some(colors.card) })
+    v.end(move row)
+}
+
+fn slider_row(s: Gallery, mut v: ui.slab.View<GalleryMsg>, colors: AdwColors) {
+    let row = v.row("speed", .Fill, .Fixed { pt: 50.0 }, 0.0)
+    row_labels(mut v, "Pointer Speed", "")
+    v.text_box("low", "Slow", .Fixed { pt: 32.0 }, .Fixed { pt: 18.0 }, ui.slab.Font.sized(11.0, ui.FACE_REGULAR))
+    let track = v.row("track", .Fixed { pt: 200.0 }, .Fixed { pt: 30.0 }, 0.0)
+    v.style(ui.slab.Style { radius: 15.0, fill_color: .Some(colors.border) })
+    v.spacer("lead", .Fixed { pt: s.speed * 176.0 }, .Fill)
+    let thumb = v.col("thumb", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, 0.0)
+    v.style(ui.slab.Style { corners: .Circle, fill_color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), border_w: 1.0, border_color: .Some(colors.border) })
+    v.end(move thumb)
+    v.spacer("tail", .Fill, .Fill)
+    v.end(move track)
+    v.text_box("high", "Fast", .Fixed { pt: 32.0 }, .Fixed { pt: 18.0 }, ui.slab.Font.sized(11.0, ui.FACE_REGULAR))
+    v.button_box("step", "Step", .Fixed { pt: 52.0 }, .Fixed { pt: 30.0 }, ui.slab.Font.body(), GalleryMsg.SliderStep)
+    v.style(ui.slab.Style { radius: 9.0, fill_color: .Some(colors.card) })
+    v.end(move row)
+}
+
+fn navigation_row(mut v: ui.slab.View<GalleryMsg>, colors: AdwColors) {
+    let row = v.row("navigates", .Fill, .Fixed { pt: 50.0 }, 0.0)
+    row_labels(mut v, "Navigates", "")
+    v.text_box("value", "Off", .Fixed { pt: 40.0 }, .Fixed { pt: 20.0 }, ui.slab.Font.body())
+    v.button_box("go", ">", .Fixed { pt: 30.0 }, .Fixed { pt: 30.0 }, ui.slab.Font.body(), GalleryMsg.GoStatus)
+    v.style(ui.slab.Style { radius: 9.0, fill_color: .Some(colors.card) })
+    v.end(move row)
+}
+
+fn buttons_row(mut v: ui.slab.View<GalleryMsg>, colors: AdwColors) {
+    let row = v.row("buttons", .Fill, .Fixed { pt: 50.0 }, 0.0)
+    row_labels(mut v, "Buttons", "")
+    let btns = v.row("styles", .Hug, .Fill, 8.0)
+    adw_button(mut v, "regular", "Button", ButtonStyle.Regular, .Hug, false, GalleryMsg.PressButton, colors)
+    adw_button(mut v, "suggested", "Button", ButtonStyle.Suggested, .Hug, false, GalleryMsg.PressButton, colors)
+    adw_button(mut v, "destructive", "Button", ButtonStyle.Destructive, .Hug, false, GalleryMsg.PressButton, colors)
+    adw_button(mut v, "flat", "Button", ButtonStyle.Flat, .Hug, false, GalleryMsg.PressButton, colors)
+    v.end(move btns)
+    v.end(move row)
+}
+
+fn toggle_group_row(s: Gallery, mut v: ui.slab.View<GalleryMsg>) {
+    let row = v.row("primary", .Fill, .Fixed { pt: 50.0 }, 0.0)
+    row_labels(mut v, "Primary Button", "")
+    let choice = match s.button {
+        ButtonSide.Left => 0u64
+        ButtonSide.Right => 1u64
+    }
+    ui_kit.segments(mut v, "primary-toggle", ["Left", "Right"], choice, 200.0, pick_button_side)
+    v.end(move row)
+}
+
+fn expander_row(s: Gallery, mut v: ui.slab.View<GalleryMsg>, theme: ui.Theme) {
+    let row = v.row("animations", .Fill, .Fixed { pt: 50.0 }, 0.0)
+    v.button_box("title", "Animations", .Fill, .Fixed { pt: 30.0 }, ui.slab.Font.sized(13.0, ui.FACE_MEDIUM), GalleryMsg.ToggleExpander)
+    v.style(ui.slab.Style { fill_color: .Some(ui.Color.clear()) })
+    ui_kit.toggle(mut v, "enable", "Animations", s.animations, GalleryMsg.ToggleAnimations, ui_kit.SwitchPalette.from_theme(theme))
+    v.end(move row)
+    if s.expander_open {
+        let child = v.col("animations-child", .Fill, .Hug, 0.0)
+        switch_row(mut v, "bounce", "Bounce", "", s.bounce, GalleryMsg.ToggleBounce, theme)
+        v.end(move child)
+    }
+}
+
+fn radio_row(mut v: ui.slab.View<GalleryMsg>, key: str, title: str, active: bool, msg: GalleryMsg, colors: AdwColors) {
+    let row = v.row(key, .Fill, .Fixed { pt: 50.0 }, 0.0)
+    let dot = v.col("dot", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 }, 0.0)
+    if active {
+        v.style(ui.slab.Style { corners: .Circle, fill_color: .Some(colors.accent) })
+    } else {
+        v.style(ui.slab.Style { corners: .Circle, fill_color: .Some(ui.Color.clear()), border_w: 1.0, border_color: .Some(colors.border) })
+    }
+    v.end(move dot)
+    v.button_box("pick", title, .Fill, .Fixed { pt: 30.0 }, ui.slab.Font.body(), msg)
+    v.style(ui.slab.Style { fill_color: .Some(ui.Color.clear()) })
+    v.end(move row)
+}
+
+/// Opens a preferences group (title + description over a 12 px card) and returns the outer
+/// group and the card, in that order. The caller ends the card first, then the group.
+fn gallery_group_card(mut v: ui.slab.View<GalleryMsg>, key: str, title: str, subtitle: str, colors: AdwColors) -> (ui.slab.Group, ui.slab.Group) {
+    let group = v.col(key, .Fill, .Hug, 0.0)
+    v.pad(ui.slab.Insets { left: 12.0, top: 12.0, right: 12.0, bottom: 0.0 })
+    if title.len > 0 {
+        v.text_box("group-title", title, .Fill, .Fixed { pt: 20.0 }, ui.slab.Font.sized(13.0, ui.FACE_MEDIUM))
+    }
+    if subtitle.len > 0 {
+        v.text_box("group-desc", subtitle, .Fill, .Fixed { pt: 18.0 }, ui.slab.Font.sized(12.0, ui.FACE_REGULAR))
+    }
+    let card = v.col("card", .Fill, .Hug, 0.0)
+    v.style(ui.slab.Style { radius: 12.0, fill_color: .Some(colors.card) })
+    (group, card)
+}
+
+fn rows_page(s: Gallery, mut v: ui.slab.View<GalleryMsg>, colors: AdwColors, theme: ui.Theme) {
+    let scroll = v.scroll("rows", .Fill, .Fill, 0.0)
+    let (general, general_card) = gallery_group_card(mut v, "general", "General", "Group description text", colors)
+    switch_row(mut v, "hot-corner", "Hot Corner", "Touch the top-left corner to open the Activities Overview", s.hot_corner, GalleryMsg.ToggleHotCorner, theme)
+    switch_row(mut v, "edges", "Active Screen Edges", "", s.edges, GalleryMsg.ToggleEdges, theme)
+    combo_row(s, mut v, colors)
+    spin_row(s, mut v, colors)
+    entry_row(s, mut v, colors)
+    v.end(move general_card)
+    v.end(move general)
+    let (speed, speed_card) = gallery_group_card(mut v, "speed", "Speed", "", colors)
+    slider_row(s, mut v, colors)
+    navigation_row(mut v, colors)
+    buttons_row(mut v, colors)
+    v.end(move speed_card)
+    v.end(move speed)
+    let (more, more_card) = gallery_group_card(mut v, "more", "More", "", colors)
+    toggle_group_row(s, mut v)
+    expander_row(s, mut v, theme)
+    let dynamic = match s.mode {
+        WindowMode.Dynamic => true
+        WindowMode.Fixed => false
+    }
+    radio_row(mut v, "dynamic", "Dynamic", dynamic, GalleryMsg.SelectDynamic, colors)
+    radio_row(mut v, "fixed", "Fixed", !dynamic, GalleryMsg.SelectFixed, colors)
+    v.end(move more_card)
+    v.end(move more)
+    let (reset, reset_card) = gallery_group_card(mut v, "reset-group", "", "", colors)
+    let rrow = v.row("reset-row", .Fill, .Fixed { pt: 50.0 }, 0.0)
+    adw_button(mut v, "reset", "Reset Everything", ButtonStyle.Destructive, .Fill, false, GalleryMsg.AskReset, colors)
+    v.end(move rrow)
+    v.end(move reset_card)
+    v.end(move reset)
+    v.end(move scroll)
+}
+
+fn gallery_status_page(mut v: ui.slab.View<GalleryMsg>, colors: AdwColors) {
+    let page = v.col("status", .Fill, .Fill, 0.0)
+    v.pad(ui.slab.Insets.all(24.0))
+    let icon_row = v.row("status-icon-row", .Fill, .Fixed { pt: 48.0 }, 0.0)
+    v.spacer("pad-left", .Fill, .Fill)
+    v.icon("status-icon", "face-smile-big-symbolic", ui.slab.Size { w: 48.0, h: 48.0 }, ui.slab.IconSpec { kind: ui.slab.IconKind.File, tint: ui.slab.IconTint.Native { alpha: 1.0 } })
+    v.spacer("pad-right", .Fill, .Fill)
+    v.end(move icon_row)
+    v.text_box("status-title", "All Done", .Fill, .Fixed { pt: 28.0 }, ui.slab.Font.aligned(20.0, ui.FACE_MEDIUM, .Center))
+    v.text_box("status-desc", "A status page fills the space of an empty view", .Fill, .Fixed { pt: 20.0 }, ui.slab.Font.aligned(13.0, ui.FACE_REGULAR, .Center))
+    let actions = v.row("status-actions", .Fill, .Fixed { pt: 34.0 }, 0.0)
+    v.spacer("pad-left", .Fill, .Fill)
+    adw_button(mut v, "back-to-rows", "Show Rows", ButtonStyle.Suggested, .Hug, true, GalleryMsg.GoRows, colors)
+    v.spacer("pad-right", .Fill, .Fill)
+    v.end(move actions)
+    v.end(move page)
+}
+
+fn dialog_overlay(mut v: ui.slab.View<GalleryMsg>, colors: AdwColors) {
+    let scrim = v.col("dialog-scrim", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style { overlay: true, blocks_input: true, fill_color: .Some(colors.scrim) })
+    v.spacer("dialog-top", .Fill, .Fill)
+    let drow = v.row("dialog-row", .Fill, .Hug, 0.0)
+    v.spacer("dialog-left", .Fill, .Fill)
+    let card = v.col("dialog-card", .Fixed { pt: 360.0 }, .Hug, 0.0)
+    v.style(ui.slab.Style { radius: 18.0, fill_color: .Some(colors.dialog) })
+    v.pad(ui.slab.Insets.all(24.0))
+    v.text_box("dialog-title", "Reset Everything?", .Fill, .Fixed { pt: 24.0 }, ui.slab.Font.sized(15.0, ui.FACE_MEDIUM))
+    v.text_box("dialog-body", "All values go back to their defaults.", .Fill, .Fixed { pt: 20.0 }, ui.slab.Font.body())
+    let responses = v.row("dialog-responses", .Fill, .Fixed { pt: 34.0 }, 8.0)
+    v.spacer("dialog-spacer", .Fill, .Fill)
+    adw_button(mut v, "dialog-cancel", "Cancel", ButtonStyle.Regular, .Hug, false, GalleryMsg.CancelReset, colors)
+    adw_button(mut v, "dialog-reset", "Reset", ButtonStyle.Destructive, .Hug, false, GalleryMsg.ConfirmReset, colors)
+    v.end(move responses)
+    v.end(move card)
+    v.spacer("dialog-right", .Fill, .Fill)
+    v.end(move drow)
+    v.spacer("dialog-bottom", .Fill, .Fill)
+    v.end(move scrim)
+}
+
+impl ui.slab.App<GalleryMsg> for Gallery {
+    fn draw(s: Gallery, mut v: ui.slab.View<GalleryMsg>) {
+        let colors = AdwColors.for_dark(s.dark)
+        let theme: ui.Theme = if s.dark { .Dark } else { .Light }
+        let root = v.col("gallery", .Fill, .Fill, 0.0)
+        v.style(ui.slab.Style { fill_color: .Some(colors.window) })
+        let header = v.row("header", .Fill, .Fixed { pt: 46.0 }, 0.0)
+        v.text_box("title", "Gallery", .Fill, .Fixed { pt: 20.0 }, ui.slab.Font.sized(15.0, ui.FACE_MEDIUM))
+        v.end(move header)
+        let body = v.row("body", .Fill, .Fill, 0.0)
+        let sidebar = v.col("sidebar", .Fixed { pt: 220.0 }, .Fill, 0.0)
+        v.style(ui.slab.Style { fill_color: .Some(colors.sidebar) })
+        let rows_selected = match s.page {
+            GalleryPage.Rows => true
+            GalleryPage.Status => false
+        }
+        v.button_box("nav-rows", "Rows", .Fill, .Fixed { pt: 36.0 }, ui.slab.Font.body(), GalleryMsg.GoRows)
+        if rows_selected {
+            v.style(ui.slab.Style { radius: 9.0, fill_color: .Some(colors.card) })
+        } else {
+            v.style(ui.slab.Style { fill_color: .Some(ui.Color.clear()) })
+        }
+        v.button_box("nav-status", "Status Page", .Fill, .Fixed { pt: 36.0 }, ui.slab.Font.body(), GalleryMsg.GoStatus)
+        if rows_selected {
+            v.style(ui.slab.Style { fill_color: .Some(ui.Color.clear()) })
+        } else {
+            v.style(ui.slab.Style { radius: 9.0, fill_color: .Some(colors.card) })
+        }
+        v.end(move sidebar)
+        let content = v.col("content", .Fill, .Fill, 0.0)
+        v.style(ui.slab.Style { fill_color: .Some(colors.view) })
+        match s.page {
+            GalleryPage.Rows => rows_page(s, mut v, colors, theme)
+            GalleryPage.Status => gallery_status_page(mut v, colors)
+        }
+        v.end(move content)
+        v.end(move body)
+        let toast_text = toast_text(s.toast)
+        if toast_text.len > 0 {
+            let toast = v.col("toast", .Fill, .Hug, 0.0)
+            v.style(ui.slab.Style { overlay: true, fill_color: .Some(colors.toast), radius: 9.0 })
+            v.text_box("toast-text", toast_text, .Fill, .Fixed { pt: 20.0 }, ui.slab.Font.body())
+            v.end(move toast)
+        }
+        if s.asking {
+            dialog_overlay(mut v, colors)
+        }
+        v.end(move root)
+    }
+
+    fn on(mut s: Gallery, msg: GalleryMsg) -> ui.Cmd<GalleryMsg> {
+        match msg {
+            GalleryMsg.ToggleHotCorner => s.hot_corner = !s.hot_corner
+            GalleryMsg.ToggleEdges => s.edges = !s.edges
+            GalleryMsg.ToggleCombo => s.combo_open = !s.combo_open
+            GalleryMsg.SelectWindowed => {
+                s.layout = LayoutChoice.Windowed
+                s.combo_open = false
+            }
+            GalleryMsg.SelectScrolling => {
+                s.layout = LayoutChoice.Scrolling
+                s.combo_open = false
+            }
+            GalleryMsg.CountDown => { if s.count > 0.0 { s.count = s.count - 1.0 } }
+            GalleryMsg.CountUp => { if s.count < 100.0 { s.count = s.count + 1.0 } }
+            GalleryMsg.ApplyName => s.renamed = !s.renamed
+            GalleryMsg.SliderStep => { if s.speed >= 1.0 { s.speed = 0.0 } else { s.speed = s.speed + 0.25 } }
+            GalleryMsg.GoStatus => s.page = GalleryPage.Status
+            GalleryMsg.GoRows => s.page = GalleryPage.Rows
+            GalleryMsg.PressButton => s.toast = Toast.ButtonPressed
+            GalleryMsg.SelectLeft => s.button = ButtonSide.Left
+            GalleryMsg.SelectRight => s.button = ButtonSide.Right
+            GalleryMsg.ToggleAnimations => s.animations = !s.animations
+            GalleryMsg.ToggleBounce => { if s.animations { s.bounce = !s.bounce } }
+            GalleryMsg.ToggleExpander => s.expander_open = !s.expander_open
+            GalleryMsg.SelectDynamic => s.mode = WindowMode.Dynamic
+            GalleryMsg.SelectFixed => s.mode = WindowMode.Fixed
+            GalleryMsg.AskReset => s.asking = true
+            GalleryMsg.CancelReset => s.asking = false
+            GalleryMsg.ConfirmReset => {
+                s = Gallery {}
+                s.toast = Toast.ResetDone
+            }
+            GalleryMsg.DismissToast => s.toast = Toast.None
+        }
+        ui.Cmd.none<GalleryMsg>()
+    }
+}
+
+fn step_gallery(app: Gallery, theme: ui.Theme) -> ui.slab.Window<GalleryMsg> {
+    let w = ui.slab.Window.open<GalleryMsg>(1024, 980.0, 640.0)
+    let sh = ui.WindowShell.headless(theme)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    w
+}
+
+test "rows scene renders the sidebar, groups and every row family" {
+    let app = Gallery.new()
+    let w = step_gallery(app, .Light)
+    assert w.slab.v.decl.len() > 50u64
+    let rows_id = ui.key("gallery").child("body").child("sidebar").child("nav-rows")
+    let Option.Some { value: nav } = w.a11y.node(rows_id) else { assert false; return }
+    assert nav.role is ui.slab.Role.Button && nav.label_len == 4u32
+    let switch_id = ui.key("gallery").child("body").child("content").child("rows").child("general").child("card").child("hot-corner").child("switch").child("action")
+    let Option.Some { value: sw } = w.a11y.node(switch_id) else { assert false; return }
+    assert sw.role is ui.slab.Role.Switch && (sw.flags & ui.slab.CHECKED) != 0u8
+    assert sw.label_len == 10u32
+}
+
+test "toggling the hot-corner switch clears its checked flag" {
+    let app = Gallery.new()
+    let w = ui.slab.Window.open<GalleryMsg>(1024, 980.0, 640.0)
+    let sh = ui.WindowShell.headless(.Light)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let switch_id = ui.key("gallery").child("body").child("content").child("rows").child("general").child("card").child("hot-corner").child("switch").child("action")
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.ToggleHotCorner)
+    assert !app.hot_corner
+    let _ = w.step(app, mut sh, text)
+    let Option.Some { value: sw } = w.a11y.node(switch_id) else { assert false; return }
+    assert (sw.flags & ui.slab.CHECKED) == 0u8
+}
+
+test "combo opens and selects scrolling" {
+    let app = Gallery.new()
+    let w = ui.slab.Window.open<GalleryMsg>(1024, 980.0, 640.0)
+    let sh = ui.WindowShell.headless(.Light)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let opt_id = ui.key("gallery").child("body").child("content").child("rows").child("general").child("card").child("layout-options").child("opt-scrolling")
+    let Option.None = w.a11y.node(opt_id) else { assert false; return }
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.ToggleCombo)
+    let _ = w.step(app, mut sh, text)
+    let Option.Some { value: opt } = w.a11y.node(opt_id) else { assert false; return }
+    assert opt.role is ui.slab.Role.Button && opt.label_len == 9u32
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.SelectScrolling)
+    assert app.layout is LayoutChoice.Scrolling
+    assert !app.combo_open
+}
+
+test "spin steps clamp at 0 and 100, and the slider steps cycle" {
+    let app = Gallery.new()
+    let w = ui.slab.Window.open<GalleryMsg>(1024, 980.0, 640.0)
+    let sh = ui.WindowShell.headless(.Light)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.CountDown)
+    assert app.count == 0.0
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.CountUp)
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.CountUp)
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.CountUp)
+    assert app.count == 3.0
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.SliderStep)
+    assert app.speed == 0.75
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.SliderStep)
+    assert app.speed == 1.0
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.SliderStep)
+    assert app.speed == 0.0
+}
+
+test "navigation row opens the status page and its button returns" {
+    let app = Gallery.new()
+    let w = ui.slab.Window.open<GalleryMsg>(1024, 980.0, 640.0)
+    let sh = ui.WindowShell.headless(.Light)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.GoStatus)
+    let _ = w.step(app, mut sh, text)
+    let back_id = ui.key("gallery").child("body").child("content").child("status").child("status-actions").child("back-to-rows")
+    let Option.Some { value: back } = w.a11y.node(back_id) else { assert false; return }
+    assert back.role is ui.slab.Role.Button && back.label_len == 9u32
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.GoRows)
+    let _ = w.step(app, mut sh, text)
+    let switch_id = ui.key("gallery").child("body").child("content").child("rows").child("general").child("card").child("hot-corner").child("switch").child("action")
+    let Option.Some { value: sw } = w.a11y.node(switch_id) else { assert false; return }
+    assert sw.role is ui.slab.Role.Switch
+}
+
+test "dialog scene shows both responses; reset restores defaults and toasts" {
+    let app = Gallery.dialog()
+    let w = step_gallery(app, .Light)
+    let cancel_id = ui.key("gallery").child("dialog-scrim").child("dialog-row").child("dialog-card").child("dialog-responses").child("dialog-cancel")
+    let reset_id = ui.key("gallery").child("dialog-scrim").child("dialog-row").child("dialog-card").child("dialog-responses").child("dialog-reset")
+    let Option.Some { value: cancel } = w.a11y.node(cancel_id) else { assert false; return }
+    assert cancel.role is ui.slab.Role.Button && cancel.label_len == 6u32
+    let Option.Some { value: reset } = w.a11y.node(reset_id) else { assert false; return }
+    assert reset.role is ui.slab.Role.Button && reset.label_len == 5u32
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.ConfirmReset)
+    assert !app.asking && app.hot_corner && app.toast is Toast.ResetDone
+}
+
+test "dark scene steps under a dark shell" {
+    let app = Gallery.dark()
+    let w = step_gallery(app, .Dark)
+    assert w.slab.v.decl.len() > 50u64
+    let switch_id = ui.key("gallery").child("body").child("content").child("rows").child("general").child("card").child("hot-corner").child("switch").child("action")
+    let Option.Some { value: sw } = w.a11y.node(switch_id) else { assert false; return }
+    assert sw.role is ui.slab.Role.Switch
+}
+
+test "a button press toasts, and the toast node appears" {
+    let app = Gallery.new()
+    let w = ui.slab.Window.open<GalleryMsg>(1024, 980.0, 640.0)
+    let sh = ui.WindowShell.headless(.Light)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    ui.slab.dispatch(mut w, mut app, GalleryMsg.PressButton)
+    assert app.toast is Toast.ButtonPressed
+    let _ = w.step(app, mut sh, text)
+    let toast_id = ui.key("gallery").child("toast").child("toast-text")
+    let Option.Some { value: toast } = w.a11y.node(toast_id) else { assert false; return }
+    assert toast.label_len == 14u32
+}

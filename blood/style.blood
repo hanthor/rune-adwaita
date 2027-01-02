@@ -1,0 +1,607 @@
+/// The Adwaita theme as Blood values, copied from
+/// `crates/rune-adwaita/src/style.rs` (libadwaita 1.10's stylesheet).
+/// Ground truth for every number here is that file; nothing is invented.
+///
+/// How the Rust side flows in (`crates/rune-adwaita/src/app.rs`):
+/// `Preferences::system` reports what the desktop says (`dark` from the
+/// portal / gsettings `color-scheme`, `accent` from the system accent,
+/// `high_contrast`, `text_scale`), the app may adjust it in
+/// `App::preferences`, and `Style::new` resolves it into colours. The Blood
+/// side does the same split: the host already resolves dark/light and the
+/// accent from the portal/gsettings and hands them in as an
+/// `AdwaitaPalette` — this module never calls the portal or the OS — and
+/// components resolve what they need from the palette.
+///
+/// `standalone` (the `oklab(from c min(l, 0.5) a b)` / `max(l, 0.85)` rule
+/// in style.rs) is implemented here in f32 Oklab, with the out-of-gamut
+/// result gamut-mapped by shrinking chroma towards grey until it fits
+/// sRGB. Rune's `Color::from_oklab_mapped` is not in this repo, so its
+/// exact gamut-mapping step could not be read; the values in the tests are
+/// the CSS `oklab()` reading of the formula style.rs documents. If a
+/// component needs the exact Rune byte for a mapped colour, re-check it
+/// against the Rust side rather than assuming this mapping.
+///
+/// Not expressible in Blood, and left out on purpose:
+/// - `numeric`'s `tnum` OpenType feature: `AdwaitaText.tabular` records
+///   it, but `ui.slab.Font` has no feature selection, so `font()` ignores
+///   it. Sizes and line heights still match.
+/// - Weight 800 (`.title-1`/`.title-2`) and 700 both map to `FACE_BOLD`:
+///   Blood's face slots have no extrabold.
+/// - `card`/`popover` carry three box shadows in Rust; `ui.slab.Style`
+///   holds one shadow triple, so `card_style`/`popover_style` keep the
+///   middle shadow and the 1 px ring as `border_w`/`border_color`; the
+///   other two shadows are dropped (see the comments there).
+/// - No 50 px action-row metric exists in style.rs (read in full) or in
+///   `rows.rs`; the row height is not a style value, so no such constant
+///   is defined here. If a row component needs it, that constant belongs
+///   to the rows module with its own source.
+namespace blood_adwaita
+
+/// GNOME's interface font is 11 pt, which is 14 2/3 px at 96 dpi.
+pub const BASE_PX: f32 = 14.6666667
+/// `$button_radius`.
+pub const BUTTON_RADIUS: f32 = 9.0
+/// `$card_radius`.
+pub const CARD_RADIUS: f32 = 12.0
+/// `$menu_radius`.
+pub const MENU_RADIUS: f32 = 9.0
+/// `$popover_radius` (`$menu_radius + 6`).
+pub const POPOVER_RADIUS: f32 = 15.0
+/// `$alert_radius`.
+pub const ALERT_RADIUS: f32 = 18.0
+/// A flat header bar: 46 px.
+pub const HEADER_HEIGHT: f32 = 46.0
+/// The width preference groups are clamped to (`AdwPreferencesPage`).
+pub const PAGE_CLAMP: f32 = 600.0
+/// Below this width a split view shows one pane at a time, as GNOME Settings does.
+pub const COLLAPSE_WIDTH: f32 = 550.0
+/// The focus ring width (`Style::field_ring`, and `cx.focus_ring` in app.rs).
+pub const FOCUS_RING_WIDTH: f32 = 2.0
+/// The focus ring offset (`Style::field_ring`, and `cx.focus_ring` in app.rs).
+pub const FOCUS_RING_OFFSET: f32 = -2.0
+
+/// The system accent colours (`AdwAccentColor`).
+@derive(Eq, Show, Copy)
+pub enum Accent {
+    Blue,
+    Teal,
+    Green,
+    Yellow,
+    Orange,
+    Red,
+    Pink,
+    Purple,
+    Slate,
+}
+
+/// Every accent, in the order GNOME Settings shows them.
+pub const ACCENT_ALL: [Accent; 9] = [
+    Accent.Blue,
+    Accent.Teal,
+    Accent.Green,
+    Accent.Yellow,
+    Accent.Orange,
+    Accent.Red,
+    Accent.Pink,
+    Accent.Purple,
+    Accent.Slate,
+]
+
+@budget(max_heap_allocs: 0)
+pub fn Accent.color(a: Accent) -> ui.Color {
+    let rgb = match a {
+        Accent.Blue => 0x3584e4
+        Accent.Teal => 0x2190a4
+        Accent.Green => 0x3a944a
+        Accent.Yellow => 0xc88800
+        Accent.Orange => 0xed5b00
+        Accent.Red => 0xe62d42
+        Accent.Pink => 0xd56199
+        Accent.Purple => 0x9141ac
+        Accent.Slate => 0x6f8396
+    }
+    // The background colour, the same in light and dark.
+    ui.Color.from_rgb(rgb, 1.0)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Accent.nick(a: Accent) -> str {
+    match a {
+        Accent.Blue => "blue"
+        Accent.Teal => "teal"
+        Accent.Green => "green"
+        Accent.Yellow => "yellow"
+        Accent.Orange => "orange"
+        Accent.Red => "red"
+        Accent.Pink => "pink"
+        Accent.Purple => "purple"
+        Accent.Slate => "slate"
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Accent.from_nick(nick: str) -> Option<Accent> {
+    for i: u64 in 0..9 {
+        let a = ACCENT_ALL[i]
+        if a.nick() == nick { return Option.Some(a) }
+    }
+    Option.None
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Accent.name(a: Accent) -> str {
+    match a {
+        Accent.Blue => "Blue"
+        Accent.Teal => "Teal"
+        Accent.Green => "Green"
+        Accent.Yellow => "Yellow"
+        Accent.Orange => "Orange"
+        Accent.Red => "Red"
+        Accent.Pink => "Pink"
+        Accent.Purple => "Purple"
+        Accent.Slate => "Slate"
+    }
+}
+
+/// The same colour with a different alpha.
+@budget(max_heap_allocs: 0)
+pub fn with_alpha(c: ui.Color, a: f32) -> ui.Color {
+    ui.Color { r: c.r, g: c.g, b: c.b, a }
+}
+
+/// Opaque white.
+@budget(max_heap_allocs: 0)
+pub fn white() -> ui.Color { ui.Color.from_rgb(0xffffff, 1.0) }
+
+/// `Color::srgb(0x000006)`, the near-black Adwaita mixes its greys from.
+@budget(max_heap_allocs: 0)
+pub fn ink(a: f32) -> ui.Color { ui.Color.from_rgb(0x000006, a) }
+
+/// sRGB encode of one linear channel, as `blend` in style.rs does it.
+priv fn srgb_encode(c: f32) -> f32 {
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 }
+}
+
+priv fn blend_channel(a: f32, b: f32, part: f32) -> u8 {
+    let mixed = srgb_encode(a) * (1.0 - part) + srgb_encode(b) * part
+    std.num.clamp((mixed * 255.0).round(), 0.0, 255.0).to_u8()
+}
+
+/// Part of the way from one opaque colour to another, as
+/// `color-mix(in srgb, …)` does it.
+@budget(max_heap_allocs: 0)
+pub fn blend(from: ui.Color, to: ui.Color, part: f32) -> ui.Color {
+    ui.Color.srgb(
+        blend_channel(from.r, to.r, part),
+        blend_channel(from.g, to.g, part),
+        blend_channel(from.b, to.b, part),
+        1.0,
+    )
+}
+
+/// One Oklab colour: lightness `l`, green-red `a`, blue-yellow `b`.
+@derive(Copy)
+priv struct Oklab { l: f32, a: f32, b: f32 }
+
+priv fn cbrt(x: f32) -> f32 {
+    if x == 0.0 { 0.0 } else if x < 0.0 { -std.f32.pow(-x, 1.0 / 3.0) } else { std.f32.pow(x, 1.0 / 3.0) }
+}
+
+priv fn to_oklab(c: ui.Color) -> Oklab {
+    let l = cbrt(0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b)
+    let m = cbrt(0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b)
+    let s = cbrt(0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b)
+    Oklab {
+        l: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        a: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        b: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    }
+}
+
+/// Oklab back to linear sRGB; channels may fall outside 0..1 when the
+/// colour is out of the sRGB gamut.
+priv fn oklab_to_lin(l: f32, a: f32, b: f32) -> ui.Color {
+    let l_ = l + 0.3963377774 * a + 0.2158037573 * b
+    let m_ = l - 0.1055613458 * a - 0.0638541728 * b
+    let s_ = l - 0.0894841775 * a - 1.2914855480 * b
+    let lc = l_ * l_ * l_
+    let mc = m_ * m_ * m_
+    let sc = s_ * s_ * s_
+    ui.Color {
+        r: 4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc,
+        g: -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc,
+        b: -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc,
+        a: 1.0,
+    }
+}
+
+priv fn in_srgb_gamut(c: ui.Color) -> bool {
+    c.r >= 0.0 && c.r <= 1.0 && c.g >= 0.0 && c.g <= 1.0 && c.b >= 0.0 && c.b <= 1.0
+}
+
+priv fn lin_to_srgb_color(c: ui.Color, alpha: f32) -> ui.Color {
+    ui.Color.srgb(
+        ui.linear_to_srgb_u8(c.r),
+        ui.linear_to_srgb_u8(c.g),
+        ui.linear_to_srgb_u8(c.b),
+        alpha,
+    )
+}
+
+/// `oklab(from c min(l, 0.5) a b)`, or `max(l, 0.85)` on dark.
+/// Out-of-gamut results are mapped by shrinking chroma towards grey
+/// until they fit sRGB (see the module header for the caveat).
+@budget(max_heap_allocs: 0)
+pub fn standalone(c: ui.Color, dark: bool) -> ui.Color {
+    let lab = to_oklab(c)
+    let l = if dark { std.num.max(lab.l, 0.85) } else { std.num.min(lab.l, 0.5) }
+    let rgb = oklab_to_lin(l, lab.a, lab.b)
+    if in_srgb_gamut(rgb) { return lin_to_srgb_color(rgb, c.a) }
+    let lo = 0.0
+    let hi = 1.0
+    for _ in 0..24 {
+        let mid = (lo + hi) / 2.0
+        if in_srgb_gamut(oklab_to_lin(l, lab.a * mid, lab.b * mid)) { lo = mid } else { hi = mid }
+    }
+    lin_to_srgb_color(oklab_to_lin(l, lab.a * lo, lab.b * lo), c.a)
+}
+
+/// What the user asked of every app: the host-resolved mode and accent,
+/// plus the contrast and text-size inputs `Style::new` reads. Mirrors
+/// `Preferences { dark, accent, high_contrast, text_scale }` in style.rs;
+/// `reduced_motion` and `buttons` are not theme values and live elsewhere.
+@derive(Copy)
+pub struct AdwaitaPalette {
+    pub mode: ui.Theme = ui.Theme.Dark
+    pub accent: Accent = Accent.Blue
+    pub high_contrast: bool = false
+    pub text_scale: f32 = 1.0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.dark(p: AdwaitaPalette) -> bool { p.mode == ui.Theme.Dark }
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.window_bg(p: AdwaitaPalette) -> ui.Color {
+    if p.dark() { ui.Color.from_rgb(0x222226, 1.0) } else { ui.Color.from_rgb(0xfafafb, 1.0) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.fg(p: AdwaitaPalette) -> ui.Color {
+    if p.dark() { white() } else { ink(0.8) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.sidebar_bg(p: AdwaitaPalette) -> ui.Color {
+    if p.dark() { ui.Color.from_rgb(0x2e2e32, 1.0) } else { ui.Color.from_rgb(0xebebed, 1.0) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.sidebar_border(p: AdwaitaPalette) -> ui.Color {
+    ink(if p.dark() { 0.36 } else { 0.07 })
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.card_bg(p: AdwaitaPalette) -> ui.Color {
+    if p.dark() { with_alpha(white(), 0.08) } else { white() }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.card_shade(p: AdwaitaPalette) -> ui.Color {
+    ink(if p.dark() { 0.36 } else { 0.07 })
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.dialog_bg(p: AdwaitaPalette) -> ui.Color {
+    if p.dark() { ui.Color.from_rgb(0x36363a, 1.0) } else { ui.Color.from_rgb(0xfafafb, 1.0) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.popover_bg(p: AdwaitaPalette) -> ui.Color {
+    if p.dark() { ui.Color.from_rgb(0x36363a, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }
+}
+
+/// Suggested actions, switches and sliders: the accent itself.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.accent_bg(p: AdwaitaPalette) -> ui.Color { p.accent.color() }
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.accent_fg(p: AdwaitaPalette) -> ui.Color { white() }
+
+/// Accent-coloured text, readable on the window background.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.accent(p: AdwaitaPalette) -> ui.Color { standalone(p.accent.color(), p.dark()) }
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.destructive(p: AdwaitaPalette) -> ui.Color {
+    let base = if p.dark() { ui.Color.from_rgb(0xc01c28, 1.0) } else { ui.Color.from_rgb(0xe01b24, 1.0) }
+    standalone(base, p.dark())
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.warning(p: AdwaitaPalette) -> ui.Color {
+    let base = if p.dark() { ui.Color.from_rgb(0xcd9309, 1.0) } else { ui.Color.from_rgb(0xe5a50a, 1.0) }
+    standalone(base, p.dark())
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.success(p: AdwaitaPalette) -> ui.Color {
+    let base = if p.dark() { ui.Color.from_rgb(0x26a269, 1.0) } else { ui.Color.from_rgb(0x2ec27e, 1.0) }
+    standalone(base, p.dark())
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.active_toggle_bg(p: AdwaitaPalette) -> ui.Color {
+    if p.dark() { with_alpha(white(), 0.2) } else { white() }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.toast_bg(p: AdwaitaPalette) -> ui.Color { ui.Color.from_rgb(0x505053, 1.0) }
+
+/// What dims a window under a dialog (`pub(crate)` in style.rs; kept
+/// here because dialog components need it).
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.scrim(p: AdwaitaPalette) -> ui.Color {
+    ink(if p.dark() { 0.5 } else { 0.14 })
+}
+
+/// `color-mix(in srgb, currentColor N%, transparent)`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.tint(p: AdwaitaPalette, amount: f32) -> ui.Color {
+    let fg = p.fg()
+    with_alpha(fg, fg.a * amount)
+}
+
+/// Behind a banner.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.banner_bg(p: AdwaitaPalette) -> ui.Color {
+    blend(p.window_bg(), ui.Color.from_rgb(0x7d7d83, 1.0), 0.3)
+}
+
+/// `--view-bg-color`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.view_bg(p: AdwaitaPalette) -> ui.Color {
+    if p.dark() { ui.Color.from_rgb(0x1d1d20, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }
+}
+
+/// `.dimmed`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.dimmed(p: AdwaitaPalette) -> ui.Color {
+    p.tint(if p.high_contrast { 0.9 } else { 0.55 })
+}
+
+/// `--border-color`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.border(p: AdwaitaPalette) -> ui.Color {
+    p.tint(if p.high_contrast { 0.5 } else { 0.15 })
+}
+
+/// Lines between rows.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.separator(p: AdwaitaPalette) -> ui.Color {
+    if p.high_contrast { p.border() } else { p.card_shade() }
+}
+
+/// Focus outline.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.focus(p: AdwaitaPalette) -> ui.Color {
+    with_alpha(p.accent(), if p.high_contrast { 0.8 } else { 0.5 })
+}
+
+/// The fill of a switch, slider or progress trough.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.trough(p: AdwaitaPalette) -> ui.Color {
+    p.tint(if p.high_contrast { 0.3 } else { 0.15 })
+}
+
+/// `points` grown with the user's text size.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.sp(p: AdwaitaPalette, points: f32) -> f32 { points * p.text_scale }
+
+/// One resolved text style: pixel size and line height at 96 dpi, the
+/// weight style.rs asks for, and whether it is monospace or tabular.
+/// `font()` turns it into a `ui.slab.Font` (points are px * 0.75, as
+/// Pango sets a font's size axis in points, 72 to the inch).
+@derive(Copy)
+pub struct AdwaitaText {
+    pub size_px: f32
+    pub line_px: f32
+    pub weight: f32
+    pub mono: bool = false
+    pub tabular: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaText.font(t: AdwaitaText) -> ui.slab.Font {
+    // Blood's face slots have no extrabold: weight 800 lands on FACE_BOLD
+    // like weight 700. `tabular` (the `tnum` feature) has no Blood
+    // equivalent and is ignored here; see the module header.
+    let face = if t.mono { ui.FACE_MONO } else if t.weight >= 700.0 { ui.FACE_BOLD } else { ui.FACE_REGULAR }
+    ui.slab.Font.sized(t.size_px * 0.75, face)
+}
+
+priv fn type_style(p: AdwaitaPalette, scale: f32, weight: f32, line: f32) -> AdwaitaText {
+    let size = BASE_PX * scale * p.text_scale
+    AdwaitaText { size_px: size, line_px: (size * line).round(), weight }
+}
+
+/// Ordinary text.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.body(p: AdwaitaPalette) -> AdwaitaText { type_style(p, 1.0, 400.0, 1.22) }
+
+/// Longer texts, such as descriptions, with more room between the lines (`.body`).
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.paragraph(p: AdwaitaPalette) -> AdwaitaText {
+    let body = p.body()
+    AdwaitaText { size_px: body.size_px, line_px: body.size_px * 1.4, weight: body.weight }
+}
+
+/// Group titles, button labels and window titles.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.heading(p: AdwaitaPalette) -> AdwaitaText { type_style(p, 1.0, 700.0, 1.22) }
+
+/// Row subtitles (`font-size: smaller`).
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.smaller(p: AdwaitaPalette) -> AdwaitaText { type_style(p, 1.0 / 1.2, 400.0, 1.25) }
+
+/// `.title-1`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.title_1(p: AdwaitaPalette) -> AdwaitaText { type_style(p, 1.81, 800.0, 1.22) }
+
+/// `.title-2`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.title_2(p: AdwaitaPalette) -> AdwaitaText { type_style(p, 1.36, 800.0, 1.22) }
+
+/// `.title-3`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.title_3(p: AdwaitaPalette) -> AdwaitaText { type_style(p, 1.36, 700.0, 1.22) }
+
+/// `.title-4`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.title_4(p: AdwaitaPalette) -> AdwaitaText { type_style(p, 1.18, 700.0, 1.22) }
+
+/// Numbers that line up.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.numeric(p: AdwaitaPalette) -> AdwaitaText {
+    let body = p.body()
+    AdwaitaText { size_px: body.size_px, line_px: body.line_px, weight: body.weight, tabular: true }
+}
+
+/// `.caption`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.caption(p: AdwaitaPalette) -> AdwaitaText { type_style(p, 0.82, 400.0, 1.4) }
+
+/// `.caption-heading`.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.caption_heading(p: AdwaitaPalette) -> AdwaitaText { type_style(p, 0.82, 700.0, 1.25) }
+
+/// Monospace text, at body size.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.monospace(p: AdwaitaPalette) -> AdwaitaText {
+    let body = p.body()
+    AdwaitaText { size_px: body.size_px, line_px: body.line_px, weight: body.weight, mono: true }
+}
+
+/// The standard text styles (`LabelStyle` in widgets.rs).
+@derive(Eq, Show, Copy)
+pub enum LabelKind {
+    Body,
+    Paragraph,
+    Title1,
+    Title2,
+    Title3,
+    Title4,
+    Heading,
+    Caption,
+    CaptionHeading,
+    Numeric,
+    Monospace,
+}
+
+/// Any of the standard text styles.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.label(p: AdwaitaPalette, style: LabelKind) -> AdwaitaText {
+    match style {
+        LabelKind.Body => p.body()
+        LabelKind.Paragraph => type_style(p, 1.0, 400.0, 1.4)
+        LabelKind.Title1 => p.title_1()
+        LabelKind.Title2 => p.title_2()
+        LabelKind.Title3 => p.title_3()
+        LabelKind.Title4 => p.title_4()
+        LabelKind.Heading => p.heading()
+        LabelKind.Caption => p.caption()
+        LabelKind.CaptionHeading => p.caption_heading()
+        LabelKind.Numeric => p.numeric()
+        LabelKind.Monospace => p.monospace()
+    }
+}
+
+/// The width of a page inside a pane this wide, easing towards
+/// [`PAGE_CLAMP`] as `AdwClamp` does.
+@budget(max_heap_allocs: 0)
+pub fn clamped(pane: f32) -> f32 {
+    let span = 3.0 * (PAGE_CLAMP - 400.0)
+    let progress = std.num.clamp((pane - 400.0) / span, 0.0, 1.0)
+    let eased = 1.0 - (1.0 - progress) * (1.0 - progress) * (1.0 - progress)
+    if pane <= 400.0 {
+        pane
+    } else {
+        // GTK's sizes are whole numbers.
+        std.f32.floor(400.0 + (PAGE_CLAMP - 400.0) * eased)
+    }
+}
+
+/// The `ui.slab.Style` pieces components need, resolved from a palette —
+/// the Adwaita answer to `SwitchPalette.from_theme` in `ui_kit.toggle`.
+/// `fill`/`view_fill` are the window and view backgrounds, `fg`/`dimmed`
+/// the text inks, `border` the `--border-color`, `accent` the standalone
+/// accent text colour, `focus` the focus-ring colour.
+@derive(Copy)
+pub struct AdwaitaStyle {
+    pub fill: ui.Color
+    pub view_fill: ui.Color
+    pub fg: ui.Color
+    pub dimmed: ui.Color
+    pub border: ui.Color
+    pub accent: ui.Color
+    pub accent_bg: ui.Color
+    pub accent_fg: ui.Color
+    pub focus: ui.Color
+    pub card_radius: f32
+    pub popover_radius: f32
+    pub button_radius: f32
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaStyle.from_palette(p: AdwaitaPalette) -> AdwaitaStyle {
+    AdwaitaStyle {
+        fill: p.window_bg(),
+        view_fill: p.view_bg(),
+        fg: p.fg(),
+        dimmed: p.dimmed(),
+        border: p.border(),
+        accent: p.accent(),
+        accent_bg: p.accent_bg(),
+        accent_fg: p.accent_fg(),
+        focus: p.focus(),
+        card_radius: CARD_RADIUS,
+        popover_radius: POPOVER_RADIUS,
+        button_radius: BUTTON_RADIUS,
+    }
+}
+
+/// `.card`: surface, outline and elevation. Rust stacks three shadows;
+/// `ui.slab.Style` holds one, so this keeps the middle shadow (y 1,
+/// blur 3, alpha 0.07) and the 1 px ring as the border; the outer shadows
+/// (y 2, blur 6, alpha 0.03 and the ring shadow itself) are not
+/// expressible on one Style.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.card_style(p: AdwaitaPalette) -> ui.slab.Style {
+    let ring = if p.high_contrast { p.border() } else { ink(0.03) }
+    ui.slab.Style {
+        radius: CARD_RADIUS,
+        fill_color: .Some(p.card_bg()),
+        border_w: 1.0,
+        border_color: .Some(ring),
+        shadow_blur: 3.0,
+        shadow_dy: 1.0,
+        shadow_alpha: 0.07,
+    }
+}
+
+/// A popover's surface. Same single-shadow compromise as `card_style`:
+/// the middle shadow (y 1, blur 5, alpha 0.09) is kept, the y 2 / blur 14
+/// one is dropped.
+@budget(max_heap_allocs: 0)
+pub fn AdwaitaPalette.popover_style(p: AdwaitaPalette) -> ui.slab.Style {
+    let ring = if p.high_contrast { p.border() } else { ui.Color.from_rgb(0x000000, 0.05) }
+    ui.slab.Style {
+        radius: POPOVER_RADIUS,
+        fill_color: .Some(p.popover_bg()),
+        border_w: 1.0,
+        border_color: .Some(ring),
+        shadow_blur: 5.0,
+        shadow_dy: 1.0,
+        shadow_alpha: 0.09,
+    }
+}

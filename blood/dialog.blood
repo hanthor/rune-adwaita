@@ -1,0 +1,512 @@
+/// Dialogs: modal panels over the window, ported from
+/// `crates/rune-adwaita/src/dialog.rs`.
+///
+/// Every dialog is a stack over the whole window: a scrim backdrop (a
+/// button covering the window, so pressing it closes) with the panel
+/// above it, the whole stack marked `overlay` so it occludes what is
+/// below for input and accessibility. Escape closes through `v.key`.
+/// About and Shortcuts dialogs are built on the same shell with their
+/// own panels, as in Rust (where they convert into `Dialog`).
+///
+/// Callbacks cannot capture, so a dialog whose panel needs its props'
+/// values does not pass them through a callback: it opens the shell with
+/// `modal_open`, declares its panel inline, then closes the wrap and the
+/// root (adding the trailing spacer for a centred dialog).
+///
+/// Gaps, in the Rust order:
+///
+/// - The panel has no maximum-height clamp: `Len` has no min/max, so a
+///   plain dialog's content decides its height and very tall content can
+///   paint past the bottom of the window instead of scrolling at
+///   `viewport - 48`. Preferences dialogs do cap: their scroll area is
+///   fixed at `min(min_height, max_height) - 46`, so they scroll.
+/// - A link in an About dialog emits its url as a message; there is no
+///   open-url host effect a component can call. The app opens it.
+/// - Shortcut keycaps are text in a bordered pill, not the `ShortcutLabel`
+///   widget: the row components are the rows agent's, and a keycap is a
+///   styled text node here.
+/// - A dialog's bare mode (content drawing its own header, with no
+///   header bar) is not exposed: it is crate-private in Rust.
+/// - The disabled responses of an alert are text, not buttons: a disabled
+///   button still needs a message value to carry, and there is no
+///   placeholder message to give it. They look the same, at half
+///   opacity, and cannot be pressed.
+namespace blood_adwaita
+
+/// How a response button looks (`ResponseStyle` in dialog.rs).
+@derive(Eq, Show, Copy)
+pub enum ResponseStyle { Default, Suggested, Destructive }
+
+/// One response of an alert dialog: the id handlers receive, the label
+/// people read, and how the button looks.
+pub struct AlertResponse {
+    pub id: str = ""
+    pub label: str = ""
+    pub style: ResponseStyle = ResponseStyle.Default
+}
+
+/// The props of an alert dialog. `disabled` lists the ids of responses
+/// that show at half opacity and cannot be pressed. Escape and the
+/// backdrop answer `"close"`.
+pub struct AlertDialogProps<Msg> {
+    pub title: str = ""
+    pub body: str = ""
+    pub responses: [AlertResponse] = []
+    pub disabled: [str] = []
+    pub on_response: fn(move str) -> Msg
+}
+
+/// Opens a modal shell: the scrim backdrop and Escape both close, and the
+/// wrap group the caller fills with its panel. Returns `(root, wrap)`;
+/// the caller declares the panel inside `wrap`, then — for a centred
+/// dialog only — a trailing `spacer("trail", .Fill, .Fill)` for the
+/// centring, then ends `wrap` and `root`. For a sheet the leading spacer
+/// is already inside the wrap, so the caller adds nothing.
+priv fn modal_open<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, on_close: () -> Msg, sheet: bool) -> (ui.slab.Group, ui.slab.Group) {
+    let root = v.stack(key, .Fill, .Fill)
+    v.style(ui.slab.Style { overlay: true })
+    v.key(ui.slab.KeyIn.Escape, ui.slab.Mods {}, on_close())
+    v.button_box("backdrop", "", .Fill, .Fill, pal.body().font(), on_close())
+    v.style(ui.slab.Style { fill_color: .Some(pal.scrim()) })
+    if sheet {
+        let wrap = v.col("wrap", .Fill, .Fill, 0.0)
+        v.spacer("push", .Fill, .Fill)
+        (root, wrap)
+    } else {
+        let wrap = v.aligned("wrap", .Fill, .Fill, 0.0, .Center)
+        v.spacer("lead", .Fill, .Fill)
+        (root, wrap)
+    }
+}
+
+/// The style of an alert response button: 20 pt side padding, 10 pt top
+/// and bottom, 12 pt radius, centred heading text.
+priv fn alert_button_style(fill: ui.Color, fg: ui.Color, opacity: f32) -> ui.slab.Style {
+    ui.slab.Style {
+        pad: ui.slab.Insets.xy(20.0, 10.0)
+        radius: 12.0
+        fill_color: .Some(fill)
+        ink_color: .Some(fg)
+        text_align: .Some(.Center)
+        opacity
+    }
+}
+
+/// Draws one alert dialog into `v`, keyed by `key`. The panel is
+/// `clamp(viewport - 60, 280, 372)` wide; the buttons sit in a row, or a
+/// column when the viewport is under 420 pt.
+pub fn alert_dialog<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, props: AlertDialogProps<Msg>) {
+    let AlertDialogProps { title, body, responses, disabled, on_response } = props
+    let vw = v.width()
+    let narrow = vw < 420.0
+    let panel_w = std.num.clamp(vw - 60.0, 280.0, 372.0)
+    let (root, wrap) = modal_open(mut v, key, pal, { => on_response(move "close") }, false)
+    let panel = v.col("panel", .Fixed { pt: panel_w }, .Hug, 24.0)
+    v.style(ui.slab.Style {
+        pad: ui.slab.Insets { left: 24.0, top: 24.0, right: 24.0, bottom: 24.0 }
+        radius: ALERT_RADIUS
+        fill_color: .Some(pal.dialog_bg())
+        border_w: 1.0
+        border_color: .Some(pal.card_shade())
+        shadow_blur: 24.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.12
+    })
+    v.clip()
+    let labels = v.col("labels", .Fill, .Hug, 10.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } })
+    v.text_box("heading", title, .Fill, .Hug, pal.title_2().font())
+    v.style(ui.slab.Style { text_align: .Some(.Center) })
+    v.text_box("body", body, .Fill, .Hug, pal.body().font())
+    v.style(ui.slab.Style { text_align: .Some(.Center) })
+    v.end(move labels)
+    if narrow {
+        let buttons = v.col("responses", .Fill, .Hug, 12.0)
+        for i in 0..responses.len {
+            alert_response(mut v, pal, responses[i].clone(), disabled, on_response)
+        }
+        v.end(move buttons)
+    } else {
+        let buttons = v.row("responses", .Fill, .Hug, 12.0)
+        for i in 0..responses.len {
+            alert_response(mut v, pal, responses[i].clone(), disabled, on_response)
+        }
+        v.end(move buttons)
+    }
+    v.end(move panel)
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move wrap)
+    v.end(move root)
+}
+
+/// One response button of an alert dialog. The fill and the text colour
+/// follow the response style; a destructive response is destructive
+/// colour on a 15% fill, not white on red.
+priv fn alert_response<Msg>(mut v: ui.slab.View<Msg>, pal: AdwaitaPalette, response: AlertResponse, disabled: [str], on_response: fn(move str) -> Msg) {
+    let AlertResponse { id, label, style } = response
+    let is_disabled = false
+    for d in disabled {
+        if d == id {
+            is_disabled = true
+        }
+    }
+    let (fill, fg) = match style {
+        ResponseStyle.Default => (pal.tint(0.1), pal.fg())
+        ResponseStyle.Suggested => (pal.accent_bg(), pal.accent_fg())
+        ResponseStyle.Destructive => (with_alpha(pal.destructive(), 0.15), pal.destructive())
+    }
+    if is_disabled {
+        v.text_box("response-${id}", label, .Fill, .Hug, pal.heading().font())
+        v.style(alert_button_style(fill, fg, 0.5))
+    } else {
+        let msg = on_response(move id.clone())
+        v.button_box("response-${id}", label, .Fill, .Hug, pal.heading().font(), move msg)
+        v.style(alert_button_style(fill, fg, 1.0))
+    }
+}
+
+/// The props of a plain dialog (`Dialog` in dialog.rs). `preferences`
+/// selects the preferences-dialog default size (640 x 576); otherwise
+/// the default is 420 wide with no minimum height. `width` / `min_height`
+/// of 0 mean "use the default". `answers_start` / `answers_end` draw the
+/// header bar buttons (such as Cancel and Done) in place of the close
+/// button; set both together.
+pub struct DialogProps<Msg> {
+    pub title: str = ""
+    pub preferences: bool = false
+    pub width: f32 = 0.0
+    pub min_height: f32 = 0.0
+    pub content: fn(mut ui.slab.View<Msg>)
+    pub answers_start: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub answers_end: Option<fn(mut ui.slab.View<Msg>)> = .None
+    pub on_close: fn() -> Msg
+}
+
+/// Draws one dialog into `v`, keyed by `key`. On a viewport under 450 pt
+/// wide it is a bottom sheet (full width, only the top corners rounded);
+/// otherwise it is centred, `min(width, viewport - 48)` wide.
+pub fn dialog<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, props: DialogProps<Msg>) {
+    let DialogProps { title, preferences, width, min_height, content, answers_start, answers_end, on_close } = props
+    let vw = v.width()
+    let vh = v.height()
+    let sheet = vw < 450.0
+    let default_w = if preferences { 640.0 } else { 420.0 }
+    let default_h = if preferences { 576.0 } else { 0.0 }
+    let want_w = if width > 0.0 { width } else { default_w }
+    let w = if sheet { vw } else { std.num.min(want_w, vw - 48.0) }
+    let min_h = if min_height > 0.0 { min_height } else { default_h }
+    let max_h = vh - 48.0
+    let (root, wrap) = modal_open(mut v, key, pal, { => on_close() }, sheet)
+    dialog_panel(mut v, pal, title, w, min_h, max_h, content, answers_start, answers_end, on_close, sheet)
+    if !sheet {
+        v.spacer("trail", .Fill, .Fill)
+    }
+    v.end(move wrap)
+    v.end(move root)
+}
+
+/// The panel of a plain dialog: header bar (title plus close button, or
+/// the answers) over scrolling content. `min_h` is the panel's minimum
+/// height (0 means hug the content); `max_h` is the viewport cap. The
+/// scroll area is fixed at `min(min_h, max_h) - 46` when a minimum is
+/// set, so a preferences dialog scrolls instead of overflowing.
+priv fn dialog_panel<Msg>(mut v: ui.slab.View<Msg>, pal: AdwaitaPalette, title: str, w: f32, min_h: f32, max_h: f32, content: fn(mut ui.slab.View<Msg>), answers_start: Option<fn(mut ui.slab.View<Msg>)>, answers_end: Option<fn(mut ui.slab.View<Msg>)>, on_close: fn() -> Msg, sheet: bool) {
+    let panel = v.col("panel", .Fixed { pt: w }, .Hug, 0.0)
+    let panel_style = if sheet {
+        ui.slab.Style {
+            radii: .Some(ui.CornerRadii { tl: POPOVER_RADIUS, tr: POPOVER_RADIUS, br: 0.0, bl: 0.0 })
+            fill_color: .Some(pal.dialog_bg())
+            border_w: 1.0
+            border_color: .Some(pal.card_shade())
+            shadow_blur: 24.0
+            shadow_dy: 2.0
+            shadow_alpha: 0.12
+        }
+    } else {
+        ui.slab.Style {
+            radius: POPOVER_RADIUS
+            fill_color: .Some(pal.dialog_bg())
+            border_w: 1.0
+            border_color: .Some(pal.card_shade())
+            shadow_blur: 24.0
+            shadow_dy: 2.0
+            shadow_alpha: 0.12
+        }
+    }
+    v.style(panel_style)
+    v.clip()
+    let has_answers = answers_start is .Some(_) || answers_end is .Some(_)
+    let header_props: HeaderBarProps<Msg> = HeaderBarProps {
+        title: title.clone(),
+        subtitle: "",
+        title_widget: .None,
+        back: .None,
+        start: answers_start,
+        end: answers_end,
+        show_close: !has_answers,
+        on_close: if has_answers { .None } else { .Some(on_close) },
+    }
+    header_bar(mut v, "header", pal, header_props)
+    if min_h > 0.0 {
+        let h = std.num.max(std.num.min(min_h, max_h) - HEADER_HEIGHT, 0.0)
+        let scroll = v.scroll("content", .Fill, .Fixed { pt: h }, 0.0)
+        content(mut v)
+        v.end(move scroll)
+    } else {
+        let scroll = v.scroll("content", .Fill, .Hug, 0.0)
+        content(mut v)
+        v.end(move scroll)
+    }
+    v.end(move panel)
+}
+
+/// One link of an About dialog: the title people read and the url it
+/// opens. Pressing it emits the url; the app opens it.
+pub struct AboutLink {
+    pub title: str = ""
+    pub url: str = ""
+}
+
+/// The props of an About dialog. `links` are the external links (shown
+/// as rows under the comments); `license` is the licence text, shown as
+/// the value of a "License" row.
+pub struct AboutDialogProps<Msg> {
+    pub name: str = ""
+    pub icon: str = ""
+    pub developer: str = ""
+    pub version: str = ""
+    pub comments: str = ""
+    pub links: [AboutLink] = []
+    pub license: str = ""
+    pub on_link: Option<fn(move str) -> Msg> = .None
+    pub on_close: fn() -> Msg
+}
+
+/// Draws one About dialog into `v`, keyed by `key`. A 360 pt dialog
+/// titled "About {name}": icon, name, developer, version, comments, then
+/// a group of link rows and the licence row.
+pub fn about_dialog<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, props: AboutDialogProps<Msg>) {
+    let AboutDialogProps { name, icon, developer, version, comments, links, license, on_link, on_close } = props
+    let vw = v.width()
+    let sheet = vw < 450.0
+    let panel_w = if sheet { vw } else { 360.0 }
+    let (root, wrap) = modal_open(mut v, key, pal, { => on_close() }, sheet)
+    let panel = v.col("panel", .Fixed { pt: panel_w }, .Hug, 0.0)
+    let panel_style = if sheet {
+        ui.slab.Style {
+            radii: .Some(ui.CornerRadii { tl: POPOVER_RADIUS, tr: POPOVER_RADIUS, br: 0.0, bl: 0.0 })
+            fill_color: .Some(pal.dialog_bg())
+            border_w: 1.0
+            border_color: .Some(pal.card_shade())
+            shadow_blur: 24.0
+            shadow_dy: 2.0
+            shadow_alpha: 0.12
+        }
+    } else {
+        ui.slab.Style {
+            radius: POPOVER_RADIUS
+            fill_color: .Some(pal.dialog_bg())
+            border_w: 1.0
+            border_color: .Some(pal.card_shade())
+            shadow_blur: 24.0
+            shadow_dy: 2.0
+            shadow_alpha: 0.12
+        }
+    }
+    v.style(panel_style)
+    v.clip()
+    let header_props: HeaderBarProps<Msg> = HeaderBarProps {
+        title: "About ${name}",
+        subtitle: "",
+        title_widget: .None,
+        back: .None,
+        start: .None,
+        end: .None,
+        show_close: true,
+        on_close: .Some(on_close),
+    }
+    header_bar(mut v, "header", pal, header_props)
+    let body = v.col("body", .Fill, .Hug, 18.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 12.0, top: 12.0, right: 12.0, bottom: 18.0 } })
+    if icon.len > 0 {
+        let icon_row = v.row("icon-row", .Fill, .Hug, 0.0)
+        v.spacer("lead", .Fill, .Hug)
+        v.icon("icon", icon, ui.slab.Size { w: 128.0, h: 128.0 }, ui.slab.IconSpec { kind: .Symbol, pt_size: 128.0, tint: .Color { color: pal.fg() } })
+        v.spacer("trail", .Fill, .Hug)
+        v.end(move icon_row)
+    }
+    v.text_box("name", name, .Fill, .Hug, pal.title_1().font())
+    v.style(ui.slab.Style { text_align: .Some(.Center) })
+    if developer.len > 0 {
+        v.text_box("developer", developer, .Fill, .Hug, pal.body().font())
+        v.style(ui.slab.Style { text_align: .Some(.Center) })
+    }
+    if version.len > 0 {
+        v.text_box("version", version, .Fill, .Hug, pal.numeric().font())
+        v.style(ui.slab.Style { text_align: .Some(.Center) })
+    }
+    if comments.len > 0 {
+        v.text_box("comments", comments, .Fill, .Hug, pal.body().font())
+        v.style(ui.slab.Style { text_align: .Some(.Center) })
+    }
+    if links.len > 0 || license.len > 0 {
+        let card = group_card(mut v, pal)
+        let n = links.len
+        for i in 0..n {
+            let link = links[i].clone()
+            about_link_row(mut v, pal, i, link, on_link)
+            if i + 1 < n || license.len > 0 {
+                group_separator(mut v, pal, i)
+            }
+        }
+        if license.len > 0 {
+            let license_row = v.row("license-row", .Fill, .Hug, 6.0)
+            v.style(ui.slab.Style { pad: ui.slab.Insets { left: 12.0, top: 12.0, right: 12.0, bottom: 12.0 } })
+            v.text_in("license-title", "License", pal.body().font())
+            v.text_box("license-value", license, .Fill, .Hug, pal.body().font())
+            v.style(ui.slab.Style { text_align: .Some(.Right) })
+            v.end(move license_row)
+        }
+        v.end(move card)
+    }
+    v.end(move body)
+    v.end(move panel)
+    if !sheet {
+        v.spacer("trail", .Fill, .Fill)
+    }
+    v.end(move wrap)
+    v.end(move root)
+}
+
+/// One link row of an About dialog: the title on the left, a small
+/// external-link mark on the right, the whole row a button that emits the
+/// url. `ix` keeps the rows distinct under one card. The icon is a
+/// decorative sibling at the end of the row; the button leaves 28 pt of
+/// right padding so its text never runs under it.
+priv fn about_link_row<Msg>(mut v: ui.slab.View<Msg>, pal: AdwaitaPalette, ix: u64, link: AboutLink, on_link: Option<fn(move str) -> Msg>) {
+    let AboutLink { title, url } = link
+    let row = v.aligned("link-row-$ix", .Fill, .Hug, 0.0, .Center)
+    if on_link is .Some(f) {
+        let msg = f(move url.clone())
+        v.button_box("action", title, .Fill, .Hug, pal.body().font(), move msg)
+        v.style(ui.slab.Style {
+            pad: ui.slab.Insets { left: 12.0, top: 12.0, right: 28.0, bottom: 12.0 }
+            fill_color: .Some(ui.Color.clear())
+            ink_color: .Some(pal.fg())
+        })
+    } else {
+        v.text_box("title", title, .Fill, .Hug, pal.body().font())
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 12.0, top: 12.0, right: 28.0, bottom: 12.0 } })
+    }
+    v.icon("icon", "adw-external-link-symbolic", ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { kind: .Symbol, pt_size: 16.0, tint: .Color { color: pal.dimmed() } })
+    v.decorative()
+    v.end(move row)
+}
+
+/// One section of a Shortcuts dialog: a titled group of description /
+/// accelerator pairs.
+pub struct ShortcutSection {
+    pub title: str = ""
+    pub shortcuts: [Shortcut] = []
+}
+
+/// One shortcut: what it does, and the keys that do it.
+pub struct Shortcut {
+    pub description: str = ""
+    pub accelerator: str = ""
+}
+
+/// The props of a Shortcuts dialog: titled sections of shortcuts, and
+/// the close message.
+pub struct ShortcutsDialogProps<Msg> {
+    pub sections: [ShortcutSection] = []
+    pub on_close: fn() -> Msg
+}
+
+/// Draws one Shortcuts dialog into `v`, keyed by `key`. A 520 pt
+/// preferences-style dialog titled "Keyboard Shortcuts": one group per
+/// section, one row per shortcut — the description on the left, the
+/// accelerator as a keycap pill on the right.
+pub fn shortcuts_dialog<Msg>(mut v: ui.slab.View<Msg>, key: str, pal: AdwaitaPalette, props: ShortcutsDialogProps<Msg>) {
+    let ShortcutsDialogProps { sections, on_close } = props
+    let vw = v.width()
+    let sheet = vw < 450.0
+    let panel_w = if sheet { vw } else { 520.0 }
+    let (root, wrap) = modal_open(mut v, key, pal, { => on_close() }, sheet)
+    let panel = v.col("panel", .Fixed { pt: panel_w }, .Hug, 0.0)
+    let panel_style = if sheet {
+        ui.slab.Style {
+            radii: .Some(ui.CornerRadii { tl: POPOVER_RADIUS, tr: POPOVER_RADIUS, br: 0.0, bl: 0.0 })
+            fill_color: .Some(pal.dialog_bg())
+            border_w: 1.0
+            border_color: .Some(pal.card_shade())
+            shadow_blur: 24.0
+            shadow_dy: 2.0
+            shadow_alpha: 0.12
+        }
+    } else {
+        ui.slab.Style {
+            radius: POPOVER_RADIUS
+            fill_color: .Some(pal.dialog_bg())
+            border_w: 1.0
+            border_color: .Some(pal.card_shade())
+            shadow_blur: 24.0
+            shadow_dy: 2.0
+            shadow_alpha: 0.12
+        }
+    }
+    v.style(panel_style)
+    v.clip()
+    let header_props: HeaderBarProps<Msg> = HeaderBarProps {
+        title: "Keyboard Shortcuts",
+        subtitle: "",
+        title_widget: .None,
+        back: .None,
+        start: .None,
+        end: .None,
+        show_close: true,
+        on_close: .Some(on_close),
+    }
+    header_bar(mut v, "header", pal, header_props)
+    let body = v.col("body", .Fill, .Hug, 24.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 12.0, top: 12.0, right: 12.0, bottom: 24.0 } })
+    for si in 0..sections.len {
+        let section = sections[si].clone()
+        // A section is a group header (the title) over a card of rows.
+        // `preferences_group` is not used here: a group with a title and
+        // no rows is invisible in both Rust and Blood, and these rows are
+        // shortcut rows, not group rows.
+        let group = v.col("section-$si", .Fill, .Hug, 6.0)
+        v.text_in("section-title", section.title, pal.heading().font())
+        let card = group_card(mut v, pal)
+        let n = section.shortcuts.len
+        for i in 0..n {
+            let shortcut = section.shortcuts[i].clone()
+            let row = v.row("shortcut-$i", .Fill, .Hug, 6.0)
+            v.style(ui.slab.Style { pad: ui.slab.Insets { left: 12.0, top: 12.0, right: 12.0, bottom: 12.0 } })
+            v.text_in("description", shortcut.description, pal.body().font())
+            v.spacer("fill", .Fill, .Hug)
+            v.text_in("accelerator", shortcut.accelerator, pal.body().font())
+            v.style(ui.slab.Style {
+                pad: ui.slab.Insets.xy(6.0, 3.0)
+                radius: 6.0
+                border_w: 1.0
+                border_color: .Some(pal.border())
+                ink_color: .Some(pal.fg())
+            })
+            v.end(move row)
+            if i + 1 < n {
+                group_separator(mut v, pal, i)
+            }
+        }
+        v.end(move card)
+        v.end(move group)
+    }
+    v.end(move body)
+    v.end(move panel)
+    if !sheet {
+        v.spacer("trail", .Fill, .Fill)
+    }
+    v.end(move wrap)
+    v.end(move root)
+}

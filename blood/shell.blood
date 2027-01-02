@@ -1,0 +1,3610 @@
+/// The look of GNOME Shell 51, for desktop shells: the top bar, its menus, the
+/// overview and what pops up over windows. Blood port of `crates/rune-adwaita`
+/// `src/shell.rs` and `src/shell/` (`glass.rs`, `launcher.rs`, `lock.rs`,
+/// `motion.rs`, `scroll.rs`, `strip.rs`). Sizes and colours follow libadwaita
+/// 1.10's stylesheet via `src/style.rs`; the shell stays dark whatever the
+/// style of apps is.
+///
+/// Components are plain `pub fn`s over `mut v: ui.slab.View<Msg>`, props as
+/// arguments, state owned by the caller, events as `move msg: Msg` — the same
+/// pattern as `ui_kit.toggle`. Containers (`panel`, `quick_menu`, `message`,
+/// `banner`, `modal_card`, `dash`, `window_switcher`, `calendar`, ...) open a
+/// group and return it; the caller adds children and closes it with
+/// `v.end(move g)`. Leaves emit their own nodes. State (which panel is open,
+/// notification contents, workspace state) is owned by the caller — the shell
+/// brings the look, the host brings the state, exactly as on the Rust side.
+/// The layer-shell host is the caller's: this file draws parts, not surfaces.
+///
+/// `Look` and `Glass` are plain caller-owned values (no thread-locals in
+/// Blood): pass the current one to every helper that needs it.
+///
+/// Gaps against the Rust side — what Blood's engine cannot express yet:
+/// - Hover/press fills: `ui.slab.Style` has one `fill_color`, no per-state
+///   fill. Rest fills here are exact; hover/press follow the host theme's
+///   tone rows (or stay at the rest fill). Focus rings are likewise drawn by
+///   the engine in the host theme's ink, not the shell's `0x79a0d0`.
+/// - Motion: `ui.motion.Spring` has duration + bounce only, no cubic-bezier
+///   easing, and `Style` has no offset/scale/rotate fields. Durations below
+///   are exact; curves are the engine's spring (bounce 0). `wiggling` (a keyframe shake)
+///   and the moving parts of `curtain`/`grid_moving`/`dash_place` have no
+///   Blood form and are fades (or no-ops) — each is marked where it lands.
+/// - Text: no italic face in `ui.slab.Font` (`Look.italic` is carried but
+///   renders upright), no rich-text spans (`message_text` is one style),
+///   no ellipsis truncation, and line height is the engine's, not Pango's.
+///   Geometry helpers below still use Pango's line heights, so the sizes
+///   match the Rust side exactly.
+/// - A button carries one string as both its visible text and its
+///   accessible name. Where Rust separates them, the visible text wins and
+///   the accessible label is passed as the node's `describe` value.
+/// - No radial gradient (`modal_shade` is a triangle fan over `ui.canvas`),
+///   no engine scrollbar primitive (`scrolling_beside` draws the thumb from
+///   the caller's metrics; the host owns the scroll offset), no absolute
+///   pinning (badges/edges are stacked, not pinned),
+///   no `Dialog` a11y role (cards are `Group`s; their titles still read).
+/// - `Glass` tints map to `fill_color`; the blur itself is the compositor's
+///   job (as `system_material` is on the Rust side), except on overlay
+///   surfaces where `Style.frost` applies.
+namespace blood_adwaita
+
+// ---------------------------------------------------------------------------
+// Constants: sizes, in the same unit world as the Rust side (points at
+// scale 1). Values are copied from `src/shell.rs` and `src/shell/*.rs`.
+// ---------------------------------------------------------------------------
+
+/// 11 points of the interface font, which other sizes are relative to.
+pub const SHELL_EM: f32 = 11.0 * 96.0 / 72.0
+/// The gap GNOME keeps between a menu and the edges of the screen.
+pub const MENU_MARGIN: f32 = 6.0
+/// The room beside a [`banner`], for its shadow.
+pub const BANNER_SIDES: f32 = 10.0
+/// The room above a [`banner`] and below it.
+pub const BANNER_TOP: f32 = 4.0
+pub const BANNER_BOTTOM: f32 = 12.0
+/// Between the parts of quick settings, and around them.
+pub const QUICK_GAP: f32 = 12.0
+/// See [`QUICK_GAP`].
+pub const QUICK_PADDING: f32 = 18.0
+/// The size of a round button.
+pub const ROUND_BUTTON: f32 = 38.0
+/// The height of a [`quick_slider`].
+pub const QUICK_SLIDER: f32 = 34.0
+/// The dash's icons, and the room each has.
+pub const DASH_ICON: f32 = 64.0
+pub const DASH_ITEM: f32 = DASH_ICON + 16.0
+/// The size of the app icon over a window in the overview.
+pub const WINDOW_ICON: f32 = 64.0
+/// The size of [`window_close`], which goes in the middle of the window's corner.
+pub const WINDOW_CLOSE: f32 = 32.0
+/// How high a [`window_caption`] is.
+pub const WINDOW_CAPTION: f32 = 33.0
+/// How high an [`osd`] is.
+pub const OSD_HEIGHT: f32 = 58.0
+/// How far the corners of a [`message`] in a list are round.
+pub const MESSAGE_RADIUS: f32 = 18.0
+/// Between the items of a [`switcher`].
+pub const SWITCHER_GAP: f32 = 12.0
+/// The height of a [`window_menu_line`].
+pub const WINDOW_MENU_LINE: f32 = 19.0
+/// How wide a [`panel_strip`] is, without the space around it.
+pub const PANEL_STRIP: f32 = 64.0
+/// What a [`strip_map`] adds to its content on every side.
+pub const MAP_EDGE: f32 = 13.0
+/// How wide a [`tour_card`] is.
+pub const TOUR_CARD: f32 = 300.0
+/// The height of a [`page_dot`] with the space around it.
+pub const PAGE_DOT: f32 = 28.0
+/// The size of a [`folder_card`].
+pub const FOLDER_CARD_W: f32 = 722.0
+pub const FOLDER_CARD_H: f32 = 720.0
+/// The height of a [`dash_label`].
+pub const DASH_LABEL: f32 = 33.0
+/// The buttons in the corners of a lock screen.
+pub const LOCK_BUTTON: f32 = 48.0
+/// How much of a list's width the bar takes, with the space on both its sides.
+pub const SCROLL_BAR: f32 = 20.0
+/// How long dialogs, the on-screen display and other [`fading`] things take.
+pub const FADE: f32 = 0.1
+/// How long a [`dropping`] banner takes.
+pub const DROP: f32 = 0.2
+/// How long an [`unfolding`] menu takes.
+pub const UNFOLD: f32 = 0.15
+/// How long the pages of a lock screen take to change places: see [`curtain`].
+pub const CURTAIN: f32 = 0.3
+/// How long the app grid and what a search found take to change places.
+pub const SEARCH_FADE: f32 = 0.25
+/// How long the app grid takes to come up from below the screen.
+pub const GRID_SLIDE: f32 = 0.25
+/// How long an app takes to come into the dash and to leave it.
+pub const DASH_ITEM_MOVES: f32 = 0.2
+/// How long an app that is started takes to grow and fade.
+pub const LAUNCH: f32 = 0.25
+/// How big it gets.
+pub const LAUNCH_SCALE: f32 = 3.0
+/// How long a folder takes to open and to close.
+pub const FOLDER: f32 = 0.2
+/// How long a part of quick settings takes to open and to close.
+pub const SUBMENU: f32 = 0.4
+/// How long a submenu within a menu takes to open and to close.
+pub const FOLD: f32 = 0.25
+/// How long a [`dash_label`] takes to go.
+pub const LABEL_LEAVES: f32 = 0.1
+/// How long the pill of [`workspace_dots`] takes to the next one, and dots to come.
+pub const DOTS_MOVE: f32 = 0.25
+/// How long a message takes to come into the list, and its group to open.
+pub const MESSAGE_IN: f32 = 0.1
+pub const GROUP_OPEN: f32 = 0.2
+/// How long the title and the close button of a window in the overview take.
+pub const PREVIEW: f32 = 0.2
+/// How long a message takes to show all of itself.
+pub const EXPAND: f32 = 0.2
+/// How long the parts of the overview take to come when the session starts in it.
+pub const STARTUP: f32 = 0.5
+
+// ---------------------------------------------------------------------------
+// Look: what the user asks of every part, from GNOME's accessibility settings.
+// Caller-owned: build one and pass it down; there is no `set_look` global.
+// ---------------------------------------------------------------------------
+
+/// What the user asks of every part, from GNOME's accessibility settings.
+@derive(Copy)
+pub struct Look {
+    /// The colours of GNOME Shell's high contrast style.
+    pub high_contrast: bool = false
+    /// How much bigger text is than usual. Parts grow as far as their text needs it.
+    pub text_scale: f32 = 1.0
+    /// Nothing moves or fades.
+    pub still: bool = false
+    /// Things fade, but don't move or grow.
+    pub fades_only: bool = false
+    /// How heavy ordinary text is, which is 400 unless the user's font is of another weight.
+    /// Titles and the like keep theirs.
+    pub weight: f32 = 400.0
+    /// Whether text is slanted. No italic face exists in `ui.slab.Font`, so
+    /// this is carried and has no rendering effect (see the header gaps).
+    pub italic: bool = false
+    /// Lists that scroll have a bar that stays ([`scrolling`]).
+    pub scroll_bars: bool = false
+    /// Switches say with a shape too whether they are on ([`switch_shape`]).
+    pub shapes: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Look.default() -> Look { Look {} }
+
+/// `look` with its text scale clamped as far as GNOME's own setting goes
+/// (0.5..=3.0); a non-finite scale becomes 1.0.
+@budget(max_heap_allocs: 0)
+pub fn Look.clamped(look: Look) -> Look {
+    let scale = if std.f32.is_finite(look.text_scale) {
+        std.num.clamp(look.text_scale, 0.5, 3.0)
+    } else {
+        1.0
+    };
+    Look { text_scale: scale, ..look }
+}
+
+/// Whether things may move and grow, and not only fade.
+@budget(max_heap_allocs: 0)
+pub fn look_moves(look: Look) -> bool { !look.still && !look.fades_only }
+
+/// `normal`, or `high` with high contrast.
+@budget(max_heap_allocs: 0)
+pub fn pick(look: Look, normal: ui.Color, high: ui.Color) -> ui.Color {
+    if look.high_contrast { high } else { normal }
+}
+
+/// The same for numbers.
+@budget(max_heap_allocs: 0)
+pub fn pick_f(look: Look, normal: f32, high: f32) -> f32 {
+    if look.high_contrast { high } else { normal }
+}
+
+/// The same for packed `0xRRGGBB` colours.
+@budget(max_heap_allocs: 0)
+pub fn pick_rgb(look: Look, normal: u32, high: u32) -> u32 {
+    if look.high_contrast { high } else { normal }
+}
+
+/// `base`, or what a text `lines` points high needs with `around` it.
+@budget(max_heap_allocs: 0)
+pub fn room(base: f32, lines: f32, around: f32) -> f32 {
+    let need = lines + around
+    if base > need { base } else { need }
+}
+
+// ---------------------------------------------------------------------------
+// Colours. The shell stays dark whatever the style of apps is.
+// ---------------------------------------------------------------------------
+
+/// White.
+@budget(max_heap_allocs: 0)
+pub fn shell_white() -> ui.Color { ui.Color.from_rgb(0xffffff, 1.0) }
+
+/// Black.
+@budget(max_heap_allocs: 0)
+pub fn shell_black() -> ui.Color { ui.Color.from_rgb(0x000000, 1.0) }
+
+/// White over what is below.
+@budget(max_heap_allocs: 0)
+pub fn tint(amount: f32) -> ui.Color { ui.Color.from_rgb(0xffffff, amount) }
+
+/// Text over the wallpaper is a little less than white (`$system_fg_color`).
+@budget(max_heap_allocs: 0)
+pub fn overview_fg() -> ui.Color { ui.Color.from_rgb(0xfafafb, 1.0) }
+
+/// GNOME Shell's accent blue.
+@budget(max_heap_allocs: 0)
+pub fn shell_accent() -> ui.Color { ui.Color.from_rgb(0x3584e4, 1.0) }
+
+/// GNOME Shell's colour for what watches or listens.
+@budget(max_heap_allocs: 0)
+pub fn shell_privacy() -> ui.Color { ui.Color.from_rgb(0xff7800, 1.0) }
+
+/// The colour of a [`message`]'s first line, and of other things that matter less.
+@budget(max_heap_allocs: 0)
+pub fn secondary(look: Look) -> ui.Color {
+    ui.Color.from_rgb(pick_rgb(look, 0xb2b2b4, 0xffffff), 1.0)
+}
+
+/// The fill of menus and dialogs, and the line around menus.
+@budget(max_heap_allocs: 0)
+pub fn menu_colors(look: Look) -> (ui.Color, ui.Color) {
+    if look.high_contrast {
+        (ui.Color.from_rgb(0x1a1a1a, 1.0), tint(0.5))
+    } else {
+        (ui.Color.from_rgb(0x36363a, 1.0), ui.Color.from_rgb(0x424247, 1.0))
+    }
+}
+
+/// The fill of the on-screen display and the switcher.
+@budget(max_heap_allocs: 0)
+pub fn floating_color(look: Look) -> ui.Color {
+    ui.Color.from_rgb(pick_rgb(look, 0x2e2e33, 0x000000), 1.0)
+}
+
+/// Text that matters less, and lines between things.
+@budget(max_heap_allocs: 0)
+pub fn faint(look: Look, normal: f32) -> ui.Color {
+    tint(pick_f(look, normal, 1.0))
+}
+
+/// The colour of a line between things.
+@budget(max_heap_allocs: 0)
+pub fn separator(look: Look) -> ui.Color {
+    tint(pick_f(look, 0.1, 0.5))
+}
+
+/// The line around what the keyboard is on. The engine draws the focus ring
+/// in the host theme's ink; this is the colour the Rust side asks for.
+@budget(max_heap_allocs: 0)
+pub fn ring_color(look: Look) -> ui.Color {
+    ui.Color.from_rgb(0x79a0d0, pick_f(look, 0.8, 0.9))
+}
+
+priv fn lighter_ch(c: f32, amount: f32) -> f32 {
+    let b = ui.linear_to_srgb_u8(c).to_f32()
+    let mixed = (b + (255.0 - b) * amount).round()
+    ui.srgb_u8_to_linear(mixed.to_u8())
+}
+
+/// `color` with some white over it, as CSS mixes them (mixed in sRGB, as
+/// the Rust side does it).
+@budget(max_heap_allocs: 0)
+pub fn lighter(color: ui.Color, amount: f32) -> ui.Color {
+    ui.Color {
+        r: lighter_ch(color.r, amount)
+        g: lighter_ch(color.g, amount)
+        b: lighter_ch(color.b, amount)
+        a: color.a
+    }
+}
+
+/// Whether the parts of quick settings are on, as their fill at rest and under the pointer.
+@budget(max_heap_allocs: 0)
+pub fn button_fill(look: Look, on: bool, accent: Option<ui.Color>) -> (ui.Color, ui.Color) {
+    if on {
+        let base = accent ?? shell_accent()
+        let accent = lighter(base, pick_f(look, 0.0, 0.13))
+        (accent, lighter(accent, 0.08))
+    } else if look.high_contrast {
+        (ui.Color.from_rgb(0x4a4a4a, 1.0), ui.Color.from_rgb(0x545454, 1.0))
+    } else {
+        (ui.Color.from_rgb(0x48484b, 1.0), ui.Color.from_rgb(0x525256, 1.0))
+    }
+}
+
+/// The line that high contrast draws around what can be told apart by its fill otherwise.
+/// Applies to the last node `v` declared. Reads that node's style back and re-applies it
+/// with the border added: `View.style` replaces a style, so applying a border-only style
+/// would wipe the node's fill, radius and ink.
+pub fn outlined<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    if look.high_contrast {
+        let n = v.decl.id.len()
+        if n > 0 {
+            let prev = v.decl.style_of(n - 1)
+            v.style(ui.slab.Style { border_w: 1.0, border_color: .Some(tint(0.4)), ..prev })
+        }
+    }
+}
+
+/// The same for what has it only under the pointer, or while it is `on`.
+/// Applies to the last node `v` declared.
+pub fn outlined_if<Msg>(mut v: ui.slab.View<Msg>, look: Look, on: bool) {
+    if on {
+        outlined(mut v, look)
+    } else if look.high_contrast {
+        let n = v.decl.id.len()
+        if n > 0 {
+            let prev = v.decl.style_of(n - 1)
+            v.style(ui.slab.Style { border_w: 1.0, border_color: .Some(ui.Color.clear()), ..prev })
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Type: the interface font at `em` times its size of 11 points. Sizes are
+// Blood points (1:1 with the Rust side's pixels at scale 1); line heights
+// are Pango's, for geometry — the engine measures the text itself.
+// ---------------------------------------------------------------------------
+
+/// The interface font size at `em` times 11 points, grown with the look's text scale.
+@budget(max_heap_allocs: 0)
+pub fn type_size(look: Look, em: f32) -> f32 { SHELL_EM * em * look.text_scale }
+
+/// How high a line of that size is, as Pango has it: whole pixels above and below.
+@budget(max_heap_allocs: 0)
+pub fn type_line_height(size: f32) -> f32 {
+    (size * 0.96875).ceil() + (size * 0.2412).ceil()
+}
+
+priv fn face_for(weight: f32) -> u8 {
+    if weight >= 700.0 {
+        ui.FACE_BOLD
+    } else if weight >= 600.0 {
+        ui.FACE_SEMIBOLD
+    } else if weight >= 500.0 {
+        ui.FACE_MEDIUM
+    } else if weight <= 300.0 {
+        ui.FACE_LIGHT
+    } else {
+        ui.FACE_REGULAR
+    }
+}
+
+/// The interface font at `em` times 11 points. The user's weight takes the
+/// place of the ordinary one (400).
+@budget(max_heap_allocs: 0)
+pub fn type_font(look: Look, em: f32, weight: f32) -> ui.slab.Font {
+    let w = if weight == 400.0 { look.weight } else { weight }
+    ui.slab.Font.sized(type_size(look, em), face_for(w))
+}
+
+/// Ordinary text.
+@budget(max_heap_allocs: 0)
+pub fn body_font(look: Look) -> ui.slab.Font { type_font(look, 1.0, 400.0) }
+
+/// Titles, buttons and the top bar.
+@budget(max_heap_allocs: 0)
+pub fn bold_font(look: Look) -> ui.slab.Font { type_font(look, 1.0, 700.0) }
+
+/// Subtitles, times and days (9 points).
+@budget(max_heap_allocs: 0)
+pub fn small_font(look: Look, weight: f32) -> ui.slab.Font { type_font(look, 0.818, weight) }
+
+/// The date and big notes (15 points).
+@budget(max_heap_allocs: 0)
+pub fn large_font(look: Look, weight: f32) -> ui.slab.Font { type_font(look, 1.364, weight) }
+
+/// Line heights of the four scales above, for geometry.
+@budget(max_heap_allocs: 0)
+pub fn body_line(look: Look) -> f32 { type_line_height(type_size(look, 1.0)) }
+
+@budget(max_heap_allocs: 0)
+pub fn bold_line(look: Look) -> f32 { type_line_height(type_size(look, 1.0)) }
+
+@budget(max_heap_allocs: 0)
+pub fn small_line(look: Look) -> f32 { type_line_height(type_size(look, 0.818)) }
+
+@budget(max_heap_allocs: 0)
+pub fn large_line(look: Look) -> f32 { type_line_height(type_size(look, 1.364)) }
+
+/// How a hidden answer looks in a [`glass_entry`]: Rune's dots are half the
+/// size of GNOME's and further apart. Tracking has no Blood form; the size is exact.
+@budget(max_heap_allocs: 0)
+pub fn dots_font(look: Look) -> ui.slab.Font {
+    ui.slab.Font.sized(SHELL_EM * 2.3 * look.text_scale, ui.FACE_REGULAR)
+}
+
+// ---------------------------------------------------------------------------
+// Leaf helpers: one line of text, one symbolic icon.
+// ---------------------------------------------------------------------------
+
+/// One line of text in `font` and `color`. The text is paint-only: the
+/// pressable around it carries the accessible name (as on the Rust side,
+/// where `line` is `a11y_hidden` inside its button).
+pub fn shell_text<Msg>(mut v: ui.slab.View<Msg>, key: str, content: str, font: ui.slab.Font, color: ui.Color) {
+    v.text_in(key, content, font)
+    v.style(ui.slab.Style { ink_color: .Some(color) })
+    v.decorative()
+}
+
+/// The same, but the text is the accessible content (a label, a title).
+pub fn shell_label<Msg>(mut v: ui.slab.View<Msg>, key: str, content: str, font: ui.slab.Font, color: ui.Color) {
+    v.text_in(key, content, font)
+    v.style(ui.slab.Style { ink_color: .Some(color) })
+}
+
+/// A symbolic icon `size` points square, from the icon theme (Adwaita on
+/// Linux: the host resolves the name, as `icon_linux.c` does for `File`
+/// icons). Paint-only; the pressable around it carries the name.
+pub fn shell_icon<Msg>(mut v: ui.slab.View<Msg>, key: str, name: str, size: f32, color: ui.Color) {
+    v.icon(key, name, ui.slab.Size { w: size, h: size }, ui.slab.IconSpec {
+        kind: ui.slab.IconKind.File
+        tint: ui.slab.IconTint.Color { color }
+    })
+    v.decorative()
+}
+
+/// A symbolic icon that is the accessible content (no pressable around it).
+pub fn shell_icon_labelled<Msg>(mut v: ui.slab.View<Msg>, key: str, name: str, size: f32, color: ui.Color) {
+    v.icon(key, name, ui.slab.Size { w: size, h: size }, ui.slab.IconSpec {
+        kind: ui.slab.IconKind.File
+        tint: ui.slab.IconTint.Color { color }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Glass: which parts are translucent and in which colour. Caller-owned, like
+// Look. A `None` colour keeps the part opaque, with nothing behind it.
+// ---------------------------------------------------------------------------
+
+/// How the overview's parts are drawn over a backdrop that is blurred, in place of the usual.
+@derive(Copy)
+pub struct OverviewStyle {
+    /// Text and icons.
+    pub text: ui.Color = ui.Color.from_rgb(0xfafafb, 1.0)
+    /// The search entry, the dash and folders.
+    pub fill: ui.Color = ui.Color.from_rgb(0x404045, 1.0)
+    /// The search entry and folders under the pointer.
+    pub hover: ui.Color = ui.Color.from_rgb(0x4a4a50, 1.0)
+    /// The search entry with text in it.
+    pub typing: ui.Color = ui.Color.from_rgb(0x43454d, 1.0)
+    /// An item of the dash under the pointer, and one that is on.
+    pub items: [ui.Color; 2] = [ui.Color.from_rgb(0xffffff, 0.06), ui.Color.from_rgb(0xffffff, 0.1)]
+    /// The rings of the entry with text in it and of an app that wants to be looked at, where the
+    /// usual ones would not show.
+    pub rings: Option<[ui.Color; 2]> = Option.None
+    /// Whether the dash is drawn so too.
+    pub dash: bool = false
+}
+
+/// The colour of each part over the blur. `None` keeps the part opaque, with nothing behind it.
+pub struct Glass {
+    /// Whether the top bar is over a blur now, and its colour then: it fades in and out.
+    pub panel: bool = false
+    /// What it draws over what shows through.
+    pub panel_tint: ui.Color = ui.Color.from_rgb(0x000000, 1.0)
+    /// The dash and the dock.
+    pub dash: Option<ui.Color> = Option.None
+    /// Quick settings.
+    pub quick_settings: Option<ui.Color> = Option.None
+    /// Quick settings around an open menu.
+    pub quick_settings_dimmed: Option<ui.Color> = Option.None
+    /// Menus of the top bar and of apps.
+    pub menus: Option<ui.Color> = Option.None
+    /// The calendar with its notifications.
+    pub calendar: Option<ui.Color> = Option.None
+    /// Notifications as they come.
+    pub banners: Option<ui.Color> = Option.None
+    /// On-screen displays.
+    pub osds: Option<ui.Color> = Option.None
+    /// The switchers of windows and of workspaces.
+    pub switchers: Option<ui.Color> = Option.None
+    /// The size over a window that is being resized.
+    pub resize: Option<ui.Color> = Option.None
+    /// Dialogs.
+    pub dialogs: Option<ui.Color> = Option.None
+    /// The whole screen behind a dialog, which has a dark vignette of its own.
+    pub backdrops: bool = false
+    /// What an input method offers.
+    pub candidates: Option<ui.Color> = Option.None
+    /// The on-screen keyboard.
+    pub keyboard: Option<ui.Color> = Option.None
+    /// An open folder of the app grid.
+    pub folder: Option<ui.Color> = Option.None
+    /// Over a picture of the screen, which the shell draws and so blurs itself; with how far its
+    /// corners are round.
+    pub screenshot: Option<(ui.Color, f32)> = Option.None
+    /// The parts of the overview, which blur nothing themselves.
+    pub overview: Option<OverviewStyle> = Option.None
+}
+
+/// Everything as it is without blur.
+@budget(max_heap_allocs: 0)
+pub fn Glass.none() -> Glass { Glass {} }
+
+/// How the dash is drawn over the overview's backdrop, if not as usual.
+@budget(max_heap_allocs: 0)
+pub fn dash_style(glass: Glass) -> Option<OverviewStyle> {
+    match glass.overview {
+        Option.Some { value: style } => if style.dash { .Some(style) } else { .None },
+        Option.None => .None,
+    }
+}
+
+/// Applies a glass tint to the last node `v` declared: the tint as its fill.
+/// The blur itself is the compositor's job; on an overlay surface `frost`
+/// also asks the engine for a blurred backdrop (see the header gaps).
+/// Reads the node's style back and re-applies it with the tint added, so the
+/// node's radius, border and padding survive.
+pub fn behind<Msg>(mut v: ui.slab.View<Msg>, glass: Option<ui.Color>, overlay: bool) {
+    match glass {
+        Option.Some { value: color } => {
+            let n = v.decl.id.len()
+            if n > 0 {
+                let prev = v.decl.style_of(n - 1)
+                v.style(ui.slab.Style {
+                    fill_color: .Some(color)
+                    frost: if overlay { 1.0 } else { 0.0 }
+                    ..prev
+                })
+            }
+        }
+        Option.None => (),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The top bar.
+// ---------------------------------------------------------------------------
+
+/// How high the top bar is.
+@budget(max_heap_allocs: 0)
+pub fn panel_height(look: Look) -> f32 { room(32.0, bold_line(look), 9.0) }
+
+/// How the top bar's parts move and light up under the pointer. Rune would take twice that.
+@budget(max_heap_allocs: 0)
+pub fn panel_spring(look: Look) -> Option<ui.motion.Spring> {
+    if look.still {
+        .None
+    } else {
+        .Some(ui.motion.Spring { duration: 0.25, bounce: 0.0 })
+    }
+}
+
+/// The top bar: three equal parts keep the middle one in the middle. Give it no more than that,
+/// after [`panel_black`]. Returns the row; the caller adds sides and ends it.
+pub fn panel<Msg>(mut v: ui.slab.View<Msg>, look: Look) -> ui.slab.Group {
+    let g = v.row("panel", .Fill, .Fixed { pt: panel_height(look) }, 0.0)
+    v.style(ui.slab.Style { transition: panel_spring(look) })
+    g
+}
+
+/// A side of the [`panel`]; end the second one with a right-aligned row (add a
+/// `Fill` spacer before its children, or give the row's style a right align via
+/// `v.aligned`). Returns the row; the caller adds buttons and ends it.
+pub fn panel_side<Msg>(mut v: ui.slab.View<Msg>, key: str) -> ui.slab.Group {
+    v.row(key, .Fill, .Fill, 0.0)
+}
+
+/// A colour under a part of the top bar that comes and goes in GNOME's 250 ms.
+/// Decorative; `shown` picks its opacity.
+pub fn panel_shade<Msg>(mut v: ui.slab.View<Msg>, key: str, color: ui.Color, radius: f32, shown: bool, look: Look) {
+    let shade = v.col(key, .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        radius
+        fill_color: .Some(color)
+        opacity: if shown { 1.0 } else { 0.0 }
+        transition: panel_spring(look)
+    })
+    v.decorative()
+    v.end(move shade)
+}
+
+/// The black of the [`panel`], its first child: `shown` but in the overview, where the bar is over
+/// the wallpaper. With [`Glass.panel`] another one takes its place, and either fades.
+/// Emits a full-size stack; the caller places it first inside the panel.
+pub fn panel_black<Msg>(mut v: ui.slab.View<Msg>, shown: bool, look: Look, glass: Glass) {
+    let back = v.stack("panel-black", .Fill, .Fill)
+    v.decorative()
+    let black = v.col("black", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        fill_color: .Some(shell_black())
+        opacity: if shown && !glass.panel { 1.0 } else { 0.0 }
+        transition: panel_spring(look)
+    })
+    v.decorative()
+    v.end(move black)
+    let over = v.col("glass", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        fill_color: .Some(glass.panel_tint)
+        opacity: if shown && glass.panel { 1.0 } else { 0.0 }
+        transition: panel_spring(look)
+    })
+    v.decorative()
+    v.end(move over)
+    v.end(move back)
+}
+
+/// The near black of the [`panel`] over the shade of an open folder, after [`panel_black`].
+pub fn panel_dim<Msg>(mut v: ui.slab.View<Msg>, shown: bool, look: Look) {
+    let dim = v.col("panel-dim", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        fill_color: .Some(ui.Color.from_rgb(0x070708, 1.0))
+        opacity: if shown { 1.0 } else { 0.0 }
+        transition: panel_spring(look)
+    })
+    v.decorative()
+    v.end(move dim)
+}
+
+/// A button of the top bar: a pill that shows under the pointer and while its menu is open.
+/// GNOME pads the clock and Activities by 12 points and the others by 9.
+/// `text` is the visible text ("" for none), `icon` a symbolic icon name ("" for none);
+/// `label` is the accessible name. The button renders `text` itself; `icon` is
+/// overlaid decoratively at the start.
+pub fn panel_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, padding: f32, open: bool, look: Look, glass: Glass, text: str, icon: str, move msg: Msg) {
+    let height = panel_height(look) - 6.0
+    let (under, down, both): (f32, f32, f32) = if glass.panel { (0.12, 0.18, 0.22) } else { (0.17, 0.28, 0.32) };
+    let hover = if open { 1.0 - (1.0 - both) / (1.0 - down) } else { under };
+    let _ = hover
+    // The open shade is a separate fade under the button, as on the Rust side.
+    let outer = v.stack(key, .Hug, .Fixed { pt: height })
+    v.style(ui.slab.Style { corners: .Capsule })
+    if open {
+        let shade = v.col("open", .Fill, .Fill, 0.0)
+        v.style(ui.slab.Style {
+            corners: .Capsule
+            fill_color: .Some(tint(down))
+            transition: panel_spring(look)
+        })
+        v.decorative()
+        v.end(move shade)
+    }
+    let v_pad = (height - bold_line(look)) / 2.0
+    let text_pad = if icon.len() > 0 { padding + 24.0 } else { padding };
+    v.button_box("action", text, .Fill, .Fill, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: text_pad, top: v_pad, right: padding, bottom: v_pad }
+        transition: panel_spring(look)
+    })
+    v.describe(0u8, label)
+    if icon.len() > 0 {
+        let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: padding + 4.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+        v.decorative()
+        shell_icon(mut v, "icon", icon, 16.0, shell_white())
+        v.end(move overlay)
+    }
+    v.end(move outer)
+}
+
+/// The Activities button's picture as a button: a dot per workspace, and a pill for the active
+/// one. `position` is that one, or between two of them during a swipe.
+pub fn panel_activities_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, count: u64, position: f32, open: bool, look: Look, glass: Glass, move msg: Msg) {
+    let height = panel_height(look) - 6.0
+    let outer = v.stack(key, .Hug, .Fixed { pt: height })
+    v.style(ui.slab.Style { corners: .Capsule })
+    if open {
+        let down = if glass.panel { 0.18 } else { 0.28 };
+        let shade = v.col("open", .Fill, .Fill, 0.0)
+        v.style(ui.slab.Style {
+            corners: .Capsule
+            fill_color: .Some(tint(down))
+            transition: panel_spring(look)
+        })
+        v.decorative()
+        v.end(move shade)
+    }
+    v.button_box("action", "", .Fill, .Fill, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+        pad: ui.slab.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 }
+        transition: panel_spring(look)
+    })
+    v.describe(0u8, label)
+    let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 } })
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    workspace_dots(mut v, count, position)
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// Text in a [`panel_button`]. Paint-only; the button carries the name.
+pub fn panel_text<Msg>(mut v: ui.slab.View<Msg>, content: str, look: Look) {
+    shell_text(mut v, "text", content, bold_font(look), shell_white())
+}
+
+/// A status icon in a [`panel_button`]. The 4-point margins are spacers: `pad`
+/// does not move an icon glyph (the engine draws it over the whole node rect).
+pub fn panel_icon<Msg>(mut v: ui.slab.View<Msg>, name: str) {
+    let row = v.row("icon", .Hug, .Hug, 0.0)
+    v.decorative()
+    v.spacer("ml", .Fixed { pt: 4.0 }, .Fill)
+    shell_icon(mut v, "icon", name, 16.0, shell_white())
+    v.spacer("mr", .Fixed { pt: 4.0 }, .Fill)
+    v.end(move row)
+}
+
+/// A [`panel_icon`] of this colour, for something that asks for attention.
+pub fn panel_tinted<Msg>(mut v: ui.slab.View<Msg>, name: str, color: ui.Color) {
+    let row = v.row("icon", .Hug, .Hug, 0.0)
+    v.decorative()
+    v.spacer("ml", .Fixed { pt: 4.0 }, .Fill)
+    shell_icon(mut v, "icon", name, 16.0, color)
+    v.spacer("mr", .Fixed { pt: 4.0 }, .Fill)
+    v.end(move row)
+}
+
+/// A status icon in a [`panel_button`], for something that watches or listens.
+pub fn panel_alert<Msg>(mut v: ui.slab.View<Msg>, name: str) {
+    panel_tinted(mut v, name, shell_privacy())
+}
+
+/// The dot on an icon in the top bar that says something new came, such as a copy.
+/// A 6-point dot; the caller stacks it over the icon, at the bottom-right
+/// (the Rust side pins it 3 points from the right edge, on the bottom edge).
+pub fn panel_badge<Msg>(mut v: ui.slab.View<Msg>, on: bool) {
+    let dot = v.col("badge", .Fixed { pt: 6.0 }, .Fixed { pt: 6.0 }, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(ui.Color.from_rgb(0x26a269, 1.0))
+        opacity: if on { 1.0 } else { 0.0 }
+        transition: panel_spring(Look.default())
+    })
+    v.decorative()
+    v.end(move dot)
+}
+
+/// A [`panel_icon`] with a [`panel_badge`] over it: the icon in a 16-point box,
+/// the badge at its bottom-right, 3 points from the right edge.
+pub fn panel_icon_badged<Msg>(mut v: ui.slab.View<Msg>, name: str, badge_on: bool) {
+    let outer = v.stack("icon-badged", .Fixed { pt: 16.0 }, .Fixed { pt: 16.0 })
+    shell_icon(mut v, "icon", name, 16.0, shell_white())
+    let over = v.aligned("badge-at", .Fill, .Fill, 0.0, .End)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 0.0, right: 3.0, bottom: 0.0 } })
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    panel_badge(mut v, badge_on)
+    v.end(move over)
+    v.end(move outer)
+}
+
+/// A filled button of the top bar, for something that is going on.
+fn panel_stop<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, fill: u32, text: str, icons: [str], move msg: Msg, look: Look) {
+    let height = panel_height(look) - 6.0
+    let v_pad = (height - bold_line(look)) / 2.0
+    let left_pad = if icons.len() > 0 { 9.0 + icons.len().to_f32() * 24.0 } else { 9.0 };
+    let outer = v.stack(key, .Hug, .Fixed { pt: height })
+    v.style(ui.slab.Style { corners: .Capsule, fill_color: .Some(ui.Color.from_rgb(fill, 1.0)) })
+    v.button_box("action", text, .Fill, .Fill, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: left_pad, top: v_pad, right: 9.0, bottom: v_pad }
+        transition: panel_spring(look)
+    })
+    v.describe(0u8, label)
+    if icons.len() > 0 {
+        let overlay = v.aligned("content", .Fill, .Fill, 6.0, .Center)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 9.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+        v.decorative()
+        for i in 0..icons.len() {
+            shell_icon(mut v, "icon-${i}", icons[i], 16.0, shell_white())
+        }
+        v.end(move overlay)
+    }
+    v.end(move outer)
+}
+
+/// The button of the top bar that stops others from seeing the screen.
+pub fn panel_stop_sharing<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    panel_stop(mut v, key, label, 0xff7800, "", ["screen-shared-symbolic", "screencast-stop-symbolic"], move msg, look)
+}
+
+/// The button of the top bar that ends a recording of the screen, with how long that has taken.
+pub fn panel_stop_recording<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, time: str, look: Look, move msg: Msg) {
+    panel_stop(mut v, key, label, 0xc01c28, time, ["screencast-stop-symbolic"], move msg, look)
+}
+
+/// The Activities button's picture: a dot per workspace, and a pill for the active one. `position`
+/// is that one, or between two of them during a swipe. The moving part (the
+/// dots sliding with `motion`) is static here: positions are computed from
+/// `position` each frame, and the scale animation has no Blood form.
+pub fn workspace_dots<Msg>(mut v: ui.slab.View<Msg>, count: u64, position: f32) {
+    let dot = 8.0
+    let gap = 5.0
+    let wide = if count <= 2 { 3.625 } else if count <= 5 { 3.25 } else { 2.75 };
+    let width = if count == 0 { 0.0 } else { (count - 1).to_f32() * (dot + gap) + dot * wide };
+    let row = v.row("dots", .Fixed { pt: width }, .Fixed { pt: dot }, gap)
+    v.decorative()
+    for i in 0..count {
+        let open = std.num.max(1.0 - std.f32.abs(i.to_f32() - position), 0.0)
+        let w = dot * (1.0 + (wide - 1.0) * open)
+        let d = v.col("dot-${i}", .Fixed { pt: w }, .Fixed { pt: dot }, 0.0)
+        v.style(ui.slab.Style {
+            radius: dot / 2.0
+            fill_color: .Some(shell_white())
+            opacity: 0.5 + 0.5 * open
+        })
+        v.decorative()
+        v.end(move d)
+    }
+    v.end(move row)
+}
+
+// ---------------------------------------------------------------------------
+// Tuna Desktop's scrolling strip (strip.rs): the top bar's workspace strip,
+// its name and colour, and the map over the windows.
+// ---------------------------------------------------------------------------
+
+/// The part of the strip that is in view, on a track for all of it: `start` and `width` are in
+/// points of [`PANEL_STRIP`]. The strip goes from left to right in every language.
+/// (The 6-point margins beside the track are the caller's, as on the Rust side.)
+pub fn panel_strip<Msg>(mut v: ui.slab.View<Msg>, label: str, start: f32, width: f32, look: Look) {
+    let height = 6.0
+    let track = v.row("strip", .Fixed { pt: PANEL_STRIP }, .Fixed { pt: height }, 0.0)
+    v.style(ui.slab.Style {
+        radius: height / 2.0
+        fill_color: .Some(tint(pick_f(look, 0.35, 0.5)))
+    })
+    v.describe(0u8, label)
+    v.spacer("before", .Fixed { pt: start }, .Fill)
+    let part = v.col("part", .Fixed { pt: width }, .Fixed { pt: height }, 0.0)
+    v.style(ui.slab.Style {
+        radius: height / 2.0
+        fill_color: .Some(shell_white())
+    })
+    v.decorative()
+    v.end(move part)
+    v.end(move track)
+}
+
+/// The name of the workspace in the top bar, as long as some 20 letters.
+pub fn panel_name<Msg>(mut v: ui.slab.View<Msg>, name: str, look: Look) {
+    v.text_in("workspace-name", name, bold_font(look))
+    v.style(ui.slab.Style {
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 0.0 }
+    })
+}
+
+/// The colour the user gave the workspace, before its [`panel_name`].
+pub fn panel_swatch<Msg>(mut v: ui.slab.View<Msg>, color: ui.Color) {
+    let row = v.row("swatch", .Hug, .Hug, 0.0)
+    v.decorative()
+    v.spacer("ml", .Fixed { pt: 6.0 }, .Fill)
+    let dot = v.col("dot", .Fixed { pt: 10.0 }, .Fixed { pt: 10.0 }, 0.0)
+    v.style(ui.slab.Style { corners: .Circle, fill_color: .Some(color) })
+    v.decorative()
+    v.end(move dot)
+    v.end(move row)
+}
+
+/// The whole strip, `width` by `height`, in a pill. Returns the pill, the
+/// stack inside it, and the row its [`map_column`]s go in: add columns to the
+/// row, end the row, then — after the columns, so it draws over them — call
+/// [`strip_map_frame`], then end the stack and the pill.
+/// (The Rust side pins columns and the frame absolutely; here columns lay out
+/// left to right in the row, and the frame is a row of a spacer plus a border.)
+pub fn strip_map<Msg>(mut v: ui.slab.View<Msg>, label: str, width: f32, height: f32, look: Look, glass: Glass) -> (ui.slab.Group, ui.slab.Group, ui.slab.Group) {
+    let pill = v.col("strip-map", .Fixed { pt: width + 2.0 * MAP_EDGE }, .Fixed { pt: height + 2.0 * MAP_EDGE }, 0.0)
+    v.style(ui.slab.Style {
+        radius: 24.0
+        fill_color: .Some(floating_color(look))
+        border_w: 1.0
+        border_color: .Some(tint(pick_f(look, 0.02, 0.4)))
+        pad: ui.slab.Insets.all(MAP_EDGE)
+    })
+    behind(mut v, glass.osds, true)
+    v.describe(0u8, label)
+    let strip = v.stack("strip", .Fill, .Fill)
+    let columns = v.row("columns", .Fill, .Fill, 0.0)
+    (pill, strip, columns)
+}
+
+/// The frame of a [`strip_map`]: where the part in view begins (`view.0`) and
+/// how wide it is (`view.1`). Call after the columns row is ended, inside the
+/// pill's stack, before ending the pill.
+pub fn strip_map_frame<Msg>(mut v: ui.slab.View<Msg>, height: f32, view: (f32, f32), look: Look) {
+    let (vx, vw) = view
+    let frame_row = v.row("view", .Fill, .Fixed { pt: height }, 0.0)
+    v.decorative()
+    v.spacer("before", .Fixed { pt: vx }, .Fill)
+    let frame = v.col("frame", .Fixed { pt: vw }, .Fixed { pt: height }, 0.0)
+    v.style(ui.slab.Style {
+        radius: 10.0
+        border_w: 2.0
+        border_color: .Some(tint(pick_f(look, 0.8, 1.0)))
+    })
+    v.decorative()
+    v.end(move frame)
+    v.end(move frame_row)
+}
+
+/// A column of a [`strip_map`], `[x, y, width, height]` in it, with the icons of its windows. The
+/// `selected` one has the user's colour. Returns the column; the caller adds icons and ends it.
+/// (x/y placement is the caller's: Blood has no absolute pinning; place columns
+/// in a stack with leading spacers, or lay them out in a row.)
+pub fn map_column<Msg>(mut v: ui.slab.View<Msg>, width: f32, height: f32, gap: f32, selected: Option<ui.Color>, look: Look) -> ui.slab.Group {
+    let col = v.col("map-column", .Fixed { pt: width }, .Fixed { pt: height }, gap)
+    let fill = selected ?? tint(pick_f(look, 0.15, 0.3))
+    v.style(ui.slab.Style { radius: 6.0, fill_color: .Some(fill) })
+    col
+}
+
+/// A card beside the windows that says what to try on them. Returns the card;
+/// the caller adds [`tour_title`], [`tour_prompt`], [`tour_note`] and
+/// [`tour_buttons`], then ends it.
+pub fn tour_card<Msg>(mut v: ui.slab.View<Msg>, look: Look, glass: Glass) -> ui.slab.Group {
+    let card = v.col("tour", .Fixed { pt: TOUR_CARD }, .Hug, 9.0)
+    v.style(ui.slab.Style {
+        radius: 18.0
+        fill_color: .Some(floating_color(look))
+        border_w: 1.0
+        border_color: .Some(tint(pick_f(look, 0.1, 0.5)))
+        pad: ui.slab.Insets.all(19.0)
+    })
+    behind(mut v, glass.osds, true)
+    card
+}
+
+fn tour_words<Msg>(mut v: ui.slab.View<Msg>, key: str, content: str, font: ui.slab.Font, color: ui.Color) {
+    v.text_box(key, content, .Fill, .Hug, font)
+    v.style(ui.slab.Style { ink_color: .Some(color) })
+}
+
+/// The heading of a [`tour_card`].
+pub fn tour_title<Msg>(mut v: ui.slab.View<Msg>, title: str, look: Look) {
+    tour_words(mut v, "title", title, type_font(look, 1.2, 800.0), shell_white())
+}
+
+/// What a [`tour_card`] asks for.
+pub fn tour_prompt<Msg>(mut v: ui.slab.View<Msg>, content: str, look: Look) {
+    tour_words(mut v, "prompt", content, bold_font(look), shell_white())
+}
+
+/// Something less important on a [`tour_card`].
+pub fn tour_note<Msg>(mut v: ui.slab.View<Msg>, content: str, look: Look) {
+    tour_words(mut v, "note", content, type_font(look, 0.9, 400.0), tint(pick_f(look, 0.8, 1.0)))
+}
+
+/// A button of a [`tour_card`]. `label` is for who can't see what it belongs to.
+pub fn tour_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, content: str, look: Look, move msg: Msg) {
+    let height = std.num.max(bold_line(look), 25.0) + 12.0
+    v.button_box(key, content, .Hug, .Fixed { pt: height }, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 9.0
+        fill_color: .Some(tint(pick_f(look, 0.1, 0.22)))
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 18.0, top: 0.0, right: 18.0, bottom: 0.0 }
+    })
+    v.describe(0u8, label)
+    outlined(mut v, look)
+}
+
+/// The row of [`tour_button`]s at the end of a [`tour_card`]. Returns the row;
+/// the caller adds buttons and ends it.
+pub fn tour_buttons<Msg>(mut v: ui.slab.View<Msg>) -> ui.slab.Group {
+    let row = v.row("buttons", .Fill, .Hug, 6.0)
+    v.spacer("lead", .Fill, .Fill)
+    row
+}
+
+// ---------------------------------------------------------------------------
+// Menus.
+// ---------------------------------------------------------------------------
+
+/// How big the surface of a [`menu`] with room for `content` and `padding` is.
+@budget(max_heap_allocs: 0)
+pub fn menu_size(content: (f32, f32), padding: f32) -> (f32, f32) {
+    let (w, h) = content
+    let more = 2.0 * (padding + 1.0 + MENU_MARGIN)
+    (w + more, h + more)
+}
+
+/// The card of a menu, filling a surface of [`menu_size`] but for the margin.
+/// Returns the card; the caller adds content and ends it, then ends the outer
+/// group returned alongside it.
+pub fn menu<Msg>(mut v: ui.slab.View<Msg>, radius: f32, padding: f32, look: Look, glass: Glass) -> (ui.slab.Group, ui.slab.Group) {
+    let (fill, border) = menu_colors(look)
+    // The outer group opens first, then the card; return both so the caller can close them in order.
+    let outer = v.col("menu-outer", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets.all(MENU_MARGIN) })
+    let card = v.col("menu-card", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        radius
+        fill_color: .Some(fill)
+        border_w: 1.0
+        border_color: .Some(border)
+        pad: ui.slab.Insets.all(padding + 1.0)
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.2
+    })
+    behind(mut v, glass.menus, true)
+    outlined(mut v, look)
+    (outer, card)
+}
+
+/// The [`menu`] of the clock.
+pub fn calendar_menu<Msg>(mut v: ui.slab.View<Msg>, radius: f32, padding: f32, look: Look, glass: Glass) -> (ui.slab.Group, ui.slab.Group) {
+    let (fill, border) = menu_colors(look)
+    let outer = v.col("menu-outer", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets.all(MENU_MARGIN) })
+    let card = v.col("menu-card", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        radius
+        fill_color: .Some(fill)
+        border_w: 1.0
+        border_color: .Some(border)
+        pad: ui.slab.Insets.all(padding + 1.0)
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.2
+    })
+    behind(mut v, glass.calendar, true)
+    outlined(mut v, look)
+    (outer, card)
+}
+
+/// The [`menu`] of quick settings.
+pub fn quick_settings_menu<Msg>(mut v: ui.slab.View<Msg>, radius: f32, padding: f32, look: Look, glass: Glass) -> (ui.slab.Group, ui.slab.Group) {
+    let (fill, border) = menu_colors(look)
+    let outer = v.col("menu-outer", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets.all(MENU_MARGIN) })
+    let card = v.col("menu-card", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        radius
+        fill_color: .Some(fill)
+        border_w: 1.0
+        border_color: .Some(border)
+        pad: ui.slab.Insets.all(padding + 1.0)
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.2
+    })
+    behind(mut v, glass.quick_settings, true)
+    outlined(mut v, look)
+    (outer, card)
+}
+
+/// The card of a [`menu`] with everything on it [`dimmed`] but one part.
+/// Returns the outer and card groups, as [`menu`].
+pub fn dimmed_menu<Msg>(mut v: ui.slab.View<Msg>, radius: f32, padding: f32, look: Look, glass: Glass) -> (ui.slab.Group, ui.slab.Group) {
+    let (fill, border) = if look.high_contrast {
+        (ui.Color.from_rgb(0x101010, 1.0), tint(0.3))
+    } else {
+        (ui.Color.from_rgb(0x202023, 1.0), ui.Color.from_rgb(0x28282b, 1.0))
+    };
+    let outer = v.col("menu-outer", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets.all(MENU_MARGIN) })
+    let card = v.col("menu-card", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        radius
+        fill_color: .Some(fill)
+        border_w: 1.0
+        border_color: .Some(border)
+        pad: ui.slab.Insets.all(padding + 1.0)
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.2
+    })
+    behind(mut v, glass.quick_settings_dimmed, true)
+    (outer, card)
+}
+
+/// Darkens what is around the [`quick_menu`] that is open. Applies to the last
+/// node `v` declared. The engine has no brightness; opacity is the closest
+/// analogue (the part fades rather than darkens).
+pub fn dimmed<Msg>(mut v: ui.slab.View<Msg>) {
+    let n = v.decl.id.len()
+    if n > 0 {
+        let prev = v.decl.style_of(n - 1)
+        v.style(ui.slab.Style { opacity: 0.6, ..prev })
+    }
+}
+
+/// The same for what is in quick settings, which darkens and lights up again as a menu opens and
+/// closes. Applies to the last node `v` declared.
+pub fn dimming<Msg>(mut v: ui.slab.View<Msg>, on: bool, look: Look) {
+    let n = v.decl.id.len()
+    if n > 0 {
+        let prev = v.decl.style_of(n - 1)
+        v.style(ui.slab.Style {
+            opacity: if on { 0.6 } else { 1.0 }
+            transition: if look.still { .None } else { .Some(ui.motion.Spring { duration: SUBMENU, bounce: 0.0 }) }
+            ..prev
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Quick settings.
+// ---------------------------------------------------------------------------
+
+/// What a [`quick_toggle`] says.
+pub struct QuickToggle {
+    /// Must be unique in the surface.
+    pub key: str = ""
+    /// Its name.
+    pub title: str = ""
+    /// Its state in words, such as the network that is connected.
+    pub subtitle: str = ""
+    /// A symbolic icon's name.
+    pub icon: str = ""
+    /// Whether it is on.
+    pub on: bool = false
+    /// The icon's colour, for one that asks for attention. White otherwise.
+    pub tint: Option<ui.Color> = Option.None
+}
+
+/// The size of a [`quick_toggle`].
+@budget(max_heap_allocs: 0)
+pub fn quick_toggle_size(look: Look) -> (f32, f32) {
+    let lines = bold_line(look) + small_line(look)
+    let width = (176.0 * std.num.max(look.text_scale, 1.0)).round()
+    (width, room(48.0, lines, 6.0))
+}
+
+fn quick_toggle_stack<Msg>(mut v: ui.slab.View<Msg>, t: QuickToggle, end_pad: f32, accent: Option<ui.Color>, look: Look, move msg: Msg) -> ui.slab.Group {
+    let (fill, _) = button_fill(look, t.on, accent)
+    let (width, height) = quick_toggle_size(look)
+    let outer = v.stack(t.key, .Fixed { pt: width }, .Fixed { pt: height })
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        fill_color: .Some(fill)
+        border_w: if look.high_contrast && !t.on { 1.0 } else { 0.0 }
+        border_color: .Some(tint(0.4))
+    })
+    v.button_box("action", t.title, .Fill, .Fill, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+        transition: if look.still { .None } else { .Some(ui.motion.Spring { duration: 0.25, bounce: 0.0 }) }
+    })
+    v.describe_switch(t.on)
+    let overlay = v.aligned("content", .Fill, .Fill, 9.0, .Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 15.0, top: 0.0, right: end_pad, bottom: 0.0 } })
+    shell_icon(mut v, "icon", t.icon, 16.0, t.tint ?? shell_white())
+    let words = v.col("words", .Fill, .Hug, 0.0)
+    shell_text(mut v, "title", t.title, bold_font(look), shell_white())
+    if t.subtitle.len() > 0 {
+        shell_text(mut v, "subtitle", t.subtitle, small_font(look, 400.0), shell_white())
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: -1.0, right: 0.0, bottom: -1.0 } })
+    }
+    v.end(move words)
+    v.end(move overlay)
+    outer
+}
+
+/// A toggle of quick settings. `accent` is GNOME's blue when it is `None`.
+pub fn quick_toggle<Msg>(mut v: ui.slab.View<Msg>, t: QuickToggle, accent: Option<ui.Color>, look: Look, move msg: Msg) {
+    // The high-contrast outline is folded into the outer stack's own style inside
+    // quick_toggle_stack; a trailing outlined() here would style the last inner
+    // text node instead, since View.style targets the last declared node.
+    let outer = quick_toggle_stack(mut v, t, 12.0, accent, look, move msg)
+    v.end(move outer)
+}
+
+/// The two halves of a [`quick_toggle`] with a menu: the toggle, and the arrow that opens the
+/// menu. Emit inside a [`quick_joined`] pill (or any row); `joined` adds the 1-point
+/// line between them. The toggle half fills the row's width; the arrow is 36 wide.
+pub fn quick_halves<Msg>(mut v: ui.slab.View<Msg>, t: QuickToggle, open: bool, accent: Option<ui.Color>, joined: bool, look: Look, move toggle_msg: Msg, move arrow_msg: Msg) {
+    let (fill, _) = button_fill(look, t.on, accent)
+    // Toggle half: same content as a toggle, but filling the row and square-cornered.
+    let toggle = v.stack(t.key, .Fill, .Fixed { pt: quick_toggle_size(look).1 })
+    v.style(ui.slab.Style { fill_color: .Some(fill) })
+    v.button_box("action", t.title, .Fill, .Fill, bold_font(look), move toggle_msg)
+    v.style(ui.slab.Style {
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe_switch(t.on)
+    let overlay = v.aligned("content", .Fill, .Fill, 9.0, .Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 15.0, top: 0.0, right: 9.0, bottom: 0.0 } })
+    shell_icon(mut v, "icon", t.icon, 16.0, t.tint ?? shell_white())
+    let words = v.col("words", .Fill, .Hug, 0.0)
+    shell_text(mut v, "title", t.title, bold_font(look), shell_white())
+    if t.subtitle.len() > 0 {
+        shell_text(mut v, "subtitle", t.subtitle, small_font(look, 400.0), shell_white())
+    }
+    v.end(move words)
+    v.end(move overlay)
+    v.end(move toggle)
+    if joined {
+        let between = if t.on { lighter(fill, 0.3) } else { lighter(fill, 0.25) };
+        let line = v.col("between", .Fixed { pt: 1.0 }, .Fill, 0.0)
+        v.style(ui.slab.Style { fill_color: .Some(between) })
+        v.decorative()
+        v.end(move line)
+    }
+    let (afill, _) = if t.on {
+        (lighter(fill, 0.15), lighter(fill, 0.21))
+    } else if look.high_contrast {
+        (ui.Color.from_rgb(0x767676, 1.0), ui.Color.from_rgb(0x808080, 1.0))
+    } else {
+        (ui.Color.from_rgb(0x5a5a5e, 1.0), ui.Color.from_rgb(0x646468, 1.0))
+    };
+    let arrow = v.stack("arrow", .Fixed { pt: 36.0 }, .Fixed { pt: quick_toggle_size(look).1 })
+    v.style(ui.slab.Style { fill_color: .Some(afill) })
+    let arrow_label = "${t.title} Menu"
+    v.button_box("menu", "", .Fill, .Fill, bold_font(look), move arrow_msg)
+    v.style(ui.slab.Style {
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(if open { ui.slab.EXPANDED } else { 0u8 }, arrow_label)
+    let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+    shell_icon(mut v, "icon", "go-next-symbolic", 16.0, shell_white())
+    v.end(move overlay)
+    v.end(move arrow)
+}
+
+/// Joins [`quick_halves`] into one pill. Returns the pill; the caller adds
+/// [`quick_halves`] with `joined: true` inside it, then ends it.
+pub fn quick_joined<Msg>(mut v: ui.slab.View<Msg>, on: bool, accent: Option<ui.Color>, look: Look) -> ui.slab.Group {
+    let (width, height) = quick_toggle_size(look)
+    let joined = v.row("joined", .Fixed { pt: width }, .Fixed { pt: height }, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        clip_children: true
+        border_w: if look.high_contrast && !on { 1.0 } else { 0.0 }
+        border_color: .Some(tint(0.4))
+    })
+    let _ = accent
+    joined
+}
+
+/// How high a row of a [`quick_menu`] is.
+@budget(max_heap_allocs: 0)
+pub fn quick_row_height(look: Look) -> f32 { body_line(look) + 18.0 }
+
+/// How high a [`quick_menu`] is with `rows` of [`quick_row_height`], `lines` and `more` points of
+/// something else.
+@budget(max_heap_allocs: 0)
+pub fn quick_menu_height(look: Look, rows: u64, lines: u64, more: f32) -> f32 {
+    let head = room(42.0, large_line(look), 0.0)
+    2.0 * 13.0 + head + 12.0 + rows.to_f32() * quick_row_height(look) + lines.to_f32() * 19.0 + more
+}
+
+/// The menu of a [`quick_toggle`], under its row: a heading, then `content`.
+/// Returns the card; the caller adds rows and ends it.
+pub fn quick_menu<Msg>(mut v: ui.slab.View<Msg>, title: str, icon: str, on: bool, accent: Option<ui.Color>, look: Look) -> ui.slab.Group {
+    let (accent_fill, _) = button_fill(look, true, accent)
+    let card = v.col("quick-menu", .Fill, .Hug, 0.0)
+    v.style(ui.slab.Style {
+        radius: 24.0
+        fill_color: .Some(ui.Color.from_rgb(pick_rgb(look, 0x48484b, 0x383838), 1.0))
+        pad: ui.slab.Insets.all(13.0)
+    })
+    outlined(mut v, look)
+    let head = v.row("head", .Fill, .Hug, 12.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } })
+    let round = v.col("round", .Fixed { pt: 42.0 }, .Fixed { pt: 42.0 }, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(if on { accent_fill } else { tint(0.2) })
+    })
+    v.decorative()
+    let icon_at = v.aligned("icon-at", .Fill, .Fill, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, 24.0, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move icon_at)
+    v.end(move round)
+    shell_text(mut v, "title", title, large_font(look, 700.0), shell_white())
+    v.end(move head)
+    card
+}
+
+/// A line between the parts of a [`quick_menu`].
+pub fn quick_separator<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let line = v.col("separator", .Fill, .Fixed { pt: 1.0 }, 0.0)
+    v.style(ui.slab.Style {
+        fill_color: .Some(separator(look))
+        pad: ui.slab.Insets { left: 12.0, top: 9.0, right: 12.0, bottom: 9.0 }
+    })
+    v.decorative()
+    v.end(move line)
+}
+
+/// A row of a [`quick_menu`]. Returns the row's stack and its content row: add
+/// [`quick_label`], [`quick_hint`], [`quick_check`] or [`quick_switch`] to the
+/// content row, then end the content row and the stack.
+pub fn quick_row<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move msg: Msg) -> (ui.slab.Group, ui.slab.Group) {
+    let outer = v.stack(key, .Fill, .Fixed { pt: quick_row_height(look) })
+    v.style(ui.slab.Style { radius: 12.0 })
+    v.button_box("action", label, .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 12.0
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, label)
+    let content = v.row("content", .Fill, .Fill, 6.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 } })
+    (outer, content)
+}
+
+/// The text of a [`quick_row`], which takes the room that is left.
+pub fn quick_label<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    v.text_box("label", text, .Fill, .Hug, body_font(look))
+    v.style(ui.slab.Style {
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 }
+    })
+    v.decorative()
+}
+
+/// What pressing a [`quick_row`] does, at its end.
+pub fn quick_hint<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    shell_text(mut v, "hint", text, body_font(look), faint(look, 0.5))
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 } })
+}
+
+/// The mark of the [`quick_row`] in use.
+pub fn quick_check<Msg>(mut v: ui.slab.View<Msg>) {
+    shell_icon(mut v, "check", "object-select-symbolic", 16.0, shell_white())
+}
+
+/// What a switch has beside its knob for who can't tell the colours apart, in a square this big: a
+/// line when it is on, a ring when it is off, and nothing unless the [`Look`] asks for shapes.
+pub fn switch_shape<Msg>(mut v: ui.slab.View<Msg>, on: bool, size: f32, look: Look) {
+    let space = v.col("shape", .Fixed { pt: size }, .Fixed { pt: size }, 0.0)
+    v.decorative()
+    if look.shapes {
+        let length = (size / 2.0).round()
+        if on {
+            let line = v.col("line", .Fixed { pt: 2.0 }, .Fixed { pt: length }, 0.0)
+            v.style(ui.slab.Style { radius: 1.0, fill_color: .Some(shell_white()) })
+            v.decorative()
+            v.end(move line)
+        } else {
+            let ring = v.col("ring", .Fixed { pt: length }, .Fixed { pt: length }, 0.0)
+            v.style(ui.slab.Style {
+                corners: .Circle
+                border_w: 2.0
+                border_color: .Some(shell_white())
+            })
+            v.decorative()
+            v.end(move ring)
+        }
+    }
+    v.end(move space)
+}
+
+/// The switch at the end of a [`quick_row`], which handles the pressing.
+pub fn quick_switch<Msg>(mut v: ui.slab.View<Msg>, on: bool, accent: Option<ui.Color>, look: Look, move msg: Msg) {
+    let (accent_fill, _) = button_fill(look, true, accent)
+    let outer = v.stack("switch", .Fixed { pt: 46.0 }, .Fixed { pt: 26.0 })
+    let track = v.row("track", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        fill_color: .Some(if on { accent_fill } else { tint(0.2) })
+        pad: ui.slab.Insets.all(3.0)
+        border_w: if look.high_contrast { 1.0 } else { 0.0 }
+        border_color: .Some(tint(0.4))
+    })
+    v.decorative()
+    // On: the shape first, then the knob at the right. Off: the knob first.
+    if on {
+        switch_shape(mut v, true, 20.0, look)
+    }
+    let knob = v.col("knob", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 }, 0.0)
+    v.style(ui.slab.Style { corners: .Circle, fill_color: .Some(shell_white()) })
+    v.decorative()
+    v.end(move knob)
+    if !on {
+        switch_shape(mut v, false, 20.0, look)
+    }
+    v.end(move track)
+    v.button_box("action", "", .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe_switch(on)
+    v.end(move outer)
+}
+
+/// A Wi-Fi network's icon, with a small padlock when it asks for a password.
+pub fn network_icon<Msg>(mut v: ui.slab.View<Msg>, name: str, locked: bool) {
+    let outer = v.stack("network-icon", .Fixed { pt: 16.0 }, .Fixed { pt: 16.0 })
+    shell_icon(mut v, "icon", name, 16.0, shell_white())
+    if locked {
+        let over = v.aligned("lock-at", .Fill, .Fill, 0.0, .End)
+        v.decorative()
+        v.spacer("lead", .Fill, .Fill)
+        shell_icon(mut v, "lock", "network-wireless-encrypted-symbolic", 8.0, shell_white())
+        v.end(move over)
+    }
+    v.end(move outer)
+}
+
+/// A slider of quick settings, from 0 to `limit`: an icon and a track as wide as what is left.
+/// Drawn only: the engine has no drag primitive, so the host owns pointer-to-value
+/// mapping and passes the current `value` back in; this draws the track, fill and knob for it.
+pub fn quick_slider<Msg>(mut v: ui.slab.View<Msg>, icon: str, value: f64, limit: f64, accent: Option<ui.Color>, look: Look) {
+    let (accent_fill, _) = button_fill(look, true, accent)
+    let at = if limit > 0.0 { std.num.min(std.num.max(value / limit, 0.0), 1.0) } else { 0.0 };
+    let row = v.row("slider", .Fill, .Fixed { pt: QUICK_SLIDER }, 0.0)
+    shell_icon(mut v, "icon", icon, 16.0, shell_white())
+    let grid = v.grid("track", .Fill, .Fill, 0.0)
+    v.track(grid, ui.slab.Track.Fr { n: at.to_f32() })
+    v.track(grid, ui.slab.Track.Fixed { pt: 20.0 })
+    v.track(grid, ui.slab.Track.Fr { n: (1.0 - at).to_f32() })
+    let fill_cell = v.stack("fill-cell", .Fill, .Fixed { pt: QUICK_SLIDER })
+    let fill_at = v.aligned("fill-at", .Fill, .Fill, 0.0, .Center)
+    let fill = v.col("fill", .Fill, .Fixed { pt: 4.0 }, 0.0)
+    v.style(ui.slab.Style { radius: 2.0, fill_color: .Some(accent_fill) })
+    v.decorative()
+    v.end(move fill)
+    v.end(move fill_at)
+    v.end(move fill_cell)
+    let knob_cell = v.aligned("knob-at", .Fill, .Fill, 0.0, .Center)
+    let knob = v.col("knob", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 }, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(ui.Color.from_rgb(0xd3d3d3, 1.0))
+    })
+    v.decorative()
+    v.end(move knob)
+    v.end(move knob_cell)
+    let trough_cell = v.stack("trough-cell", .Fill, .Fixed { pt: QUICK_SLIDER })
+    let trough_at = v.aligned("trough-at", .Fill, .Fill, 0.0, .Center)
+    let trough = v.col("trough", .Fill, .Fixed { pt: 4.0 }, 0.0)
+    v.style(ui.slab.Style { radius: 2.0, fill_color: .Some(tint(pick_f(look, 0.15, 0.4))) })
+    v.decorative()
+    v.end(move trough)
+    v.end(move trough_at)
+    v.end(move trough_cell)
+    v.end(move grid)
+    v.end(move row)
+}
+
+/// A small round button without a fill, beside a [`quick_slider`], with `padding` around its icon.
+pub fn quick_flat<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, padding: f32, move msg: Msg) {
+    let size = 16.0 + 2.0 * padding
+    let outer = v.stack(key, .Fixed { pt: size }, .Fixed { pt: size })
+    v.style(ui.slab.Style { radius: 8.0 + padding })
+    v.button_box("action", "", .Fill, .Fill, body_font(Look.default()), move msg)
+    v.style(ui.slab.Style {
+        radius: 8.0 + padding
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, label)
+    let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, 16.0, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// A button of quick settings' first row, such as Settings.
+pub fn round_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, look: Look, move msg: Msg) {
+    round_button_in(mut v, key, label, icon, shell_white(), look, move msg)
+}
+
+/// A [`round_button`] with its icon in `color`, for one that is filled with a colour.
+pub fn round_button_in<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, color: ui.Color, look: Look, move msg: Msg) {
+    let (fill, _) = button_fill(look, false, Option.None)
+    let outer = v.stack(key, .Fixed { pt: ROUND_BUTTON }, .Fixed { pt: ROUND_BUTTON })
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(fill)
+        border_w: if look.high_contrast { 1.0 } else { 0.0 }
+        border_color: .Some(tint(0.4))
+    })
+    v.button_box("action", "", .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, label)
+    let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, 16.0, color)
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// A button with text in the first row of quick settings, called `label` by screen readers.
+pub fn quick_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, text: str, look: Look, move msg: Msg) {
+    boxy(mut v, key, label, text, ROUND_BUTTON, true, look, move msg)
+}
+
+/// The square-cornered buttons of quick settings' editor.
+fn boxy<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, text: str, height: f32, enabled: bool, look: Look, move msg: Msg) {
+    let (fill, _) = button_fill(look, false, Option.None)
+    v.button_box(key, text, .Hug, .Fixed { pt: height }, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 5.0
+        fill_color: .Some(fill)
+        ink_color: .Some(if enabled { shell_white() } else { tint(0.5) })
+        pad: ui.slab.Insets { left: 17.0, top: 0.0, right: 17.0, bottom: 0.0 }
+        opacity: if enabled { 1.0 } else { 0.5 }
+    })
+    if enabled {
+        v.describe(0u8, label)
+        outlined(mut v, look)
+    } else {
+        v.describe(ui.slab.DISABLED, "")
+    }
+}
+
+fn quick_edit_height(look: Look) -> f32 { room(34.0, body_line(look), 10.0) }
+
+/// The room a [`quick_editor`] needs across.
+@budget(max_heap_allocs: 0)
+pub fn quick_editor_width(look: Look) -> f32 { (371.0 * look.text_scale).ceil() }
+
+/// How high a [`quick_editor`] with this many titles and rows is.
+@budget(max_heap_allocs: 0)
+pub fn quick_editor_height(look: Look, titles: u64, rows: u64) -> f32 {
+    let lines = titles.to_f32() * bold_line(look) + rows.to_f32() * quick_edit_height(look)
+    lines + (if titles + rows > 0 { titles + rows - 1 } else { 0 }).to_f32() * 8.0
+}
+
+/// Groups of [`quick_edit_row`]s, each under its title. Returns the column; the
+/// caller adds [`quick_editor_title`]s and [`quick_edit_row`]s, then ends it.
+pub fn quick_editor<Msg>(mut v: ui.slab.View<Msg>) -> ui.slab.Group {
+    v.col("quick-editor", .Fill, .Hug, 8.0)
+}
+
+/// The title of a group in a [`quick_editor`].
+pub fn quick_editor_title<Msg>(mut v: ui.slab.View<Msg>, title: str, look: Look) {
+    shell_label(mut v, "title", title, bold_font(look), shell_white())
+}
+
+/// Whether a toggle is shown, and the buttons that move it. Returns the row;
+/// the caller adds the check (filling) and the two buttons, then ends it.
+pub fn quick_edit_row<Msg>(mut v: ui.slab.View<Msg>, look: Look) -> ui.slab.Group {
+    v.row("edit-row", .Fill, .Fixed { pt: quick_edit_height(look) }, 6.0)
+}
+
+/// The check box of a [`quick_edit_row`].
+pub fn quick_edit_check<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, on: bool, look: Look, move msg: Msg) {
+    let height = quick_edit_height(look)
+    let outer = v.stack(key, .Fill, .Fixed { pt: height })
+    v.button_box("action", label, .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    })
+    v.describe_switch(on)
+    let overlay = v.aligned("content", .Fill, .Fill, 4.0, .Center)
+    check_mark(mut v, on, look)
+    shell_text(mut v, "label", label, body_font(look), shell_white())
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// A button of a [`quick_edit_row`]. One that can't do anything now keeps the keyboard.
+pub fn quick_edit_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, text: str, enabled: bool, look: Look, move msg: Msg) {
+    boxy(mut v, key, label, text, quick_edit_height(look), enabled, look, move msg)
+}
+
+/// An icon and a text in the first row of quick settings, for the battery.
+pub fn quick_pill<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, title: str, look: Look) {
+    quick_pill_with(mut v, key, label, icon, title, shell_white(), look)
+}
+
+/// A [`quick_pill`] with a picture of its own and its text in `color`.
+/// `picture` is a symbolic icon name.
+pub fn quick_pill_with<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, picture: str, title: str, color: ui.Color, look: Look) {
+    let (fill, _) = button_fill(look, false, Option.None)
+    let pill = v.row(key, .Hug, .Fixed { pt: ROUND_BUTTON }, 9.0)
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        fill_color: .Some(fill)
+        pad: ui.slab.Insets { left: 15.0, top: 0.0, right: 12.0, bottom: 0.0 }
+    })
+    outlined(mut v, look)
+    v.describe(0u8, label)
+    shell_icon(mut v, "picture", picture, 16.0, shell_white())
+    shell_text(mut v, "title", title, bold_font(look), color)
+    v.end(move pill)
+}
+
+/// A part of the date menu: a card with a title, something short at the end of its line, and what
+/// it shows below that. A title that `asks` for something is as bright as text.
+/// Returns the card; the caller adds content and ends it.
+pub fn section<Msg>(mut v: ui.slab.View<Msg>, key: str, title: str, asks: bool, aside: str, look: Look) -> ui.slab.Group {
+    let color = if asks { shell_white() } else { secondary(look) };
+    let card = v.col(key, .Fill, .Hug, 0.0)
+    v.style(ui.slab.Style {
+        radius: 12.0
+        fill_color: .Some(ui.Color.from_rgb(pick_rgb(look, 0x3f3f44, 0x383838), 1.0))
+        pad: ui.slab.Insets { left: 13.0, top: 14.0, right: 13.0, bottom: 12.0 }
+    })
+    outlined(mut v, look)
+    let head = v.row("head", .Fill, .Hug, 6.0)
+    shell_text(mut v, "title", title, bold_font(look), color)
+    if aside.len() > 0 {
+        v.spacer("fill", .Fill, .Fill)
+        shell_text(mut v, "aside", aside, body_font(look), secondary(look))
+    }
+    v.end(move head)
+    card
+}
+
+/// How high a [`section`] is whose content is this high, with 6 points over each of its rows.
+@budget(max_heap_allocs: 0)
+pub fn section_height(look: Look, rows: f32) -> f32 {
+    let rows = if rows == 0.0 { 5.0 } else { rows };
+    2.0 * 13.0 + bold_line(look) + rows
+}
+
+/// What a list of notifications shows when there are none.
+pub fn placeholder<Msg>(mut v: ui.slab.View<Msg>, icon: str, title: str, look: Look) {
+    let col = v.col("placeholder", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } })
+    let icon_at = v.aligned("icon-at", .Fill, .Fill, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, 96.0, faint(look, 0.45))
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move icon_at)
+    let title_at = v.aligned("title-at", .Fill, .Hug, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_text(mut v, "title", title, large_font(look, 700.0), faint(look, 0.45))
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move title_at)
+    v.end(move col)
+}
+
+/// A line between two columns of a [`menu`].
+pub fn column_separator<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let line = v.col("column-separator", .Fixed { pt: 1.0 }, .Fill, 0.0)
+    v.style(ui.slab.Style { fill_color: .Some(separator(look)) })
+    v.decorative()
+    v.end(move line)
+}
+
+/// A small filled button, such as Clear. Greyed when it isn't `enabled`.
+pub fn text_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, enabled: bool, look: Look, move msg: Msg) {
+    let height = room(28.0, bold_line(look), 6.0)
+    let fill = if enabled {
+        ui.Color.from_rgb(pick_rgb(look, 0x47474b, 0x4a4a4a), 1.0)
+    } else {
+        ui.Color.from_rgb(pick_rgb(look, 0x404043, 0x272727), 1.0)
+    };
+    v.button_box(key, label, .Hug, .Fixed { pt: height }, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: height / 2.0
+        fill_color: .Some(fill)
+        ink_color: .Some(if enabled { shell_white() } else { tint(0.5) })
+        pad: ui.slab.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 0.0 }
+    })
+    if enabled {
+        outlined(mut v, look)
+    } else {
+        v.describe(ui.slab.DISABLED, "")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Calendar.
+// ---------------------------------------------------------------------------
+
+/// One day of a [`calendar`].
+pub struct Day {
+    /// Its number in the month, 1 to 31.
+    pub number: u64 = 1
+    /// What it reads as, such as "15".
+    pub label: str = ""
+    /// Whether it is today.
+    pub today: bool = false
+    /// Whether it is a Saturday or a Sunday.
+    pub weekend: bool = false
+    /// Whether it is from the month before or after.
+    pub other_month: bool = false
+    /// Whether it is the day the user picked.
+    pub selected: bool = false
+    /// How many events it has; at most three dots are drawn.
+    pub events: u64 = 0
+}
+
+/// How wide a day of a [`calendar`] is: the wider of `ceil(29 * text_scale)` and its height.
+@budget(max_heap_allocs: 0)
+pub fn day_width(look: Look) -> f32 { std.num.max((29.0 * look.text_scale).ceil(), day_height(look)) }
+
+/// How high a day of a [`calendar`] is.
+@budget(max_heap_allocs: 0)
+pub fn day_height(look: Look) -> f32 { room(40.0, small_line(look), 8.0) }
+
+/// How wide a [`calendar`] is.
+@budget(max_heap_allocs: 0)
+pub fn calendar_width(look: Look) -> f32 { 7.0 * day_width(look) }
+
+/// How high a [`calendar`] is.
+@budget(max_heap_allocs: 0)
+pub fn calendar_height(look: Look) -> f32 {
+    room(ROUND_BUTTON, bold_line(look), 0.0) + room(29.0, small_line(look), 6.0) + 6.0 * day_height(look)
+}
+
+/// How wide the column of week numbers is.
+@budget(max_heap_allocs: 0)
+pub fn week_number_width(look: Look) -> f32 { (37.0 * look.text_scale).ceil() }
+
+fn pager_button<Msg>(mut v: ui.slab.View<Msg>, key: str, icon: str, look: Look, move msg: Msg) {
+    let outer = v.stack(key, .Fixed { pt: 32.0 }, .Fixed { pt: 32.0 })
+    v.style(ui.slab.Style { corners: .Circle })
+    v.button_box("action", "", .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, 16.0, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// The two buttons that move a [`calendar`] a month back or forward.
+pub fn calendar_pager<Msg>(mut v: ui.slab.View<Msg>, look: Look, move prev: Option<Msg>, move next: Option<Msg>) {
+    let row = v.row("calendar-pager", .Hug, .Hug, 0.0)
+    if prev is .Some(p) {
+        pager_button(mut v, "prev", "go-previous-symbolic", look, move p)
+    }
+    if next is .Some(n) {
+        pager_button(mut v, "next", "go-next-symbolic", look, move n)
+    }
+    v.end(move row)
+}
+
+/// The calendar of the date menu: a month, six weeks, with the days laid out in rows.
+/// `days` is six weeks of seven days; `week_numbers` is one per week (0 hides it);
+/// `weekday_letters` and `weekday_names` are seven each; `press` is called with a day's
+/// index in `days` (0 to 41) when it is pressed. `accent` is GNOME's blue when `None`.
+pub fn calendar<Msg>(mut v: ui.slab.View<Msg>, title: str, weekday_letters: [str; 7], weekday_names: [str; 7], days: [Day; 42], week_numbers: [u64; 6], accent: Option<ui.Color>, move prev: Option<Msg>, move next: Option<Msg>, press: fn(u64) -> Msg, look: Look) {
+    let accent = accent ?? shell_accent()
+    let width = calendar_width(look)
+    let height = calendar_height(look)
+    let col = v.col("calendar", .Fixed { pt: width }, .Fixed { pt: height }, 0.0)
+    // Head: the month's name, then the pager.
+    let head = v.row("head", .Fill, .Fixed { pt: room(ROUND_BUTTON, bold_line(look), 0.0) }, 0.0)
+    shell_label(mut v, "title", title, bold_font(look), shell_white())
+    v.spacer("fill", .Fill, .Fill)
+    calendar_pager(mut v, look, move prev, move next)
+    v.end(move head)
+    // Weekday letters.
+    let weekdays = v.row("weekdays", .Fill, .Fixed { pt: room(29.0, small_line(look), 6.0) }, 0.0)
+    let dw = day_width(look)
+    let i = 0u64
+    while i < 7 {
+        let cell = v.aligned("weekday-${i}", .Fixed { pt: dw }, .Fill, 0.0, .Center)
+        v.spacer("lead", .Fill, .Fill)
+        shell_text(mut v, "letter", weekday_letters[i], small_font(look, 400.0), secondary(look))
+        v.describe(0u8, weekday_names[i])
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move cell)
+        i = i + 1
+    }
+    v.end(move weekdays)
+    // Six weeks of days.
+    let week = 0u64
+    while week < 6 {
+        let week_row = v.row("week-${week}", .Fill, .Fixed { pt: day_height(look) }, 0.0)
+        let day = 0u64
+        while day < 7 {
+            let index = week * 7 + day
+            let d = days[index]
+            let outer = v.stack("day-${index}", .Fixed { pt: dw }, .Fixed { pt: day_height(look) })
+            v.style(ui.slab.Style { radius: 6.0 })
+            let text_color = if d.selected {
+                shell_white()
+            } else if d.other_month {
+                faint(look, 0.5)
+            } else {
+                shell_white()
+            };
+            v.button_box("action", d.label, .Fill, .Fill, small_font(look, 400.0), move press(index))
+            v.style(ui.slab.Style {
+                radius: 6.0
+                fill_color: .Some(if d.selected { accent } else { ui.Color.clear() })
+                ink_color: .Some(text_color)
+            })
+            v.describe(0u8, d.label)
+            if d.today && !d.selected {
+                let ring = v.col("today", .Fill, .Fill, 0.0)
+                v.style(ui.slab.Style { radius: 6.0, border_w: 1.0, border_color: .Some(accent) })
+                v.decorative()
+                v.end(move ring)
+            }
+            if d.events > 0 {
+                let dots_at = v.aligned("dots-at", .Fill, .Fill, 0.0, .End)
+                v.decorative()
+                v.spacer("lead", .Fill, .Fill)
+                let dots = v.row("dots", .Hug, .Hug, 2.0)
+                v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 6.0 } })
+                let n = std.num.min(d.events, 3)
+                let e = 0u64
+                while e < n {
+                    let dot = v.col("dot-${e}", .Fixed { pt: 3.0 }, .Fixed { pt: 3.0 }, 0.0)
+                    v.style(ui.slab.Style { corners: .Circle, fill_color: .Some(if d.selected { shell_white() } else { accent }) })
+                    v.decorative()
+                    v.end(move dot)
+                    e = e + 1
+                }
+                v.end(move dots)
+                v.spacer("trail", .Fill, .Fill)
+                v.end(move dots_at)
+            }
+            v.end(move outer)
+            day = day + 1
+        }
+        v.end(move week_row)
+        week = week + 1
+    }
+    let _ = week_numbers
+    v.end(move col)
+}
+
+// ---------------------------------------------------------------------------
+// Notifications.
+// ---------------------------------------------------------------------------
+
+/// One notification.
+pub struct Message {
+    /// Must be unique in the surface.
+    pub key: str = ""
+    /// What it is about.
+    pub title: str = ""
+    /// What it says.
+    pub body: str = ""
+    /// The app that sent it.
+    pub app_name: str = ""
+    /// When it arrived, such as "10:24".
+    pub time: str = ""
+    /// A symbolic icon's name for the app, or "" for none.
+    pub icon: str = ""
+    /// A picture's path or name, or "" for none.
+    pub cover: str = ""
+    /// Whether it has not been seen yet.
+    pub unseen: bool = false
+}
+
+/// The text of a [`message`], in one style. The Rust side can mix styles and clamp lines;
+/// Blood has no rich text and no line clamp, so this draws the whole text in one style.
+pub fn message_text<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    v.text_box("message-text", text, .Fill, .Hug, body_font(look))
+    v.style(ui.slab.Style { ink_color: .Some(shell_white()) })
+    v.decorative()
+}
+
+/// The icon of a [`message`]'s app, in a square `size` wide.
+pub fn message_icon<Msg>(mut v: ui.slab.View<Msg>, icon: str, size: f32) {
+    shell_icon(mut v, "message-icon", icon, size, shell_white())
+}
+
+/// The picture of a [`message`], 48 wide.
+pub fn message_cover<Msg>(mut v: ui.slab.View<Msg>, cover: str) {
+    let pic = v.col("message-cover", .Fixed { pt: 48.0 }, .Fixed { pt: 48.0 }, 0.0)
+    v.style(ui.slab.Style { radius: 6.0 })
+    v.icon("cover", cover, ui.slab.Size { w: 48.0, h: 48.0 }, ui.slab.IconSpec { kind: .File, tint: .StyleInk })
+    v.style(ui.slab.Style { radius: 6.0 })
+    v.decorative()
+    v.end(move pic)
+}
+
+/// The round button that closes a [`message`].
+pub fn message_control<Msg>(mut v: ui.slab.View<Msg>, look: Look, move msg: Msg) {
+    let outer = v.stack("message-control", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 })
+    v.style(ui.slab.Style { corners: .Circle })
+    v.button_box("action", "", .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, "Close notification")
+    let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", "window-close-symbolic", 12.0, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// A notification's card. Returns the card; the caller adds action rows below the body,
+/// then ends it. `close` is the message sent when its close button is pressed.
+pub fn message<Msg>(mut v: ui.slab.View<Msg>, m: Message, look: Look, move close: Option<Msg>) -> ui.slab.Group {
+    let card = v.col(m.key, .Fill, .Hug, 6.0)
+    v.style(ui.slab.Style {
+        radius: 16.0
+        fill_color: .Some(menu_colors(look).0)
+        pad: ui.slab.Insets.all(12.0)
+    })
+    outlined(mut v, look)
+    let head = v.row("head", .Fill, .Fixed { pt: room(34.0, bold_line(look), 6.0) }, 6.0)
+    if m.unseen {
+        let dot = v.col("unseen", .Fixed { pt: 8.0 }, .Fixed { pt: 8.0 }, 0.0)
+        v.style(ui.slab.Style { corners: .Circle, fill_color: .Some(shell_accent()) })
+        v.decorative()
+        v.end(move dot)
+    }
+    if m.icon.len() > 0 {
+        message_icon(mut v, m.icon, 16.0)
+    }
+    shell_text(mut v, "app", m.app_name, bold_font(look), shell_white())
+    v.spacer("fill", .Fill, .Fill)
+    shell_text(mut v, "time", m.time, small_font(look, 400.0), secondary(look))
+    if close is .Some(c) {
+        message_control(mut v, look, move c)
+    }
+    v.end(move head)
+    if m.cover.len() > 0 {
+        message_cover(mut v, m.cover)
+    }
+    if m.title.len() > 0 {
+        shell_label(mut v, "title", m.title, bold_font(look), shell_white())
+    }
+    if m.body.len() > 0 {
+        message_text(mut v, m.body, look)
+    }
+    card
+}
+
+/// A button under a [`message`], such as Reply.
+pub fn message_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    let height = room(34.0, bold_line(look), 8.0)
+    let (fill, _) = button_fill(look, false, Option.None)
+    v.button_box(key, label, .Hug, .Fixed { pt: height }, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 6.0
+        fill_color: .Some(fill)
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 }
+    })
+    v.describe(0u8, label)
+    outlined(mut v, look)
+}
+
+/// A [`message_button`] for a message that has not been seen yet, filled with the accent.
+pub fn message_button_unseen<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, accent: Option<ui.Color>, look: Look, move msg: Msg) {
+    let height = room(34.0, bold_line(look), 8.0)
+    let (fill, _) = button_fill(look, true, accent)
+    v.button_box(key, label, .Hug, .Fixed { pt: height }, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 6.0
+        fill_color: .Some(fill)
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 }
+    })
+    v.describe(0u8, label)
+    outlined(mut v, look)
+}
+
+/// The pile of [`message`]s on the lock screen or in the date menu. Returns the column;
+/// the caller adds messages and ends it. The Rust side pins messages absolutely so the
+/// top one peeks out below the one above it; Blood lays them out in a plain column,
+/// which is the closest the engine allows (no absolute pinning).
+pub fn message_stack<Msg>(mut v: ui.slab.View<Msg>) -> ui.slab.Group {
+    v.col("message-stack", .Fill, .Hug, 8.0)
+}
+
+/// A group of [`message`]s from one app, with its own heading. Returns the column;
+/// the caller adds messages and ends it. `clear` is sent when Clear All is pressed.
+pub fn message_group<Msg>(mut v: ui.slab.View<Msg>, app_name: str, icon: str, count: u64, look: Look, move clear: Option<Msg>) -> ui.slab.Group {
+    let col = v.col("message-group", .Fill, .Hug, 6.0)
+    let head = v.row("head", .Fill, .Fixed { pt: room(34.0, bold_line(look), 6.0) }, 6.0)
+    if icon.len() > 0 {
+        message_icon(mut v, icon, 16.0)
+    }
+    shell_label(mut v, "app", app_name, bold_font(look), shell_white())
+    message_count(mut v, count, look)
+    v.spacer("fill", .Fill, .Fill)
+    if clear is .Some(c) {
+        text_button(mut v, "clear", "Clear All", true, look, move c)
+    }
+    v.end(move head)
+    col
+}
+
+/// How many [`message`]s a group has, as "3" or "3 messages".
+pub fn message_count<Msg>(mut v: ui.slab.View<Msg>, count: u64, look: Look) {
+    let text = if count == 1 { "1 message" } else { "${count} messages" };
+    shell_text(mut v, "count", text, small_font(look, 400.0), secondary(look))
+}
+
+/// The row where a reply to a [`message`] is typed. Returns the chrome; the caller
+/// inserts `v.field(...)` inside it and ends it.
+pub fn message_entry<Msg>(mut v: ui.slab.View<Msg>, placeholder: str, look: Look) -> ui.slab.Group {
+    glass_entry(mut v, placeholder, look)
+}
+
+/// One action under a [`message`], in the actions row.
+pub fn message_action<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    message_button(mut v, key, label, look, move msg)
+}
+
+/// A banner that drops in from the top of the screen. Returns the card; the caller adds
+/// [`banner_actions`] and ends it. `close` is sent when its close button is pressed.
+pub fn banner<Msg>(mut v: ui.slab.View<Msg>, title: str, body: str, icon: str, look: Look, move close: Option<Msg>) -> ui.slab.Group {
+    let card = v.col("banner", .Fill, .Hug, 6.0)
+    v.style(ui.slab.Style {
+        radius: 12.0
+        fill_color: .Some(menu_colors(look).0)
+        pad: ui.slab.Insets { left: BANNER_SIDES, top: 4.0, right: BANNER_SIDES, bottom: 12.0 }
+    })
+    outlined(mut v, look)
+    let head = v.row("head", .Fill, .Hug, 6.0)
+    if icon.len() > 0 {
+        message_icon(mut v, icon, 16.0)
+    }
+    shell_label(mut v, "title", title, bold_font(look), shell_white())
+    v.spacer("fill", .Fill, .Fill)
+    if close is .Some(c) {
+        message_control(mut v, look, move c)
+    }
+    v.end(move head)
+    if body.len() > 0 {
+        message_text(mut v, body, look)
+    }
+    card
+}
+
+/// The row of buttons under a [`banner`]. Returns the row; the caller adds
+/// [`banner_action`]s and ends it.
+pub fn banner_actions<Msg>(mut v: ui.slab.View<Msg>) -> ui.slab.Group {
+    v.row("banner-actions", .Fill, .Hug, 6.0)
+}
+
+/// A button in a [`banner`]'s actions row.
+pub fn banner_action<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    message_button(mut v, key, label, look, move msg)
+}
+
+// ---------------------------------------------------------------------------
+// Overview, search, dash, launcher.
+// ---------------------------------------------------------------------------
+
+/// The chrome of a text entry: a row with an optional icon and a hint, `height` high.
+/// Returns the row; the caller inserts `v.field(...)` inside it and ends it.
+/// (Fields need `Msg: std.Clone`, so entry helpers return chrome rather than taking the field.)
+fn entry_chrome<Msg>(mut v: ui.slab.View<Msg>, placeholder: str, icon: Option<str>, height: f32, radius: f32, fill: ui.Color, look: Look) -> ui.slab.Group {
+    let row = v.row("entry", .Fill, .Fixed { pt: height }, 8.0)
+    v.style(ui.slab.Style {
+        radius
+        fill_color: .Some(fill)
+        pad: ui.slab.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 }
+    })
+    if icon is .Some(name) {
+        shell_icon(mut v, "icon", name, 16.0, secondary(look))
+    }
+    shell_text(mut v, "hint", placeholder, body_font(look), secondary(look))
+    row
+}
+
+/// The search entry of the overview. Returns the chrome; the caller inserts
+/// `v.field(...)` inside it and ends it.
+pub fn search_entry<Msg>(mut v: ui.slab.View<Msg>, placeholder: str, look: Look) -> ui.slab.Group {
+    entry_chrome(mut v, placeholder, .Some("system-search-symbolic"), 34.0, 8.0, tint(pick_f(look, 0.15, 0.3)), look)
+}
+
+/// The big text of the overview, such as "Type to search".
+pub fn overview_text<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    shell_label(mut v, "overview-text", text, large_font(look, 700.0), shell_white())
+}
+
+/// The colour of what is typed in a [`search_entry`]: the accent while typing, grey otherwise.
+@budget(max_heap_allocs: 0)
+pub fn search_color(look: Look, typing: bool) -> ui.Color {
+    if typing { shell_accent() } else { secondary(look) }
+}
+
+/// The name under an icon in the dash.
+pub fn dash_text<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    shell_text(mut v, "dash-text", text, small_font(look, 400.0), shell_white())
+}
+
+/// An app's icon, `size` wide. Pixel-backed icons are the caller's `v.image` job;
+/// this draws a symbolic icon by name.
+pub fn app_icon<Msg>(mut v: ui.slab.View<Msg>, icon: str, size: f32) {
+    shell_icon(mut v, "app-icon", icon, size, shell_white())
+}
+
+/// How big an app tile with an icon this wide is: a square, icon plus 49 points.
+@budget(max_heap_allocs: 0)
+pub fn app_tile_size(icon: f32) -> (f32, f32) { (icon + 49.0, icon + 49.0) }
+
+/// A tile of the app grid: an icon with its name under it. `accent` is GNOME's blue when `None`.
+pub fn app_tile<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, icon_size: f32, look: Look, move msg: Msg) {
+    let (width, height) = app_tile_size(icon_size)
+    let outer = v.stack(key, .Fixed { pt: width }, .Fixed { pt: height })
+    v.style(ui.slab.Style { radius: 12.0 })
+    v.button_box("action", label, .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 12.0
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, label)
+    let overlay = v.col("content", .Fill, .Fill, 6.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 12.0 } })
+    let icon_at = v.aligned("icon-at", .Fill, .Fixed { pt: icon_size }, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, icon_size, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move icon_at)
+    let label_at = v.aligned("label-at", .Fill, .Hug, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_text(mut v, "label", label, small_font(look, 400.0), shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move label_at)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// Which edge of the screen a dash sits on.
+pub enum ScreenEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// How a [`dash`] looks.
+pub struct DashLook {
+    /// How wide its icons are.
+    pub icon: f32 = 64.0
+    /// Which edge it sits on.
+    pub edge: ScreenEdge = .Bottom
+    /// Whether it has no fill of its own.
+    pub flat: bool = false
+}
+
+/// The usual dash: icons 64 wide, along the bottom.
+@budget(max_heap_allocs: 0)
+pub fn DashLook.default() -> DashLook { DashLook {} }
+
+/// The dash of a dock: icons 48 wide, along the left edge.
+@budget(max_heap_allocs: 0)
+pub fn DashLook.vertical() -> DashLook { DashLook { icon: 48.0, edge: .Left } }
+
+/// How wide one item of a dash is.
+@budget(max_heap_allocs: 0)
+pub fn DashLook.item(d: DashLook) -> f32 { d.icon + 16.0 }
+
+/// How thick a dash is.
+@budget(max_heap_allocs: 0)
+pub fn DashLook.thickness(d: DashLook) -> f32 { d.icon + 36.0 }
+
+/// How big a dash is with this many items, in the horizontal orientation.
+/// A separator adds 9 points (a 1-point line with 4 points either side).
+@budget(max_heap_allocs: 0)
+pub fn DashLook.size(d: DashLook, items: u64, separator: bool) -> (f32, f32) {
+    let width = items.to_f32() * d.item() + 20.0 + if separator { 9.0 } else { 0.0 };
+    (width, d.thickness())
+}
+
+/// A size turned for a vertical edge: width and height swap.
+@budget(max_heap_allocs: 0)
+pub fn DashLook.turned(size: (f32, f32)) -> (f32, f32) {
+    let (w, h) = size
+    (h, w)
+}
+
+/// The dash of the overview: a row of app icons. Returns the row; the caller adds
+/// [`dash_item`]s (and a [`dash_separator`]) and ends it.
+pub fn dash<Msg>(mut v: ui.slab.View<Msg>, d: DashLook, items: u64, separator: bool, look: Look, glass: Glass) -> ui.slab.Group {
+    let (w, h) = d.size(items, separator)
+    let (w, h) = if d.edge is .Left || d.edge is .Right { DashLook.turned((w, h)) } else { (w, h) };
+    let row = v.row("dash", .Fixed { pt: w }, .Fixed { pt: h }, 0.0)
+    if !d.flat {
+        let fill = match dash_style(glass) {
+            .Some(style) => style.fill
+            _ => floating_color(look),
+        };
+        v.style(ui.slab.Style {
+            radius: 24.0
+            fill_color: .Some(fill)
+            pad: ui.slab.Insets.all(10.0)
+        })
+        behind(mut v, glass.dash, true)
+    }
+    row
+}
+
+/// A line between the pinned apps and the running ones in a [`dash`].
+pub fn dash_separator<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let cell = v.stack("dash-separator", .Fixed { pt: 9.0 }, .Fill)
+    let line = v.col("line", .Fixed { pt: 1.0 }, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        fill_color: .Some(separator(look))
+        pad: ui.slab.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 10.0 }
+    })
+    v.decorative()
+    v.end(move line)
+    v.end(move cell)
+}
+
+/// What the dot under a [`dash_item`] says.
+pub enum Mark {
+    /// The app is running.
+    Running,
+    /// The app wants attention.
+    Urgent,
+}
+
+/// The dot under a [`dash_item`], if it has one.
+pub fn dash_marked<Msg>(mut v: ui.slab.View<Msg>, mark: Option<Mark>, look: Look) {
+    if mark is .Some(m) {
+        let color = if m is .Urgent { ui.Color.from_rgb(0xff7800, 1.0) } else { shell_white() };
+        let dot = v.col("mark", .Fixed { pt: 4.0 }, .Fixed { pt: 4.0 }, 0.0)
+        v.style(ui.slab.Style { corners: .Circle, fill_color: .Some(color) })
+        v.decorative()
+        v.end(move dot)
+    }
+}
+
+/// One app in a [`dash`]: its icon with a dot under it when it is running or urgent.
+pub fn dash_item<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, mark: Option<Mark>, d: DashLook, look: Look, move msg: Msg) {
+    let outer = v.stack(key, .Fixed { pt: d.item() }, .Fixed { pt: d.thickness() })
+    v.style(ui.slab.Style { radius: 12.0 })
+    v.button_box("action", label, .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 12.0
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, label)
+    let overlay = v.col("content", .Fill, .Fill, 4.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 8.0 } })
+    let icon_at = v.aligned("icon-at", .Fill, .Fixed { pt: d.icon }, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, d.icon, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move icon_at)
+    let mark_at = v.aligned("mark-at", .Fill, .Fixed { pt: 4.0 }, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    dash_marked(mut v, mark, look)
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move mark_at)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// A folder of the app grid: four small icons in a square, with its name under it.
+pub fn folder_tile<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icons: [str; 4], icon_size: f32, look: Look, move msg: Msg) {
+    let (width, height) = app_tile_size(icon_size)
+    let outer = v.stack(key, .Fixed { pt: width }, .Fixed { pt: height })
+    v.style(ui.slab.Style { radius: 12.0 })
+    v.button_box("action", label, .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 12.0
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, label)
+    let overlay = v.col("content", .Fill, .Fill, 6.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 12.0 } })
+    let folder_at = v.aligned("folder-at", .Fill, .Fixed { pt: icon_size }, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    let folder = v.col("folder", .Fixed { pt: icon_size }, .Fixed { pt: icon_size }, 2.0)
+    v.style(ui.slab.Style { radius: 12.0, fill_color: .Some(tint(pick_f(look, 0.15, 0.3))) })
+    let mini = icon_size / 2.0 - 2.0
+    let top = v.row("top", .Fill, .Fixed { pt: mini }, 2.0)
+    shell_icon(mut v, "icon-0", icons[0], mini, shell_white())
+    shell_icon(mut v, "icon-1", icons[1], mini, shell_white())
+    v.end(move top)
+    let bottom = v.row("bottom", .Fill, .Fixed { pt: mini }, 2.0)
+    shell_icon(mut v, "icon-2", icons[2], mini, shell_white())
+    shell_icon(mut v, "icon-3", icons[3], mini, shell_white())
+    v.end(move bottom)
+    v.end(move folder)
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move folder_at)
+    let label_at = v.aligned("label-at", .Fill, .Hug, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_text(mut v, "label", label, small_font(look, 400.0), shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move label_at)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// One dot of the app grid's pager: filled when it is the page shown.
+/// `key` must be unique among its siblings (see [`dots`]).
+pub fn page_dot<Msg>(mut v: ui.slab.View<Msg>, key: str, selected: bool, look: Look) {
+    let cell = v.aligned(key, .Fixed { pt: PAGE_DOT }, .Fixed { pt: PAGE_DOT }, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    let dot = v.col("dot", .Fixed { pt: 6.0 }, .Fixed { pt: 6.0 }, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(if selected { shell_white() } else { faint(look, 0.5) })
+    })
+    v.decorative()
+    v.end(move dot)
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move cell)
+}
+
+/// The arrow that moves the app grid a page.
+pub fn page_arrow<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, look: Look, move msg: Msg) {
+    round_button(mut v, key, label, icon, look, move msg)
+}
+
+/// The card of an open folder: 722 by 720, with a title and a grid of apps.
+/// Returns the card; the caller adds the title and the grid, then ends it.
+pub fn folder_card<Msg>(mut v: ui.slab.View<Msg>, look: Look, glass: Glass) -> ui.slab.Group {
+    let card = v.col("folder-card", .Fixed { pt: 722.0 }, .Fixed { pt: 720.0 }, 0.0)
+    v.style(ui.slab.Style {
+        radius: 24.0
+        fill_color: .Some(floating_color(look))
+        pad: ui.slab.Insets.all(19.0)
+    })
+    behind(mut v, glass.folder, true)
+    outlined(mut v, look)
+    card
+}
+
+/// The font of a folder's name.
+@budget(max_heap_allocs: 0)
+pub fn folder_name(look: Look) -> ui.slab.Font { large_font(look, 700.0) }
+
+/// The entry where a folder is renamed. Returns the chrome; the caller inserts
+/// `v.field(...)` inside it and ends it.
+pub fn folder_entry<Msg>(mut v: ui.slab.View<Msg>, placeholder: str, look: Look) -> ui.slab.Group {
+    entry_chrome(mut v, placeholder, Option.None, 34.0, 8.0, tint(pick_f(look, 0.15, 0.3)), look)
+}
+
+/// A button in an open folder.
+pub fn folder_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, text: str, look: Look, move msg: Msg) {
+    quick_button(mut v, key, label, text, look, move msg)
+}
+
+/// The menu of an app in the grid. Returns the outer and card groups, as [`menu`];
+/// the caller adds [`app_menu_heading`]s and [`app_menu_row`]s, then ends both.
+pub fn app_menu<Msg>(mut v: ui.slab.View<Msg>, look: Look, glass: Glass) -> (ui.slab.Group, ui.slab.Group) {
+    menu(mut v, 12.0, 6.0, look, glass)
+}
+
+/// A heading in an [`app_menu`].
+pub fn app_menu_heading<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    shell_label(mut v, "heading", text, small_font(look, 700.0), secondary(look))
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 2.0 } })
+}
+
+/// A row of an [`app_menu`].
+pub fn app_menu_row<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, look: Look, move msg: Msg) {
+    let (outer, content) = quick_row(mut v, key, label, look, move msg)
+    if icon.len() > 0 {
+        shell_icon(mut v, "icon", icon, 16.0, shell_white())
+    }
+    quick_label(mut v, label, look)
+    v.end(move content)
+    v.end(move outer)
+}
+
+/// The room a [`dash`] needs, with its label under it.
+@budget(max_heap_allocs: 0)
+pub fn dash_room(d: DashLook, items: u64, separator: bool) -> (f32, f32) {
+    let (w, h) = d.size(items, separator)
+    (w, h + DASH_LABEL)
+}
+
+/// The label under a [`dash_item`], in a pill.
+pub fn dash_label<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    let pill = v.row("dash-label", .Hug, .Fixed { pt: DASH_LABEL }, 0.0)
+    v.style(ui.slab.Style {
+        radius: 6.0
+        fill_color: .Some(menu_colors(look).0)
+        pad: ui.slab.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }
+    })
+    outlined(mut v, look)
+    shell_text(mut v, "text", text, small_font(look, 400.0), shell_white())
+    v.end(move pill)
+}
+
+// ---------------------------------------------------------------------------
+// Switcher, OSDs, window menus, modals.
+// ---------------------------------------------------------------------------
+
+/// How high an on-screen display is.
+@budget(max_heap_allocs: 0)
+pub fn osd_height() -> f32 { OSD_HEIGHT }
+
+/// An on-screen display: an icon and a label in a pill. Returns the pill.
+pub fn osd<Msg>(mut v: ui.slab.View<Msg>, icon: str, label: str, look: Look, glass: Glass) -> ui.slab.Group {
+    let pill = v.row("osd", .Hug, .Fixed { pt: osd_height() }, 10.0)
+    v.style(ui.slab.Style {
+        radius: 16.0
+        fill_color: .Some(floating_color(look))
+        pad: ui.slab.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0 }
+    })
+    behind(mut v, glass.osds, true)
+    outlined(mut v, look)
+    shell_icon(mut v, "icon", icon, 24.0, shell_white())
+    if label.len() > 0 {
+        shell_text(mut v, "label", label, bold_font(look), shell_white())
+    }
+    pill
+}
+
+/// How far along an [`osd_level`] a `value` out of `limit` is. Over the limit stays over 1,
+/// so the bar can show the red part past the end.
+@budget(max_heap_allocs: 0)
+pub fn osd_level_of(value: f64, limit: f64) -> f64 {
+    if limit > 0.0 { std.num.max(value / limit, 0.0) } else { 0.0 }
+}
+
+/// The bar of an on-screen display: 160 wide, 6 high, filled to `level` (see [`osd_level_of`]).
+/// Past the limit the rest is red, after a gap.
+pub fn osd_level<Msg>(mut v: ui.slab.View<Msg>, level: f64, look: Look) {
+    let at = std.num.max(std.num.min(level, 1.0), 0.0).to_f32()
+    let over = std.num.max(level - 1.0, 0.0).to_f32()
+    let rest = std.num.max(1.0 - at, 0.0)
+    let grid = v.grid("osd-level", .Fixed { pt: 160.0 }, .Fixed { pt: 6.0 }, 0.0)
+    v.track(grid, ui.slab.Track.Fr { n: at })
+    v.track(grid, ui.slab.Track.Fr { n: over })
+    v.track(grid, ui.slab.Track.Fr { n: rest })
+    let fill = v.col("fill", .Fill, .Fixed { pt: 6.0 }, 0.0)
+    v.style(ui.slab.Style { radius: 3.0, fill_color: .Some(shell_accent()) })
+    v.decorative()
+    v.end(move fill)
+    let over_seg = v.col("over", .Fill, .Fixed { pt: 6.0 }, 0.0)
+    v.style(ui.slab.Style {
+        radius: 3.0
+        fill_color: .Some(ui.Color.from_rgb(0xc01c28, 1.0))
+        pad: ui.slab.Insets { left: 2.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    })
+    v.decorative()
+    v.end(move over_seg)
+    let trough = v.col("trough", .Fill, .Fixed { pt: 6.0 }, 0.0)
+    v.style(ui.slab.Style { radius: 3.0, fill_color: .Some(floating_color(look)) })
+    v.decorative()
+    v.end(move trough)
+    v.end(move grid)
+}
+
+/// The small card that shows a window's size while it is resized.
+pub fn resize_popup<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    let card = v.col("resize-popup", .Hug, .Hug, 0.0)
+    v.style(ui.slab.Style {
+        radius: 8.0
+        fill_color: .Some(menu_colors(look).0)
+        pad: ui.slab.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 6.0 }
+    })
+    outlined(mut v, look)
+    shell_text(mut v, "size", text, bold_font(look), shell_white())
+    v.end(move card)
+}
+
+/// The label of a monitor in the display settings, such as "Built-in Display".
+pub fn monitor_label<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    shell_label(mut v, "monitor-label", text, body_font(look), shell_white())
+}
+
+/// The switcher between workspaces: small cards in a row, the current one outlined.
+/// `press` is called with a workspace's index when its card is pressed.
+pub fn workspace_switcher<Msg>(mut v: ui.slab.View<Msg>, current: u64, total: u64, accent: Option<ui.Color>, press: fn(u64) -> Msg, look: Look) -> ui.slab.Group {
+    let row = v.row("workspace-switcher", .Hug, .Hug, 8.0)
+    let accent = accent ?? shell_accent()
+    let i = 0u64
+    while i < total {
+        let card = v.stack("workspace-${i}", .Fixed { pt: 120.0 }, .Fixed { pt: 68.0 })
+        v.style(ui.slab.Style {
+            radius: 6.0
+            fill_color: .Some(tint(pick_f(look, 0.15, 0.3)))
+            border_w: if i == current { 2.0 } else { 0.0 }
+            border_color: .Some(accent)
+        })
+        v.button_box("action", "Workspace ${i + 1}", .Fill, .Fill, body_font(look), move press(i))
+        v.style(ui.slab.Style {
+            radius: 6.0
+            fill_color: .Some(ui.Color.clear())
+            ink_color: .Some(ui.Color.clear())
+        })
+        v.describe(0u8, "Workspace ${i + 1}")
+        v.end(move card)
+        i = i + 1
+    }
+    row
+}
+
+/// The same, with the workspaces stacked in a column.
+pub fn workspace_switcher_stacked<Msg>(mut v: ui.slab.View<Msg>, current: u64, total: u64, accent: Option<ui.Color>, press: fn(u64) -> Msg, look: Look) -> ui.slab.Group {
+    let col = v.col("workspace-switcher", .Hug, .Hug, 8.0)
+    let accent = accent ?? shell_accent()
+    let i = 0u64
+    while i < total {
+        let card = v.stack("workspace-${i}", .Fixed { pt: 120.0 }, .Fixed { pt: 68.0 })
+        v.style(ui.slab.Style {
+            radius: 6.0
+            fill_color: .Some(tint(pick_f(look, 0.15, 0.3)))
+            border_w: if i == current { 2.0 } else { 0.0 }
+            border_color: .Some(accent)
+        })
+        v.button_box("action", "Workspace ${i + 1}", .Fill, .Fill, body_font(look), move press(i))
+        v.style(ui.slab.Style {
+            radius: 6.0
+            fill_color: .Some(ui.Color.clear())
+            ink_color: .Some(ui.Color.clear())
+        })
+        v.describe(0u8, "Workspace ${i + 1}")
+        v.end(move card)
+        i = i + 1
+    }
+    col
+}
+
+/// The row inside a [`window_switcher`]: a scrollable row of [`switcher_item`]s.
+/// Returns the scroll group; the caller adds items and ends it. The engine has no
+/// API to set the scroll offset from here, so the host owns the scroll position.
+pub fn switcher_row<Msg>(mut v: ui.slab.View<Msg>, height: f32) -> ui.slab.Group {
+    v.scroll("switcher-row", .Fill, .Fixed { pt: height }, SWITCHER_GAP)
+}
+
+/// The window switcher (Alt-Tab): a card with a row of windows. Returns the card;
+/// the caller adds a [`switcher_row`] and ends it.
+pub fn window_switcher<Msg>(mut v: ui.slab.View<Msg>, look: Look, glass: Glass) -> ui.slab.Group {
+    let card = v.col("window-switcher", .Hug, .Hug, 0.0)
+    v.style(ui.slab.Style {
+        radius: 16.0
+        fill_color: .Some(floating_color(look))
+        pad: ui.slab.Insets.all(12.0)
+    })
+    behind(mut v, glass.switchers, true)
+    outlined(mut v, look)
+    card
+}
+
+/// The switcher between windows of one app: a row of [`switcher_item`]s.
+/// Returns the row; the caller adds items and ends it.
+pub fn switcher<Msg>(mut v: ui.slab.View<Msg>) -> ui.slab.Group {
+    v.row("switcher", .Hug, .Hug, SWITCHER_GAP)
+}
+
+/// How big a [`switcher_item`] is: an app tile, 8 points wider and higher when selected.
+@budget(max_heap_allocs: 0)
+pub fn switcher_item_size(selected: bool) -> (f32, f32) {
+    let (w, h) = app_tile_size(DASH_ICON)
+    if selected { (w + 8.0, h + 8.0) } else { (w, h) }
+}
+
+/// One window in a switcher: its icon and title, ringed when selected.
+pub fn switcher_item<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, selected: bool, accent: Option<ui.Color>, look: Look, move msg: Msg) {
+    let (width, height) = switcher_item_size(selected)
+    let outer = v.stack(key, .Fixed { pt: width }, .Fixed { pt: height })
+    v.style(ui.slab.Style {
+        radius: 12.0
+        border_w: if selected { 2.0 } else { 0.0 }
+        border_color: .Some(accent ?? shell_accent())
+    })
+    v.button_box("action", label, .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 12.0
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, label)
+    let overlay = v.col("content", .Fill, .Fill, 6.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 12.0 } })
+    let icon_at = v.aligned("icon-at", .Fill, .Fixed { pt: DASH_ICON }, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, DASH_ICON, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move icon_at)
+    let label_at = v.aligned("label-at", .Fill, .Hug, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_text(mut v, "label", label, small_font(look, 400.0), shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move label_at)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// The arrow at the end of a [`switcher_row`].
+pub fn switcher_arrow<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, look: Look, move msg: Msg) {
+    round_button(mut v, key, label, icon, look, move msg)
+}
+
+/// One window in a switcher, with a preview of what it shows. The preview is a placeholder:
+/// the caller draws the live surface over it with `v.image` in the returned group.
+/// Returns the card; the caller adds the surface (or leaves the placeholder) and ends it.
+pub fn switcher_window<Msg>(mut v: ui.slab.View<Msg>, label: str, icon: str, look: Look) -> ui.slab.Group {
+    let card = v.col("switcher-window", .Fixed { pt: 200.0 }, .Hug, 6.0)
+    let preview = v.stack("preview", .Fill, .Fixed { pt: 120.0 })
+    v.style(ui.slab.Style { radius: 8.0, fill_color: .Some(tint(pick_f(look, 0.15, 0.3))) })
+    let icon_at = v.aligned("icon-at", .Fill, .Fill, 0.0, .Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, 48.0, faint(look, 0.5))
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move icon_at)
+    v.end(move preview)
+    switcher_title(mut v, label, look)
+    card
+}
+
+/// The title under a [`switcher_window`]'s preview.
+pub fn switcher_title<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    let row = v.aligned("switcher-title-at", .Fill, .Hug, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_text(mut v, "switcher-title", text, small_font(look, 700.0), shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move row)
+}
+
+/// How high a window's caption is.
+@budget(max_heap_allocs: 0)
+pub fn window_caption_height() -> f32 { WINDOW_CAPTION }
+
+/// The caption of a window: its icon, title, and close button.
+pub fn window_caption<Msg>(mut v: ui.slab.View<Msg>, title: str, icon: str, look: Look, move close: Msg) {
+    let row = v.row("window-caption", .Fill, .Fixed { pt: window_caption_height() }, 6.0)
+    if icon.len() > 0 {
+        window_icon_at(mut v, icon, 16.0)
+    }
+    shell_label(mut v, "title", title, bold_font(look), shell_white())
+    v.spacer("fill", .Fill, .Fill)
+    window_close(mut v, look, move close)
+    v.end(move row)
+}
+
+/// The button that closes a window.
+pub fn window_close<Msg>(mut v: ui.slab.View<Msg>, look: Look, move msg: Msg) {
+    let outer = v.stack("window-close", .Fixed { pt: WINDOW_CLOSE }, .Fixed { pt: WINDOW_CLOSE })
+    v.style(ui.slab.Style { corners: .Circle })
+    v.button_box("action", "", .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, "Close window")
+    let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", "window-close-symbolic", 16.0, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// An app's icon at a spot of its own, `size` wide.
+pub fn window_icon_at<Msg>(mut v: ui.slab.View<Msg>, icon: str, size: f32) {
+    shell_icon(mut v, "window-icon", icon, size, shell_white())
+}
+
+/// The menu of a window's caption. Returns the outer and card groups, as [`menu`].
+pub fn window_menu<Msg>(mut v: ui.slab.View<Msg>, look: Look, glass: Glass) -> (ui.slab.Group, ui.slab.Group) {
+    menu(mut v, 12.0, 6.0, look, glass)
+}
+
+/// How high a row of a [`window_menu`] is.
+@budget(max_heap_allocs: 0)
+pub fn window_menu_row_height(look: Look) -> f32 { room(37.0, body_line(look), 0.0) }
+
+/// A row of a [`window_menu`]: a label, and a mark when it is the one in use.
+/// Greyed when it can't be picked.
+pub fn window_menu_row<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, checked: bool, enabled: bool, look: Look, move msg: Msg) {
+    if enabled {
+        let (outer, content) = quick_row(mut v, key, label, look, move msg)
+        if checked {
+            quick_check(mut v)
+        }
+        quick_label(mut v, label, look)
+        v.end(move content)
+        v.end(move outer)
+    } else {
+        // No button: a row that can't be picked must not fire. The row itself carries DISABLED.
+        let row = v.row(key, .Fill, .Fixed { pt: quick_row_height(look) }, 6.0)
+        v.style(ui.slab.Style {
+            radius: 12.0
+            pad: ui.slab.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 }
+        })
+        v.describe(ui.slab.DISABLED, label)
+        if checked {
+            quick_check(mut v)
+        }
+        quick_label(mut v, label, look)
+        v.end(move row)
+    }
+}
+
+/// A line in a [`window_menu`], 19 high with a 1-point rule in the middle.
+pub fn window_menu_line<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let cell = v.col("window-menu-line", .Fill, .Fixed { pt: WINDOW_MENU_LINE }, 0.0)
+    let line = v.col("line", .Fill, .Fixed { pt: 1.0 }, 0.0)
+    v.style(ui.slab.Style {
+        fill_color: .Some(separator(look))
+        pad: ui.slab.Insets { left: 12.0, top: 9.0, right: 12.0, bottom: 9.0 }
+    })
+    v.decorative()
+    v.end(move line)
+    v.end(move cell)
+}
+
+/// The check mark of a row that is picked: a 16-point box, filled when on.
+pub fn check_mark<Msg>(mut v: ui.slab.View<Msg>, on: bool, look: Look) {
+    let box = v.col("check", .Fixed { pt: 16.0 }, .Fixed { pt: 16.0 }, 0.0)
+    v.style(ui.slab.Style {
+        radius: 4.0
+        fill_color: .Some(if on { shell_accent() } else { ui.Color.clear() })
+        border_w: 1.0
+        border_color: .Some(if on { shell_accent() } else { tint(pick_f(look, 0.3, 0.6)) })
+    })
+    v.decorative()
+    if on {
+        let mark_at = v.aligned("mark-at", .Fill, .Fill, 0.0, .Center)
+        v.spacer("lead", .Fill, .Fill)
+        shell_icon(mut v, "mark", "object-select-symbolic", 12.0, shell_white())
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move mark_at)
+    }
+    v.end(move box)
+}
+
+// ---------------------------------------------------------------------------
+// Modals.
+// ---------------------------------------------------------------------------
+
+/// The size of a modal shade: the whole surface it covers.
+@derive(Copy)
+pub struct ShadeSize {
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+/// The shade behind a modal, painted on a canvas: a triangle fan from the middle (black,
+/// half transparent) to the rim (black, 0.854). The engine has no radial gradient, so this
+/// is an octagon fan — straight edges between rim points, not a smooth circle.
+@budget(max_heap_allocs: 0)
+pub fn modal_shade_paint(s: ShadeSize, mut c: ui.canvas.Ctx) -> ui.canvas.Ctx {
+    let cx = s.w / 2.0
+    let cy = s.h / 2.0
+    let rx = s.w * 0.70710678
+    let ry = s.h * 0.70710678
+    let center = ui.canvas.Pt.new(cx, cy)
+    let center_ink = ui.Color.from_rgb(0x000000, 0.5)
+    let rim_ink = ui.Color.from_rgb(0x000000, 0.854)
+    let k = 0u64
+    while k < 8u64 {
+        let a0 = k.to_f32() * 0.78539816
+        let a1 = (k + 1).to_f32() * 0.78539816
+        let p0 = ui.canvas.Pt.new(cx + rx * std.f32.cos(a0), cy + ry * std.f32.sin(a0))
+        let p1 = ui.canvas.Pt.new(cx + rx * std.f32.cos(a1), cy + ry * std.f32.sin(a1))
+        ui.canvas.Ctx.tri(mut c, center, p0, p1, center_ink, rim_ink, rim_ink, 0u32)
+        k = k + 1
+    }
+    c
+}
+
+/// The shade behind a modal: a canvas `width` by `height`, darkening towards the edges.
+pub fn modal_shade<Msg>(mut v: ui.slab.View<Msg>, width: f32, height: f32) {
+    v.canvas("modal-shade", ui.slab.Size { w: width, h: height }, ShadeSize { w: width, h: height }, modal_shade_paint)
+    v.decorative()
+}
+
+/// The card of a modal dialog. Returns the card; the caller adds the title, text and
+/// buttons, then ends it.
+pub fn modal_card<Msg>(mut v: ui.slab.View<Msg>, width: f32, look: Look, glass: Glass) -> ui.slab.Group {
+    let card = v.col("modal-card", .Fixed { pt: width }, .Hug, 0.0)
+    v.style(ui.slab.Style {
+        radius: 16.0
+        fill_color: .Some(menu_colors(look).0)
+        pad: ui.slab.Insets.all(16.0)
+        shadow_blur: 8.0
+        shadow_dy: 4.0
+        shadow_alpha: 0.3
+    })
+    behind(mut v, glass.dialogs, true)
+    outlined(mut v, look)
+    card
+}
+
+/// The title of a modal.
+pub fn modal_title<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    shell_label(mut v, "modal-title", text, large_font(look, 700.0), shell_white())
+}
+
+/// The text of a modal.
+pub fn modal_text<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    v.text_box("modal-text", text, .Fill, .Hug, body_font(look))
+    v.style(ui.slab.Style { ink_color: .Some(shell_white()) })
+    v.decorative()
+}
+
+/// The row of buttons at the foot of a modal. Returns the row; the caller adds
+/// [`modal_button`]s and ends it.
+pub fn modal_buttons<Msg>(mut v: ui.slab.View<Msg>) -> ui.slab.Group {
+    let row = v.row("modal-buttons", .Fill, .Hug, 8.0)
+    v.spacer("fill", .Fill, .Fill)
+    row
+}
+
+/// The radios of a modal. Returns the column; the caller adds [`modal_radio`]s and ends it.
+pub fn modal_radios<Msg>(mut v: ui.slab.View<Msg>) -> ui.slab.Group {
+    v.col("modal-radios", .Fill, .Hug, 4.0)
+}
+
+/// One radio of a modal: a circle and a label.
+pub fn modal_radio<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, selected: bool, look: Look, move msg: Msg) {
+    let outer = v.stack(key, .Fill, .Fixed { pt: 34.0 })
+    v.button_box("action", label, .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    })
+    v.describe(0u8, label)
+    let overlay = v.aligned("content", .Fill, .Fill, 8.0, .Center)
+    let circle = v.col("circle", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 }, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        border_w: 2.0
+        border_color: .Some(if selected { shell_accent() } else { tint(pick_f(look, 0.3, 0.6)) })
+    })
+    v.decorative()
+    if selected {
+        let dot_at = v.aligned("dot-at", .Fill, .Fill, 0.0, .Center)
+        v.spacer("lead", .Fill, .Fill)
+        let dot = v.col("dot", .Fixed { pt: 8.0 }, .Fixed { pt: 8.0 }, 0.0)
+        v.style(ui.slab.Style { corners: .Circle, fill_color: .Some(shell_accent()) })
+        v.decorative()
+        v.end(move dot)
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move dot_at)
+    }
+    v.end(move circle)
+    shell_text(mut v, "label", label, body_font(look), shell_white())
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// A button that does something that can't be undone, filled red.
+pub fn modal_destructive<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    let height = room(34.0, bold_line(look), 8.0)
+    v.button_box(key, label, .Hug, .Fixed { pt: height }, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 6.0
+        fill_color: .Some(ui.Color.from_rgb(0xc01c28, 1.0))
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0 }
+    })
+    v.describe(0u8, label)
+    outlined(mut v, look)
+}
+
+/// A button of a modal.
+pub fn modal_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    message_button(mut v, key, label, look, move msg)
+}
+
+/// A [`modal_button`] that only shows when `show` is true.
+pub fn modal_button_if<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, show: bool, look: Look, move msg: Msg) {
+    if show {
+        modal_button(mut v, key, label, look, move msg)
+    }
+}
+
+/// One choice of a modal: a label and what it is set to, in a row that can be pressed.
+pub fn modal_choice<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, value: str, look: Look, move msg: Msg) {
+    let (outer, content) = quick_row(mut v, key, label, look, move msg)
+    quick_label(mut v, label, look)
+    shell_text(mut v, "value", value, body_font(look), secondary(look))
+    v.end(move content)
+    v.end(move outer)
+}
+
+/// The entry of a modal, where text is typed. Returns the chrome; the caller inserts
+/// `v.field(...)` inside it and ends it.
+pub fn modal_entry<Msg>(mut v: ui.slab.View<Msg>, placeholder: str, look: Look) -> ui.slab.Group {
+    entry_chrome(mut v, placeholder, Option.None, 34.0, 6.0, tint(pick_f(look, 0.15, 0.3)), look)
+}
+
+/// A small note under a modal's entry.
+pub fn modal_note<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    shell_text(mut v, "modal-note", text, small_font(look, 400.0), secondary(look))
+}
+
+/// A user in a modal: a circle with their initial, and their name.
+pub fn modal_user<Msg>(mut v: ui.slab.View<Msg>, name: str, initial: str, accent: Option<ui.Color>, look: Look) {
+    let row = v.row("modal-user", .Fill, .Hug, 8.0)
+    let circle = v.col("avatar", .Fixed { pt: 32.0 }, .Fixed { pt: 32.0 }, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(accent ?? shell_accent())
+    })
+    v.decorative()
+    let letter_at = v.aligned("letter-at", .Fill, .Fill, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_text(mut v, "letter", initial, bold_font(look), shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move letter_at)
+    v.end(move circle)
+    shell_label(mut v, "name", name, body_font(look), shell_white())
+    v.end(move row)
+}
+
+/// A check box of a modal, with its label.
+pub fn modal_check<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, on: bool, look: Look, move msg: Msg) {
+    let outer = v.stack(key, .Fill, .Fixed { pt: 34.0 })
+    v.button_box("action", label, .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    })
+    v.describe_switch(on)
+    let overlay = v.aligned("content", .Fill, .Fill, 4.0, .Center)
+    check_mark(mut v, on, look)
+    shell_text(mut v, "label", label, body_font(look), shell_white())
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+// ---------------------------------------------------------------------------
+// Small pieces: keycaps, chips, entries, avatars, sidebars, fields, dots.
+// ---------------------------------------------------------------------------
+
+/// A key on a keyboard, with its name on it. Not pressable.
+pub fn keycap<Msg>(mut v: ui.slab.View<Msg>, label: str, look: Look) {
+    let height = room(28.0, bold_line(look), 6.0)
+    let cap = v.col("keycap", .Hug, .Fixed { pt: height }, 0.0)
+    v.style(ui.slab.Style {
+        radius: 6.0
+        fill_color: .Some(tint(pick_f(look, 0.15, 0.3)))
+        pad: ui.slab.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }
+    })
+    v.describe(0u8, label)
+    shell_text(mut v, "label", label, bold_font(look), shell_white())
+    v.end(move cap)
+}
+
+/// A keycap that can be pressed, filled with the accent while it is on.
+pub fn keycap_toggle<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, on: bool, accent: Option<ui.Color>, look: Look, move msg: Msg) {
+    let height = room(28.0, bold_line(look), 6.0)
+    let (fill, _) = button_fill(look, on, accent)
+    v.button_box(key, label, .Hug, .Fixed { pt: height }, bold_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 6.0
+        fill_color: .Some(fill)
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }
+    })
+    v.describe_switch(on)
+    outlined(mut v, look)
+}
+
+/// A small pill with a name on it, such as a tag. `close` is sent when its x is pressed.
+pub fn chip<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move close: Option<Msg>) {
+    let height = room(28.0, bold_line(look), 6.0)
+    let pill = v.row(key, .Hug, .Fixed { pt: height }, 6.0)
+    v.style(ui.slab.Style {
+        corners: .Capsule
+        fill_color: .Some(tint(pick_f(look, 0.15, 0.3)))
+        pad: ui.slab.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 0.0 }
+    })
+    outlined(mut v, look)
+    v.describe(0u8, label)
+    shell_text(mut v, "label", label, small_font(look, 700.0), shell_white())
+    if close is .Some(c) {
+        let x = v.stack("close", .Fixed { pt: 16.0 }, .Fixed { pt: 16.0 })
+        v.style(ui.slab.Style { corners: .Circle })
+        v.button_box("action", "", .Fill, .Fill, body_font(look), move c)
+        v.style(ui.slab.Style {
+            corners: .Circle
+            fill_color: .Some(ui.Color.clear())
+            ink_color: .Some(ui.Color.clear())
+        })
+        v.describe(0u8, "Remove ${label}")
+        let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+        v.decorative()
+        v.spacer("lead", .Fill, .Fill)
+        shell_icon(mut v, "icon", "window-close-symbolic", 10.0, shell_white())
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move overlay)
+        v.end(move x)
+    }
+    v.end(move pill)
+}
+
+/// A text entry on glass. Returns the chrome; the caller inserts `v.field(...)`
+/// inside it and ends it.
+pub fn glass_entry<Msg>(mut v: ui.slab.View<Msg>, placeholder: str, look: Look) -> ui.slab.Group {
+    entry_chrome(mut v, placeholder, Option.None, 34.0, 8.0, tint(pick_f(look, 0.15, 0.3)), look)
+}
+
+/// A person's picture: a circle `size` wide with their initial in it.
+pub fn avatar<Msg>(mut v: ui.slab.View<Msg>, initial: str, size: f32, accent: Option<ui.Color>, look: Look) {
+    let circle = v.col("avatar", .Fixed { pt: size }, .Fixed { pt: size }, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(accent ?? shell_accent())
+    })
+    v.decorative()
+    let letter_at = v.aligned("letter-at", .Fill, .Fill, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_text(mut v, "letter", initial, bold_font(look), shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move letter_at)
+    v.end(move circle)
+}
+
+/// A person's picture from an icon, in a circle `size` wide.
+pub fn avatar_of<Msg>(mut v: ui.slab.View<Msg>, icon: str, size: f32, look: Look) {
+    let circle = v.col("avatar", .Fixed { pt: size }, .Fixed { pt: size }, 0.0)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(tint(pick_f(look, 0.15, 0.3)))
+    })
+    v.decorative()
+    let icon_at = v.aligned("icon-at", .Fill, .Fill, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, size * 0.6, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move icon_at)
+    v.end(move circle)
+}
+
+/// A row of a sidebar: an icon and a name, filled when it is the one shown.
+pub fn sidebar_row<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, selected: bool, look: Look, move msg: Msg) {
+    let outer = v.stack(key, .Fill, .Fixed { pt: 34.0 })
+    v.style(ui.slab.Style {
+        radius: 6.0
+        fill_color: .Some(if selected { tint(pick_f(look, 0.2, 0.4)) } else { ui.Color.clear() })
+    })
+    v.button_box("action", label, .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        radius: 6.0
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(shell_white())
+        pad: ui.slab.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }
+    })
+    v.describe(0u8, label)
+    let overlay = v.aligned("content", .Fill, .Fill, 8.0, .Center)
+    shell_icon(mut v, "icon", icon, 16.0, shell_white())
+    shell_text(mut v, "label", label, body_font(look), shell_white())
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// A card that holds a list of rows. Returns the card; the caller adds rows and ends it.
+pub fn boxed_list<Msg>(mut v: ui.slab.View<Msg>, look: Look) -> ui.slab.Group {
+    let card = v.col("boxed-list", .Fill, .Hug, 0.0)
+    v.style(ui.slab.Style {
+        radius: 12.0
+        fill_color: .Some(menu_colors(look).0)
+        pad: ui.slab.Insets.all(6.0)
+    })
+    outlined(mut v, look)
+    card
+}
+
+/// A labelled field: the label, then the entry. Returns the entry chrome; the caller
+/// inserts `v.field(...)` inside it and ends it.
+pub fn field<Msg>(mut v: ui.slab.View<Msg>, label: str, placeholder: str, look: Look) -> ui.slab.Group {
+    shell_label(mut v, "field-label", label, bold_font(look), shell_white())
+    entry_chrome(mut v, placeholder, Option.None, 34.0, 6.0, tint(pick_f(look, 0.15, 0.3)), look)
+}
+
+/// A horizontal rule.
+pub fn rule<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let line = v.col("rule", .Fill, .Fixed { pt: 1.0 }, 0.0)
+    v.style(ui.slab.Style { fill_color: .Some(separator(look)) })
+    v.decorative()
+    v.end(move line)
+}
+
+/// The dots of a pager: `count` dots in a row, the `selected` one filled.
+pub fn dots<Msg>(mut v: ui.slab.View<Msg>, count: u64, selected: u64, look: Look) {
+    let row = v.row("dots", .Hug, .Hug, 0.0)
+    let i = 0u64
+    while i < count {
+        page_dot(mut v, "dot-${i}", i == selected, look)
+        i = i + 1
+    }
+    v.end(move row)
+}
+
+// ---------------------------------------------------------------------------
+// Motion. Every helper applies to the last node `v` declared, keeping its style:
+// `View.style` replaces a style, so each one reads the style back first.
+// Springs are duration plus bounce only — the Rust side's cubic-bezier easings,
+// offsets, scales and rotations have no Blood equivalent; the moving parts of
+// those transitions become fades (see the header gaps).
+// ---------------------------------------------------------------------------
+
+/// The style of the last node `v` declared, or a blank style if there is none.
+fn last_style<Msg>(v: ui.slab.View<Msg>) -> ui.slab.Style {
+    let n = v.decl.id.len()
+    if n > 0 { v.decl.style_of(n - 1) } else { ui.slab.Style {} }
+}
+
+/// No motion at all when the look says still, otherwise a spring of `seconds`.
+@budget(max_heap_allocs: 0)
+pub fn motion_spring(look: Look, seconds: f32) -> Option<ui.motion.Spring> {
+    if look.still { .None } else { .Some(ui.motion.Spring { duration: seconds, bounce: 0.0 }) }
+}
+
+/// How long a motion of `seconds` takes under this look: 0 when still.
+@budget(max_heap_allocs: 0)
+pub fn motion_time(look: Look, seconds: f32) -> f32 { if look.still { 0.0 } else { seconds } }
+
+/// A spring of `seconds`, for a tween.
+@budget(max_heap_allocs: 0)
+pub fn tween(seconds: f32) -> ui.motion.Spring { ui.motion.Spring { duration: seconds, bounce: 0.0 } }
+
+/// The spring a motion settles with: 0.25 seconds with a little bounce.
+@budget(max_heap_allocs: 0)
+pub fn settling() -> ui.motion.Spring { ui.motion.Spring { duration: 0.25, bounce: 0.2 } }
+
+/// Which grid is moving: the app grid, or search results.
+pub enum GridWay {
+    Apps,
+    Search,
+}
+
+/// How long a grid of this kind takes to move.
+@budget(max_heap_allocs: 0)
+pub fn grid_time(way: GridWay, look: Look) -> f32 {
+    motion_time(look, if way is .Search { SEARCH_FADE } else { GRID_SLIDE })
+}
+
+/// Fades the last node in and out.
+pub fn fading<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, fade_exit: true, transition: motion_spring(look, FADE), ..prev })
+}
+
+/// The same, over `seconds`.
+pub fn fading_for<Msg>(mut v: ui.slab.View<Msg>, seconds: f32, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, fade_exit: true, transition: motion_spring(look, seconds), ..prev })
+}
+
+/// Fades the last node out when it leaves.
+pub fn fading_out<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_exit: true, transition: motion_spring(look, FADE), ..prev })
+}
+
+/// Drops the last node in from above. The Rust side slides it down 12 points; the engine
+/// has no offset, so this fades it in over the same time instead.
+pub fn dropping<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, DROP), ..prev })
+}
+
+/// Unfolds the last node (a menu opening downwards).
+pub fn unfolding<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, UNFOLD), ..prev })
+}
+
+/// The curtain of the lock screen rising. The Rust side slides it up off the screen; the
+/// engine has no offset, so this fades it out over the same time instead.
+pub fn curtain<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_exit: true, transition: motion_spring(look, CURTAIN), ..prev })
+}
+
+/// Shakes the last node side to side, for a wrong password.
+/// GAP: the engine has no keyframe sequence, so there is no shake to apply. This is a
+/// documented no-op; the host must shake the node itself if it wants the effect.
+pub fn wiggling<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let _ = v
+    let _ = look
+}
+
+/// Moves the last node with the grid.
+pub fn grid_moving<Msg>(mut v: ui.slab.View<Msg>, way: GridWay, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { transition: motion_spring(look, grid_time(way, look)), ..prev })
+}
+
+/// The grid while it is pulled down.
+pub fn grid_pulled<Msg>(mut v: ui.slab.View<Msg>, way: GridWay, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, grid_time(way, look)), ..prev })
+}
+
+/// Fades search results in and out.
+pub fn results_fading<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, fade_exit: true, transition: motion_spring(look, SEARCH_FADE), ..prev })
+}
+
+/// Grows a window preview in. The Rust side scales it up; the engine has no scale,
+/// so this fades it in over the same time instead.
+pub fn preview_growing<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, PREVIEW), ..prev })
+}
+
+/// The dark overlay behind a window preview.
+pub fn preview_overlay<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style {
+        overlay: true
+        fill_color: .Some(ui.Color.from_rgb(0x000000, 0.5))
+        transition: motion_spring(look, PREVIEW)
+        ..prev
+    })
+}
+
+/// Fades a label in and out.
+pub fn label_fading<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, fade_exit: true, transition: motion_spring(look, LABEL_LEAVES), ..prev })
+}
+
+/// Moves the last node with the dash while an icon is dragged along it.
+/// GAP: the engine has no drag position, so the node only gets the motion curve;
+/// the host owns the position.
+pub fn dash_place<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { transition: motion_spring(look, DASH_ITEM_MOVES), ..prev })
+}
+
+/// The same, for the icon inside it.
+pub fn dash_place_icon<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    dash_place(mut v, look)
+}
+
+/// Dims the dash while an icon is dragged out of it.
+pub fn dash_dimmed<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { opacity: 0.5, transition: motion_spring(look, DASH_ITEM_MOVES), ..prev })
+}
+
+/// An app launching. The Rust side scales it up three times; the engine has no scale,
+/// so this fades it in over the same time instead.
+pub fn launching<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, LAUNCH), ..prev })
+}
+
+/// A folder opening. The Rust side zooms it from its tile; the engine has no scale,
+/// so this fades it in over the same time instead.
+pub fn folder_zoom<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, FOLDER), ..prev })
+}
+
+/// The shade behind an open folder.
+pub fn folder_shade<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { opacity: 0.6, transition: motion_spring(look, FOLDER), ..prev })
+}
+
+/// The icon of a folder opening.
+pub fn folder_icon<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { transition: motion_spring(look, FOLDER), ..prev })
+}
+
+/// Fades the arrows of a folder in and out.
+pub fn arrow_fading<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, fade_exit: true, transition: motion_spring(look, LABEL_LEAVES), ..prev })
+}
+
+/// How high a submenu with this many rows is.
+@budget(max_heap_allocs: 0)
+pub fn submenu_height(rows: u64) -> f32 { rows.to_f32() * 37.0 }
+
+/// A submenu opening.
+pub fn submenu_place<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, SUBMENU), ..prev })
+}
+
+/// A folded row moving.
+pub fn fold_place<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { transition: motion_spring(look, FOLD), ..prev })
+}
+
+/// How high a folded row of this many lines is.
+@budget(max_heap_allocs: 0)
+pub fn fold_height(rows: u64) -> f32 { rows.to_f32() * 19.0 }
+
+/// Text that grows as a row expands.
+pub fn expanding_text<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, EXPAND), ..prev })
+}
+
+/// Rows that grow as a section expands.
+pub fn expanding_rows<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    expanding_text(mut v, look)
+}
+
+/// The arrow of a section that expands.
+pub fn expanding_arrow<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { transition: motion_spring(look, EXPAND), ..prev })
+}
+
+/// A message arriving.
+pub fn message_coming<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, MESSAGE_IN), ..prev })
+}
+
+/// A message group opening.
+pub fn group_place<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { transition: motion_spring(look, GROUP_OPEN), ..prev })
+}
+
+/// The last node appearing.
+pub fn appearing<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, FADE), ..prev })
+}
+
+/// The last node rising from below. The Rust side slides it up 12 points; the engine
+/// has no offset, so this fades it in over the same time instead.
+pub fn rising<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, FADE), ..prev })
+}
+
+/// The last node starting up with the shell.
+pub fn starting<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { fade_enter: true, transition: motion_spring(look, STARTUP), ..prev })
+}
+
+// ---------------------------------------------------------------------------
+// Scroll bar (Rune's own, GTK's sizes and colours). The engine draws no scroll
+// bar: these are the metrics and colours for the host to draw the thumb with,
+// plus `v.scroll` wrappers. `scrolling_beside` draws the thumb itself, from the
+// caller's viewport/content/offset.
+// ---------------------------------------------------------------------------
+
+/// How wide the scroll bar's lane is.
+@budget(max_heap_allocs: 0)
+pub fn scroll_bar_width() -> f32 { SCROLL_BAR }
+
+/// How wide the thumb is.
+@budget(max_heap_allocs: 0)
+pub fn scroll_thumb_width() -> f32 { 8.0 }
+
+/// How short the thumb never gets.
+@budget(max_heap_allocs: 0)
+pub fn scroll_thumb_min() -> f32 { 40.0 }
+
+/// How long the thumb is for a `viewport` showing part of `content`.
+@budget(max_heap_allocs: 0)
+pub fn scroll_thumb_len(viewport: f32, content: f32) -> f32 {
+    if content <= viewport { viewport } else { std.num.max(40.0, viewport * viewport / content) }
+}
+
+/// Where the thumb starts for a scroll `offset` into `content`.
+@budget(max_heap_allocs: 0)
+pub fn scroll_thumb_at(viewport: f32, content: f32, offset: f32) -> f32 {
+    let travel = viewport - scroll_thumb_len(viewport, content)
+    let span = std.num.max(content - viewport, 0.0)
+    if span > 0.0 { std.num.max(offset, 0.0) / span * travel } else { 0.0 }
+}
+
+/// The thumb's colour: `state` 0 at rest, 1 under the pointer, 2 pressed.
+@budget(max_heap_allocs: 0)
+pub fn scroll_thumb_color(look: Look, state: u64) -> ui.Color {
+    let alpha = if look.high_contrast {
+        if state >= 2 { 0.8 } else if state == 1 { 0.6 } else { 0.4 }
+    } else {
+        if state >= 2 { 0.6 } else if state == 1 { 0.4 } else { 0.2 }
+    };
+    tint(alpha)
+}
+
+/// A scrollable column. Returns the scroll group; the caller adds content and ends it.
+pub fn scrolling<Msg>(mut v: ui.slab.View<Msg>, width: ui.slab.Len, height: ui.slab.Len) -> ui.slab.Group {
+    v.scroll("scrolling", width, height, 0.0)
+}
+
+/// A scrollable column with its bar beside it. Returns the row and the scroll group;
+/// the caller adds content to the scroll group, ends it, then ends the row. The bar's
+/// track (with its thumb) is finished inside. `thumb_len`/`thumb_at` come from
+/// [`scroll_thumb_len`]/[`scroll_thumb_at`].
+pub fn scrolling_beside<Msg>(mut v: ui.slab.View<Msg>, width: ui.slab.Len, height: ui.slab.Len, thumb_len: f32, thumb_at: f32, look: Look) -> (ui.slab.Group, ui.slab.Group) {
+    let row = v.row("scrolling-beside", width, height, 0.0)
+    let scroll = v.scroll("scrolling", .Fill, .Fill, 0.0)
+    let track = v.col("track", .Fixed { pt: SCROLL_BAR }, .Fill, 0.0)
+    v.spacer("before", .Fill, .Fixed { pt: thumb_at })
+    let thumb_at_row = v.aligned("thumb-at", .Fill, .Fixed { pt: thumb_len }, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    let thumb = v.col("thumb", .Fixed { pt: 8.0 }, .Fill, 0.0)
+    v.style(ui.slab.Style { radius: 4.0, fill_color: .Some(scroll_thumb_color(look, 0)) })
+    v.decorative()
+    v.end(move thumb)
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move thumb_at_row)
+    v.end(move track)
+    (row, scroll)
+}
+
+/// The dash's scroller. The dash scrolls sideways; the engine scrolls down, so the
+/// host owns the sideways offset and this is only the scroll group for its content.
+pub fn scrolling_dash<Msg>(mut v: ui.slab.View<Msg>, width: ui.slab.Len, height: ui.slab.Len) -> ui.slab.Group {
+    v.scroll("scrolling-dash", width, height, 0.0)
+}
+
+// ---------------------------------------------------------------------------
+// Lock screen.
+// ---------------------------------------------------------------------------
+
+/// The curtain over the lock screen, `progress` of the way up (0 shut, 1 open):
+/// a full-size black sheet that fades as it rises. The Rust side slides it; the
+/// engine has no offset, so this fades it instead.
+pub fn curtain_at<Msg>(mut v: ui.slab.View<Msg>, progress: f32, look: Look) {
+    let sheet = v.col("curtain", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style {
+        fill_color: .Some(ui.Color.from_rgb(0x000000, 1.0))
+        opacity: std.num.max(1.0 - progress, 0.0)
+        transition: motion_spring(look, CURTAIN)
+    })
+    v.decorative()
+    v.end(move sheet)
+}
+
+/// Settles the curtain after it moves: applies the curtain's motion to the last node.
+pub fn curtain_settles<Msg>(mut v: ui.slab.View<Msg>, look: Look) {
+    let prev = last_style(v)
+    v.style(ui.slab.Style { transition: motion_spring(look, CURTAIN), ..prev })
+}
+
+/// A round button of the lock screen, 48 wide.
+pub fn lock_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: str, look: Look, move msg: Msg) {
+    let outer = v.stack(key, .Fixed { pt: LOCK_BUTTON }, .Fixed { pt: LOCK_BUTTON })
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(tint(pick_f(look, 0.2, 0.4)))
+        border_w: if look.high_contrast { 1.0 } else { 0.0 }
+        border_color: .Some(tint(0.4))
+    })
+    v.button_box("action", "", .Fill, .Fill, body_font(look), move msg)
+    v.style(ui.slab.Style {
+        corners: .Circle
+        fill_color: .Some(ui.Color.clear())
+        ink_color: .Some(ui.Color.clear())
+    })
+    v.describe(0u8, label)
+    let overlay = v.aligned("content", .Fill, .Fill, 0.0, .Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    shell_icon(mut v, "icon", icon, 24.0, shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// The text under a [`lock_button`].
+pub fn lock_button_text<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    let row = v.aligned("lock-button-text-at", .Fill, .Hug, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_text(mut v, "text", text, small_font(look, 400.0), shell_white())
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move row)
+}
+
+/// A button of the lock screen's top bar.
+pub fn lock_panel_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, text: str, icon: str, open: bool, look: Look, glass: Glass, move msg: Msg) {
+    panel_button(mut v, key, label, 6.0, open, look, glass, text, icon, move msg)
+}
+
+/// The menu of the lock screen. Returns the outer and card groups, as [`menu`].
+pub fn lock_menu<Msg>(mut v: ui.slab.View<Msg>, look: Look, glass: Glass) -> (ui.slab.Group, ui.slab.Group) {
+    menu(mut v, 16.0, 12.0, look, glass)
+}
+
+/// The title of a [`lock_menu`].
+pub fn lock_menu_title<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    shell_label(mut v, "lock-menu-title", text, large_font(look, 700.0), shell_white())
+}
+
+/// A row of a [`lock_menu`].
+pub fn lock_menu_row<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    let (outer, content) = quick_row(mut v, key, label, look, move msg)
+    quick_label(mut v, label, look)
+    v.end(move content)
+    v.end(move outer)
+}
+
+/// One choice of a [`lock_menu`]: a label and what it is set to.
+pub fn lock_choice<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, value: str, look: Look, move msg: Msg) {
+    modal_choice(mut v, key, label, value, look, move msg)
+}
+
+/// A button of a [`lock_menu`].
+pub fn lock_action<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    message_button(mut v, key, label, look, move msg)
+}
+
+/// How wide the lock screen's notices are.
+@budget(max_heap_allocs: 0)
+pub fn lock_notices_width() -> f32 { 433.0 }
+
+/// How high a lock notice with this many lines of body is (title row plus body plus padding).
+@budget(max_heap_allocs: 0)
+pub fn lock_notice_height(lines: u64) -> f32 { 34.0 + lines.to_f32() * 19.0 + 12.0 }
+
+/// A notice on the lock screen: an icon, a title and a body, in a card.
+pub fn lock_notice<Msg>(mut v: ui.slab.View<Msg>, title: str, body: str, icon: str, look: Look) -> ui.slab.Group {
+    let card = v.col("lock-notice", .Fixed { pt: lock_notices_width() }, .Hug, 6.0)
+    v.style(ui.slab.Style {
+        radius: 16.0
+        fill_color: .Some(menu_colors(look).0)
+        pad: ui.slab.Insets.all(12.0)
+    })
+    outlined(mut v, look)
+    let head = v.row("head", .Fill, .Hug, 6.0)
+    if icon.len() > 0 {
+        message_icon(mut v, icon, 16.0)
+    }
+    shell_label(mut v, "title", title, bold_font(look), shell_white())
+    v.end(move head)
+    if body.len() > 0 {
+        message_text(mut v, body, look)
+    }
+    card
+}
+
+/// How high the lock screen's media player is.
+@budget(max_heap_allocs: 0)
+pub fn lock_player_height() -> f32 { 68.0 }
+
+/// The media player on the lock screen: a cover, title and artist, and three buttons.
+/// `playing` decides whether the middle button pauses or plays.
+pub fn lock_player<Msg>(mut v: ui.slab.View<Msg>, title: str, artist: str, cover: str, playing: bool, look: Look, move prev: Msg, move play: Msg, move next: Msg) {
+    let row = v.row("lock-player", .Fill, .Fixed { pt: lock_player_height() }, 12.0)
+    v.style(ui.slab.Style {
+        radius: 16.0
+        fill_color: .Some(menu_colors(look).0)
+        pad: ui.slab.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 }
+    })
+    outlined(mut v, look)
+    if cover.len() > 0 {
+        message_cover(mut v, cover)
+    }
+    let words = v.col("words", .Fill, .Hug, 0.0)
+    shell_label(mut v, "title", title, bold_font(look), shell_white())
+    shell_text(mut v, "artist", artist, small_font(look, 400.0), secondary(look))
+    v.end(move words)
+    let buttons = v.row("buttons", .Hug, .Hug, 4.0)
+    round_button(mut v, "prev", "Previous track", "media-skip-backward-symbolic", look, move prev)
+    round_button(mut v, "play", if playing { "Pause" } else { "Play" }, if playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" }, look, move play)
+    round_button(mut v, "next", "Next track", "media-skip-forward-symbolic", look, move next)
+    v.end(move buttons)
+    v.end(move row)
+}
+
+/// A warning on the lock screen, in amber.
+pub fn lock_warning<Msg>(mut v: ui.slab.View<Msg>, text: str, look: Look) {
+    let row = v.aligned("lock-warning-at", .Fill, .Hug, 0.0, .Center)
+    v.spacer("lead", .Fill, .Fill)
+    shell_text(mut v, "text", text, small_font(look, 700.0), ui.Color.from_rgb(0xcd9309, 1.0))
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move row)
+}

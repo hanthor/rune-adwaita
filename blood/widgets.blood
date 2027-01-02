@@ -1,0 +1,1261 @@
+
+/// Adwaita widgets (widgets; see `crates/rune-adwaita/src/widgets.rs` and
+/// `src/controls.rs` for the switch, check button and slider).
+///
+/// Every component is a plain `pub fn` over `mut v: ui.slab.View<Msg>`;
+/// state is caller-owned and events are `move msg: Msg` (or a `fn` that
+/// makes one, where the Rust widget takes a closure). Styling is a single
+/// `ui.slab.Style` on the last node of each control. The palette is passed
+/// last, as `p: blood_adwaita.AdwaitaPalette`.
+///
+/// Common patterns, because the engine has no hover/press fill slots and no
+/// text spans:
+/// - A control's hit target is a real `button_box` whose label is the
+///   accessibility name and whose ink is transparent; the visible content
+///   is a decorative overlay, so the hit target never constrains layout.
+/// - Disabled controls dim to 0.5 and describe `DISABLED`, so the engine
+///   refuses dispatch; a disabled control's message is never sent.
+/// - Bold, link and caption segments are laid out in a row; rows do not
+///   wrap, so a segmented label or paragraph does not wrap (noted per
+///   component).
+/// - `hbox` and `vbox` are NOT reimplemented: `v.row` and `v.col` are
+///   already the engine equivalents. `wrap_box` below is a plain row: the
+///   engine has no wrapping layout, so it may overflow.
+
+/// A container. `child` renders the content inside; a function pointer
+/// cannot capture, so content that needs locals must be rendered by a
+/// named function. `margin` is (x, y) in points; `centered` centres the
+/// content in the available space; `expand` fills the available width;
+/// `card` paints the Adwaita card background.
+namespace blood_adwaita.widgets
+
+pub fn container<Msg>(mut v: ui.slab.View<Msg>, key: str, margin_x: f32, margin_y: f32, centered: bool, expand: bool, card: bool, child: fn(mut ui.slab.View<Msg>), p: blood_adwaita.AdwaitaPalette) {
+    let outer = v.stack(key, if expand { .Fill } else { .Hug }, .Hug)
+    v.style(ui.slab.Style {
+        pad: ui.slab.Insets.xy(margin_x, margin_y),
+        radius: blood_adwaita.CARD_RADIUS,
+        fill_color: if card { .Some(p.card_bg()) } else { .None },
+    })
+    if centered {
+        let center = v.aligned("center", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+        v.spacer("lead", .Fill, .Fill)
+        let inner = v.col("content", .Hug, .Hug, 0.0)
+        child(mut v)
+        v.end(move inner)
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move center)
+    } else {
+        child(mut v)
+    }
+    v.end(move outer)
+}
+
+/// A clamp: the content is at most `max_width` points wide (plus the 12 px
+/// side padding the Rust clamp adds) and centred in the window. The width
+/// is taken from the window (`v.width()`); the Rust clamp measures its
+/// pane, which Blood cannot see, so a clamp inside a narrower pane centres
+/// in the window instead (noted gap).
+pub fn clamp<Msg>(mut v: ui.slab.View<Msg>, key: str, max_width: f32, child: fn(mut ui.slab.View<Msg>)) {
+    let pane = v.width()
+    let width = if max_width > 0.0 { std.num.min(pane, max_width + 24.0) } else { blood_adwaita.clamped(pane) }
+    let outer = v.stack(key, .Fill, .Hug)
+    let row = v.row("row", .Fill, .Hug, 0.0)
+    v.spacer("lead", .Fill, .Hug)
+    let col = v.col("content", .Fixed { pt: width }, .Hug, 0.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets.xy(12.0, 0.0) })
+    child(mut v)
+    v.end(move col)
+    v.spacer("trail", .Fill, .Hug)
+    v.end(move row)
+    v.end(move outer)
+}
+
+/// A label. `style` is a `blood_adwaita.LabelKind` from style.blood; `dimmed` tints the
+/// text, `centered` centres it in the available width, `selectable` is
+/// accepted but is a no-op (the engine has no selectable-text primitive;
+/// a read-only field would change the look), and `bold_words` bolds the
+/// first occurrence of those words (weight 700). A label with bold words
+/// is laid out as a row of segments and does not wrap.
+pub fn label<Msg>(mut v: ui.slab.View<Msg>, key: str, text: str, style: blood_adwaita.LabelKind, dimmed: bool, centered: bool, bold_words: str, selectable: bool, p: blood_adwaita.AdwaitaPalette) {
+    let _ = selectable
+    let font = p.label(style).font()
+    let ink = if dimmed { p.dimmed() } else { p.fg() }
+    if !bold_words.is_empty() && text.contains(bold_words) {
+        let parts = text.split(bold_words)
+        let row = v.row(key, .Hug, .Hug, 0.0)
+        v.text_in("before", parts[0], font)
+        v.style(ui.slab.Style { ink_color: .Some(ink) })
+        v.text_in("bold", bold_words, ui.slab.Font.sized(font.size_pt, ui.FACE_BOLD))
+        v.style(ui.slab.Style { ink_color: .Some(ink) })
+        let rest = std.text.join(parts.slice(1, parts.len), bold_words)
+        if !rest.is_empty() {
+            v.text_in("after", rest, font)
+            v.style(ui.slab.Style { ink_color: .Some(ink) })
+        }
+        v.end(move row)
+        return
+    }
+    if centered {
+        v.text_box(key, text, .Fill, .Hug, ui.slab.Font.aligned(font.size_pt, font.face, ui.TextAlign.Center))
+        v.style(ui.slab.Style { ink_color: .Some(ink) })
+        return
+    }
+    v.text_in(key, text, font)
+    v.style(ui.slab.Style { ink_color: .Some(ink) })
+}
+
+/// A symbolic icon. `size` is the icon size in points (16 by default in
+/// the Rust widget); `dimmed` tints it with the dimmed foreground.
+pub fn image<Msg>(mut v: ui.slab.View<Msg>, key: str, name: str, size: f32, dimmed: bool, p: blood_adwaita.AdwaitaPalette) {
+    v.icon(key, name, ui.slab.Size { w: size, h: size }, ui.slab.IconSpec { pt_size: size, tint: ui.slab.IconTint.Color { color: if dimmed { p.dimmed() } else { p.fg() } } })
+}
+
+/// The 14 avatar gradient colours from `crates/rune-adwaita/src/widgets.rs`,
+/// as three parallel arrays (Blood has no tuple type to pack them in).
+/// Each entry is (foreground, gradient top, gradient bottom).
+pub const AVATAR_FG: [u32; 14] = [0xcfe1f5, 0xcaeaf2, 0xcef8d8, 0xe6f9d7, 0xf9f4e1, 0xffead1, 0xffe5c5, 0xf8d2ce, 0xfac7de, 0xe7c2e8, 0xd5d2f5, 0xf2eade, 0xe5d6ca, 0xd8d7d3]
+pub const AVATAR_TOP: [u32; 14] = [0x83b6ec, 0x7ad9f1, 0x8de6b1, 0xb5e98a, 0xf8e359, 0xffcb62, 0xffa95a, 0xf78773, 0xe973ab, 0xcb78d4, 0x9e91e8, 0xe3cf9c, 0xbe916d, 0xc0bfbc]
+pub const AVATAR_BOTTOM: [u32; 14] = [0x337fdc, 0x0f9ac8, 0x29ae74, 0x6ab85b, 0xd29d09, 0xd68400, 0xed5b00, 0xe62d42, 0xe33b6a, 0x9945b5, 0x7a59ca, 0xb08952, 0x785336, 0x6e6d71]
+
+/// `g_str_hash` from GLib, ported to u64 arithmetic: bytes below 128 add
+/// their value, bytes at or above 128 add `b + 4294967040` (that is,
+/// `b - 256` as an unsigned 32-bit value, then widened). The hash is
+/// masked to 32 bits after every step, exactly like GLib's `guint32`,
+/// so `avatar_hash(name) % 14` picks the same gradient as the Rust widget.
+@budget(max_heap_allocs: 0)
+pub fn avatar_hash(name: str) -> u64 {
+    let h = 5381u64
+    for i in 0..name.len {
+        let b = name.byte(i).to_u64()
+        let add = if b >= 128u64 { b + 4294967040u64 } else { b }
+        h = (h * 33u64 + add) % 4294967296u64
+    }
+    h
+}
+
+/// The avatar initials: the first character of the first word and the first
+/// character of the last word, uppercased. A single word gives one initial;
+/// a blank name gives none. Uppercasing is ASCII-only (the engine has no
+/// Unicode case mapping); the Rust widget uppercases the whole word.
+@budget(max_heap_allocs: 0)
+pub fn avatar_initials(name: str) -> str {
+    let words = name.split(" ")
+    let first = ""
+    let last = ""
+    let found = 0u64
+    for i in 0..words.len {
+        if !words[i].is_empty() {
+            if found == 0u64 { first = words[i] }
+            last = words[i]
+            found = found + 1
+        }
+    }
+    if found == 0u64 { return "" }
+    // First character of a word, uppercased (ASCII only; the engine has no
+    // Unicode case mapping).
+    let d0 = std.text.decode_char(first, 0u64)
+    let c0 = d0.c
+    let head0 = if c0 >= 97u32 && c0 <= 122u32 { std.text.from_scalar(c0 - 32u32) } else { std.text.from_scalar(c0) }
+    if found == 1u64 { return head0 }
+    let d1 = std.text.decode_char(last, 0u64)
+    let c1 = d1.c
+    let head1 = if c1 >= 97u32 && c1 <= 122u32 { std.text.from_scalar(c1 - 32u32) } else { std.text.from_scalar(c1) }
+    "$head0$head1"
+}
+
+/// The font size for avatar initials, porting the Rust formula: the text is
+/// scaled to fit the circle's inscribed square, reduced by 40% of the size
+/// above 5 points.
+@budget(max_heap_allocs: 0)
+pub fn avatar_font(size: f32, count: u64, p: blood_adwaita.AdwaitaPalette) -> ui.slab.Font {
+    let heading = p.heading()
+    let room = size / 1.4142135 - std.num.max(size * 0.4 - 5.0, 0.0)
+    let width = count.to_f32() * heading.size_px * 0.67
+    let scale = std.num.min(heading.line_px * room / width, room) / heading.size_px
+    ui.slab.Font.sized(heading.size_px * scale, ui.FACE_BOLD)
+}
+
+/// An avatar: a circle of `size` points. With a photo (`ui.ImageId`, which
+/// the host must have uploaded; Blood has no file loading, so the Rust
+/// widget's image-file path cannot be used) the photo is cover-cropped into
+/// the circle. Otherwise the initials sit on the vertical gradient picked
+/// by `avatar_hash(name) % 14`; a blank name shows the default avatar
+/// icon at half size.
+pub fn avatar<Msg>(mut v: ui.slab.View<Msg>, key: str, name: str, size: f32, photo: Option<ui.ImageId>, p: blood_adwaita.AdwaitaPalette) {
+    let at = avatar_hash(name) % 14u64
+    let outer = v.stack(key, .Fixed { pt: size }, .Fixed { pt: size })
+    if photo is Option.Some { value: id } {
+        v.style(ui.slab.Style { corners: ui.CornerShape.Circle, clip_children: true })
+        v.image("photo", ui.slab.Size { w: size, h: size }, id)
+        v.end(move outer)
+        return
+    }
+    let top = ui.Color.from_rgb(AVATAR_TOP[at], 1.0)
+    let bottom = ui.Color.from_rgb(AVATAR_BOTTOM[at], 1.0)
+    v.style(ui.slab.Style {
+        corners: ui.CornerShape.Circle,
+        clip_children: true,
+        gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true, rim_alpha: 0.0 }),
+    })
+    let initials = avatar_initials(name)
+    if initials.is_empty() {
+        let center = v.aligned("icon", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+        v.spacer("lead", .Fill, .Fill)
+        v.icon("default", "avatar-default-symbolic", ui.slab.Size { w: size / 2.0, h: size / 2.0 }, ui.slab.IconSpec { pt_size: size / 2.0, tint: ui.slab.IconTint.Color { color: ui.Color.from_rgb(AVATAR_FG[at], 1.0) } })
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move center)
+    } else {
+        let center = v.aligned("initials", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+        v.spacer("lead", .Fill, .Fill)
+        v.text_in("text", initials, avatar_font(size, initials.len, p))
+        v.style(ui.slab.Style { ink_color: .Some(ui.Color.from_rgb(AVATAR_FG[at], 1.0)) })
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move center)
+    }
+    v.end(move outer)
+}
+
+/// The paint state for a spinner: the colours and whether it turns. The
+/// arc is a quarter circle with round caps, rotating at 1.2 seconds per
+/// revolution when `spinning` (the Rust widget's speed).
+@derive(Copy)
+pub struct SpinnerPaint {
+    pub size: f32
+    pub trough: ui.Color
+    pub arc: ui.Color
+    pub spinning: bool = true
+}
+
+/// The spinner painter: a full trough ring at one eighth of the size, then
+/// the quarter arc. The rotation is a `Drift.Spin`, so the engine keeps
+/// ticking while it is live; no time math is needed here.
+@budget(max_heap_allocs: 0)
+pub fn spinner_paint(state: SpinnerPaint, mut c: ui.canvas.Ctx) -> ui.canvas.Ctx {
+    let size = state.size
+    let r = size / 2.0
+    let w = size / 8.0
+    let center = ui.canvas.Pt.new(r, r)
+    let ring = ui.canvas.StrokeStyle { width: w, ink: state.trough }
+    c.arc(center, r - w / 2.0, 0.0, 6.2831855, ring)
+    let drift = if state.spinning { ui.canvas.Drift.Spin { rad_per_s: 5.2359878 } } else { ui.canvas.Drift.Still }
+    let arc = ui.canvas.StrokeStyle { width: w, ink: state.arc, caps: ui.CAP_ROUND, drift: drift }
+    c.arc(center, r - w / 2.0, -1.5707963, 0.0, arc)
+    c
+}
+
+/// A spinner. The Rust widget clamps the size to at least 64 points; this
+/// does the same. There is no accessibility label for a canvas node in the
+/// engine, so the Rust widget's "Loading" progressbar role has no
+/// equivalent here (noted gap).
+pub fn spinner<Msg>(mut v: ui.slab.View<Msg>, key: str, size: f32, spinning: bool, p: blood_adwaita.AdwaitaPalette) {
+    let size = std.num.max(size, 64.0)
+    let state = SpinnerPaint { size: size, trough: p.trough(), arc: p.dimmed(), spinning: spinning }
+    v.canvas(key, ui.slab.Size { w: size, h: size }, state, spinner_paint)
+}
+
+/// A progress bar: an 8 point bar with a 4 point radius, the trough in the
+/// trough colour and the filled part in the accent colour, in exact
+/// proportion to `fraction` (clamped to 0..1; non-finite values read as 0).
+/// `label` is the accessibility value on the bar (the Rust widget keeps it
+/// as an accessibility label only). The engine has no progressbar role, so
+/// the bar announces as a group with this value.
+pub fn progress_bar<Msg>(mut v: ui.slab.View<Msg>, key: str, fraction: f32, label: str, p: blood_adwaita.AdwaitaPalette) {
+    let f = if std.f32.is_finite(fraction) { std.num.clamp(fraction, 0.0, 1.0) } else { 0.0 }
+    let bar = v.stack(key, .Fill, .Fixed { pt: 8.0 })
+    v.style(ui.slab.Style { radius: 4.0, fill_color: .Some(p.trough()) })
+    v.describe(0u8, label)
+    let g = v.grid("fill", .Fill, .Fill, 0.0)
+    v.track(g, ui.slab.Track.Fr { n: f })
+    v.track(g, ui.slab.Track.Fr { n: 1.0 - f })
+    let done = v.col("done", .Fill, .Fill, 0.0)
+    v.style(ui.slab.Style { radius: 4.0, fill_color: .Some(p.accent_bg()) })
+    v.end(move done)
+    let left = v.col("left", .Fill, .Fill, 0.0)
+    v.end(move left)
+    v.end(move g)
+    v.end(move bar)
+}
+
+/// A separator: a 1 point line in the separator colour, horizontal (full
+/// width, 1 point tall) or vertical (1 point wide, full height).
+pub fn separator<Msg>(mut v: ui.slab.View<Msg>, key: str, vertical: bool, p: blood_adwaita.AdwaitaPalette) {
+    if vertical {
+        let s = v.stack(key, .Fixed { pt: 1.0 }, .Fill)
+        v.style(ui.slab.Style { fill_color: .Some(p.separator()) })
+        v.end(move s)
+    } else {
+        let s = v.stack(key, .Fill, .Fixed { pt: 1.0 })
+        v.style(ui.slab.Style { fill_color: .Some(p.separator()) })
+        v.end(move s)
+    }
+}
+
+/// A standalone switch, wrapping `ui_kit.toggle` with the Adwaita palette
+/// (per the brief, the switch itself is not reimplemented). The kit's
+/// geometry is 44x20 on a 42 point row; the Rust widget is 46x26, a small
+/// difference worth knowing when matching the Rust layout. The kit has no
+/// disabled state, so the disabled path repaints the same track and thumb
+/// (same kit geometry and colours) over a disabled action box; the box
+/// carries the switch role and the DISABLED flag, so the message can never
+/// dispatch.
+pub fn switch<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, checked: bool, enabled: bool, move msg: Msg, p: blood_adwaita.AdwaitaPalette) {
+    let palette = ui_kit.SwitchPalette {
+        on: p.accent_bg(),
+        off: p.trough(),
+        thumb: if checked { blood_adwaita.white() } else { blood_adwaita.blend(p.view_bg(), blood_adwaita.white(), 0.8) },
+    }
+    if enabled {
+        ui_kit.toggle(mut v, key, label, checked, move msg, palette)
+        return
+    }
+    let size = ui_kit.REGULAR_SWITCH
+    let outer = v.stack(key, .Fill, .Fixed { pt: 42.0 })
+    v.button_box("action", label, .Fill, .Fill, ui.slab.Font.body(), move msg)
+    v.style(ui.slab.Style {
+        pad: ui.slab.Insets.xy(16.0, 12.0),
+        fill_color: .Some(ui.Color.clear()),
+        ink_color: .Some(ui.Color.clear()),
+        opacity: 0.5,
+    })
+    v.describe_switch(checked)
+    v.describe(ui.slab.DISABLED, "")
+    let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+    v.decorative()
+    let track = v.stack("track", .Fixed { pt: size.w }, .Fixed { pt: size.h })
+    v.style(ui.slab.Style {
+        radius: 10.0,
+        fill_color: .Some(if checked { palette.on } else { palette.off }),
+        shadow_blur: 2.0,
+        shadow_dy: 1.0,
+        shadow_alpha: 0.2,
+    })
+    let rail = v.aligned("rail", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+    v.spacer("pad", .Fixed { pt: 2.0 }, .Fill)
+    let thumb_rect = size.thumb(size, size.thumb_pos(checked, 0.0), false)
+    let thumb = v.stack("thumb", .Fixed { pt: thumb_rect.w }, .Fixed { pt: thumb_rect.h })
+    v.style(ui.slab.Style {
+        corners: ui.CornerShape.Capsule,
+        fill_color: .Some(palette.thumb),
+        shadow_blur: 2.0,
+        shadow_dy: 1.0,
+        shadow_alpha: 0.2,
+    })
+    v.end(move thumb)
+    v.end(move rail)
+    v.end(move track)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// A check button or radio button: a 20 point mark plus a label, in a row
+/// with an 8 point gap and 3 point padding. The mark is a 6 point radius
+/// box (checked: accent fill with a 14 point check icon) or a circle
+/// (checked: accent fill with an 8 point dot); unchecked, a 2 point trough
+/// border. The hit target reports CHECKED in its accessibility flags.
+/// A radio that is already active still dispatches; the caller must ignore
+/// the re-press (the Rust widget swallows it), as there is no message that
+/// means "do nothing".
+pub fn check_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, active: bool, radio: bool, enabled: bool, move msg: Msg, p: blood_adwaita.AdwaitaPalette) {
+    let outer = v.stack(key, .Hug, .Hug)
+    v.button_box("hit", label, .Fill, .Fill, p.body().font(), move msg)
+    v.style(ui.slab.Style {
+        fill_color: .Some(ui.Color.clear()),
+        ink_color: .Some(ui.Color.clear()),
+        opacity: if enabled { 1.0 } else { 0.5 },
+    })
+    if active { v.describe(ui.slab.CHECKED, "") }
+    if !enabled { v.describe(ui.slab.DISABLED, "") }
+    let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets.xy(3.0, 3.0) })
+    v.decorative()
+    let row = v.row("row", .Hug, .Hug, 8.0)
+    let mark = v.stack("mark", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 })
+    if radio {
+        if active {
+            v.style(ui.slab.Style { corners: ui.CornerShape.Circle, fill_color: .Some(p.accent_bg()) })
+            let center = v.aligned("center", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+            v.spacer("lead", .Fill, .Fill)
+            let pip = v.stack("pip", .Fixed { pt: 8.0 }, .Fixed { pt: 8.0 })
+            v.style(ui.slab.Style { corners: ui.CornerShape.Circle, fill_color: .Some(p.accent_fg()) })
+            v.end(move pip)
+            v.spacer("trail", .Fill, .Fill)
+            v.end(move center)
+        } else {
+            v.style(ui.slab.Style { corners: ui.CornerShape.Circle, border_w: 2.0, border_color: .Some(p.trough()) })
+        }
+    } else {
+        if active {
+            v.style(ui.slab.Style { radius: 6.0, fill_color: .Some(p.accent_bg()) })
+            let center = v.aligned("center", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+            v.spacer("lead", .Fill, .Fill)
+            v.icon("check", "object-select-symbolic", ui.slab.Size { w: 14.0, h: 14.0 }, ui.slab.IconSpec { pt_size: 14.0, tint: ui.slab.IconTint.Color { color: p.accent_fg() } })
+            v.spacer("trail", .Fill, .Fill)
+            v.end(move center)
+        } else {
+            v.style(ui.slab.Style { radius: 6.0, border_w: 2.0, border_color: .Some(p.trough()) })
+        }
+    }
+    v.end(move mark)
+    if !label.is_empty() {
+        v.text_in("label", label, p.body().font())
+        v.style(ui.slab.Style { ink_color: .Some(p.fg()) })
+    }
+    v.end(move row)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// One tick under a slider: the value it marks and the word under it, if
+/// any. No `Copy` derive: the label is text.
+pub struct SliderMark {
+    pub value: f32
+    pub label: str = ""
+}
+
+/// A slider's gradient fill, when the whole bar is a gradient instead of a
+/// filled trough. The bar is then 8 points thick (and the slider 32 tall)
+/// instead of 4 points (28 tall).
+@derive(Copy)
+pub struct SliderGradient {
+    pub from: ui.Color
+    pub to: ui.Color
+}
+
+/// How many click zones a slider gets. A zone per step when the step count
+/// fits (2..24 zones); otherwise 16 zones.
+@budget(max_heap_allocs: 0)
+pub fn slider_zones(low: f32, high: f32, step: f32) -> u64 {
+    if step > 0.0 {
+        let count = ((high - low) / step).round().to_u64() + 1u64
+        if count >= 2u64 && count <= 24u64 { return count }
+    }
+    16u64
+}
+
+/// Snap a value to the nearest step at or above `low`.
+@budget(max_heap_allocs: 0)
+pub fn slider_snap(value: f32, low: f32, step: f32) -> f32 {
+    if step <= 0.0 { return value }
+    low + ((value - low) / step).round() * step
+}
+
+/// The value a zone stands for: its centre, snapped to the step and
+/// clamped to the range. Apps use this with `slider_stepped` to wire
+/// arrow keys, since key bindings are admitted whenever a slider is
+/// displayed, not only when it has focus.
+@budget(max_heap_allocs: 0)
+pub fn slider_zone_value(low: f32, high: f32, step: f32, zones: u64, zone: u64) -> f32 {
+    let span = high - low
+    let at = low + (zone.to_f32() + 0.5) * span / zones.to_f32()
+    std.num.clamp(slider_snap(at, low, step), low, high)
+}
+
+/// Step a slider value by one step in `dir` (+1 or -1), clamped to the
+/// range. For app arrow-key wiring (see `slider_zone_value`).
+@budget(max_heap_allocs: 0)
+pub fn slider_stepped(value: f32, low: f32, high: f32, step: f32, dir: f32) -> f32 {
+    let at = slider_snap(value + dir * step, low, step)
+    std.num.clamp(at, low, high)
+}
+
+/// Which zone a mark value falls in (fractions are clamped; the last zone
+/// takes the top of the range).
+@budget(max_heap_allocs: 0)
+pub fn slider_mark_zone(value: f32, low: f32, high: f32, zones: u64) -> u64 {
+    let span = high - low
+    let f = if span > 0.0 { std.num.clamp((value - low) / span, 0.0, 1.0) } else { 0.0 }
+    std.num.min((f * zones.to_f32()).to_u64(), zones - 1u64)
+}
+
+/// A slider.
+///
+/// The engine delivers no pointer position with a press and no drag, so
+/// dragging the knob is impossible; instead the bar is split into zones
+/// (one per step when that fits, otherwise 16) and pressing a zone sets
+/// the value to that zone's centre, snapped to the step. The knob sits in
+/// the centre of the active zone, so it is exact when the value is
+/// step-aligned and off by at most half a zone otherwise. Marks land in
+/// their nearest zone; a marked knob is round, not the Rust diamond (the
+/// engine has no rotation). `filled` false leaves the trough plain;
+/// `gradient` paints the whole bar as a gradient. The value is f32 where
+/// the Rust widget is f64. Each zone is a separate tab stop, named
+/// "Set {label} to {value}"; there is no slider accessibility role in the
+/// engine.
+pub fn slider<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, value: f32, low: f32, high: f32, step: f32, marks: [SliderMark], filled: bool, gradient: Option<SliderGradient>, enabled: bool, change: fn(f32) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    let span = high - low
+    let frac = if span > 0.0 { std.num.clamp((value - low) / span, 0.0, 1.0) } else { 0.0 }
+    let zones = slider_zones(low, high, step)
+    let active = std.num.min((frac * zones.to_f32()).to_u64(), zones - 1u64)
+    let is_grad = gradient is Option.Some { value: _ }
+    let bar_h = if is_grad { 32.0 } else { 28.0 }
+    let bar_thick = if is_grad { 8.0 } else { 4.0 }
+    let has_words = false
+    for i in 0..marks.len {
+        if !marks[i].label.is_empty() { has_words = true }
+    }
+    let outer = v.col(key, .Fill, .Hug, 0.0)
+    if !enabled {
+        v.style(ui.slab.Style { opacity: 0.5 })
+    }
+    let bar = v.stack("bar", .Fill, .Fixed { pt: bar_h })
+    let trough = v.aligned("trough", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+    let trough_bar = v.col("troughbar", .Fill, .Fixed { pt: bar_thick }, 0.0)
+    if is_grad {
+        let g = if gradient is Option.Some { value: gg } { gg } else { SliderGradient { from: p.trough(), to: p.trough() } }
+        v.style(ui.slab.Style {
+            radius: 4.0,
+            gradient: .Some(ui.Gradient { from: g.from, to: g.to, vertical: false, rim_alpha: 0.0 }),
+        })
+    } else {
+        v.style(ui.slab.Style { radius: 4.0, fill_color: .Some(p.trough()) })
+    }
+    v.end(move trough_bar)
+    v.end(move trough)
+    let g = v.grid("zones", .Fill, .Fill, 0.0)
+    for _ in 0..zones { v.track(g, ui.slab.Track.Fr { n: 1.0 }) }
+    for z in 0..zones {
+        let cell = v.stack("zone-$z", .Fill, .Fill, 0.0)
+        if filled && z <= active {
+            let fillc = v.aligned("fill", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+            let fillbar = v.col("fillbar", .Fill, .Fixed { pt: 4.0 }, 0.0)
+            if z == 0u64 {
+                v.style(ui.slab.Style { radii: .Some(ui.CornerRadii { tl: 4.0, tr: 0.0, br: 0.0, bl: 4.0 }), fill_color: .Some(p.accent_bg()) })
+            } else {
+                v.style(ui.slab.Style { fill_color: .Some(p.accent_bg()) })
+            }
+            v.end(move fillbar)
+            v.end(move fillc)
+        }
+        if z == active {
+            let knobc = v.aligned("knob", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+            v.spacer("lead", .Fill, .Fill)
+            let knob = v.stack("knob", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 })
+            v.style(ui.slab.Style {
+                corners: ui.CornerShape.Circle,
+                fill_color: .Some(blood_adwaita.white()),
+                shadow_blur: 4.0,
+                shadow_dy: 2.0,
+                shadow_alpha: 0.2,
+            })
+            v.end(move knob)
+            v.spacer("trail", .Fill, .Fill)
+            v.end(move knobc)
+        }
+        let tick = false
+        for i in 0..marks.len {
+            if !tick && slider_mark_zone(marks[i].value, low, high, zones) == z {
+                tick = true
+            }
+        }
+        if tick {
+            let ticks = v.col("ticks", .Fill, .Fill, 0.0)
+            v.spacer("above", .Fill, .Fill)
+            let tickrow = v.row("tickrow", .Fill, .Hug, 0.0)
+            v.spacer("lead", .Fill, .Hug)
+            let mark = v.stack("mark", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
+            v.style(ui.slab.Style { fill_color: .Some(p.dimmed()) })
+            v.end(move mark)
+            v.spacer("trail", .Fill, .Hug)
+            v.end(move tickrow)
+            v.end(move ticks)
+        }
+        let zone_value = slider_zone_value(low, high, step, zones, z)
+        v.button_box("hit", "Set $label to $zone_value", .Fill, .Fill, p.body().font(), change(zone_value))
+        v.style(ui.slab.Style { fill_color: .Some(ui.Color.clear()), ink_color: .Some(ui.Color.clear()) })
+        if !enabled { v.describe(ui.slab.DISABLED, "") }
+        v.end(move cell)
+    }
+    v.end(move g)
+    v.end(move bar)
+    if has_words {
+        let bf = p.body().font()
+        let lg = v.grid("labels", .Fill, .Hug, 0.0)
+        for _ in 0..zones { v.track(lg, ui.slab.Track.Fr { n: 1.0 }) }
+        for z in 0..zones {
+            let word = ""
+            for i in 0..marks.len {
+                if word.is_empty() && slider_mark_zone(marks[i].value, low, high, zones) == z {
+                    word = marks[i].label
+                }
+            }
+            if word.is_empty() {
+                v.spacer("blank-$z", .Fill, .Hug)
+            } else {
+                v.text_box("word-$z", word, .Fill, .Hug, ui.slab.Font.aligned(bf.size_pt, bf.face, ui.TextAlign.Center))
+                v.style(ui.slab.Style { ink_color: .Some(p.dimmed()) })
+            }
+        }
+        v.end(move lg)
+    }
+    v.end(move outer)
+}
+
+/// A text entry. `field` is the caller-owned `ui.TextField`; `send`
+/// receives every field change (typing, paste, cut, undo), and the app
+/// applies it to the field and reads the value back. There is no Enter or
+/// apply event in the engine, so the Rust widget's `on_apply` and
+/// `on_activate` collapse into `send`: the app cannot tell an Enter from
+/// any other commit. `placeholder` is shown when the field is empty; when
+/// it is empty the label doubles as the placeholder and as the
+/// accessibility name. `error` paints the text destructive. `secret` is
+/// accepted for API parity but is a no-op: the engine has no masked-text
+/// mode for `ui.TextField`, so a secret entry currently shows its text in
+/// plain — do not use it for real secrets until the engine gains a
+/// password mode. `end_icon` has no tooltip: the engine has no tooltip
+/// primitive for leaves. The focus ring sits around the field, not the
+/// whole row (the row is styled before the field id exists, and the
+/// engine's `focus_for` needs the id first). The row is 34 points tall
+/// with 9 point side padding; the minimum width of 160 is not enforced
+/// (the row is Fill width in practice).
+pub fn entry<Msg: std.Clone>(mut v: ui.slab.View<Msg>, key: str, label: str, mut field: ui.TextField, placeholder: str, icon: Option<str>, end_icon: Option<str>, error: bool, secret: bool, enabled: bool, send: fn(move ui.FieldChange) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    let _ = secret
+    let row = v.row(key, .Fill, .Fixed { pt: 34.0 }, 6.0)
+    v.style(ui.slab.Style {
+        pad: ui.slab.Insets.xy(9.0, 0.0),
+        radius: blood_adwaita.BUTTON_RADIUS,
+        fill_color: .Some(p.tint(0.1)),
+        opacity: if enabled { 1.0 } else { 0.5 },
+    })
+    if icon is Option.Some { value: name } {
+        v.icon("icon", name, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: p.dimmed() } })
+    }
+    if !enabled { field.read_only = true }
+    let shown = if placeholder.is_empty() { label } else { placeholder }
+    v.field("field", shown, field, send)
+    v.style(ui.slab.Style {
+        pad: ui.slab.Insets.xy(0.0, 6.0),
+        radius: 6.0,
+        fill_color: .Some(ui.Color.clear()),
+        ink_color: .Some(if error { p.destructive() } else { p.fg() }),
+    })
+    if end_icon is Option.Some { value: name } {
+        v.icon("end", name, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: p.fg() } })
+    }
+    v.end(move row)
+}
+
+/// One menu item. `checked` is `Some` for a check item (checked or not)
+/// and `None` for a plain item; `enabled` false dims it and refuses
+/// dispatch. The pick message is made by the `pick` function passed to
+/// `menu_panel`, by item index — the Rust widget takes a closure per
+/// item, but Blood function pointers cannot capture, so the app dispatches
+/// on the index.
+pub struct MenuItem {
+    pub label: str
+    pub checked: Option<bool> = Option.None
+    pub enabled: bool = true
+}
+
+/// A menu: items in order, with `breaks` holding the indices that start a
+/// new section (a divider is drawn before each of them, except the first
+/// item). Build with `Menu.new`, `Menu.item`, `Menu.check_item` and
+/// `Menu.section`.
+pub struct Menu {
+    pub items: Vec<MenuItem> = []
+    pub breaks: Vec<u64> = []
+}
+
+/// An empty menu.
+@budget(max_heap_allocs: 0)
+pub fn Menu.new() -> Menu { Menu { items: [], breaks: [] } }
+
+/// Append a plain item.
+pub fn Menu.item(mut m: Menu, label: str) -> Menu {
+    m.items.push(MenuItem { label: label.clone(), checked: Option.None, enabled: true })
+    m
+}
+
+/// Append a check item, checked or not.
+pub fn Menu.check_item(mut m: Menu, label: str, checked: bool) -> Menu {
+    m.items.push(MenuItem { label: label.clone(), checked: .Some(checked), enabled: true })
+    m
+}
+
+/// Start a new section before the next item appended.
+pub fn Menu.section(mut m: Menu) -> Menu {
+    m.breaks.push(m.items.len)
+    m
+}
+
+/// A menu panel: a popover-styled column, at least 160 points wide, of
+/// 32 point items with 12 point side padding and 9 point corners. A check
+/// item shows a 16 point check at the right when checked (transparent
+/// space when not, so the labels line up). There is no scrim and no
+/// outside-click close in the engine; the caller owns the open state and
+/// closes the panel in its `pick` handler. The panel is placed in flow,
+/// below its button (see `menu_button`); there is no anchor primitive to
+/// float it over other content.
+pub fn menu_panel<Msg>(mut v: ui.slab.View<Msg>, key: str, menu: Menu, pick: fn(u64) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    let panel = v.col(key, .Hug, .Hug, 0.0)
+    v.style(p.popover_style())
+    v.spacer("minw", .Fixed { pt: 160.0 }, .Fixed { pt: 0.0 })
+    let list = v.col("list", .Hug, .Hug, 0.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets.xy(6.0, 6.0) })
+    for i in 0..menu.items.len {
+        if i > 0u64 && menu.breaks.contains(i) {
+            let sep = v.stack("sep-$i", .Fill, .Fixed { pt: 1.0 })
+            v.style(ui.slab.Style { pad: ui.slab.Insets.xy(0.0, 6.0), fill_color: .Some(p.border()) })
+            v.end(move sep)
+        }
+        let item = menu.items[i]
+        let hit = v.stack("item-$i", .Fill, .Fixed { pt: 32.0 })
+        v.button_box("hit", item.label, .Fill, .Fill, p.body().font(), pick(i))
+        v.style(ui.slab.Style {
+            pad: ui.slab.Insets.xy(12.0, 0.0),
+            radius: blood_adwaita.MENU_RADIUS,
+            fill_color: .Some(ui.Color.clear()),
+            ink_color: .Some(ui.Color.clear()),
+            opacity: if item.enabled { 1.0 } else { 0.5 },
+        })
+        if item.checked is Option.Some { value: c } && c { v.describe(ui.slab.CHECKED, "") }
+        if !item.enabled { v.describe(ui.slab.DISABLED, "") }
+        let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+        v.decorative()
+        v.text_in("label", item.label, p.body().font())
+        v.style(ui.slab.Style { ink_color: .Some(p.fg()) })
+        if item.checked is Option.Some { value: c } {
+            v.spacer("gap", .Fill, .Fill)
+            let color = if c { p.fg() } else { ui.Color.clear() }
+            v.icon("check", "object-select-symbolic", ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: color } })
+        }
+        v.end(move overlay)
+        v.end(move hit)
+    }
+    v.end(move list)
+    v.end(move panel)
+}
+
+/// A menu button: a button that opens a `menu_panel` below it when
+/// `open`, and closes it on the next press. The icon form is flat; the
+/// label form is raised by default (`raised` false makes it flat) and
+/// carries a trailing pan-down arrow. `radii` overrides the corners
+/// (SplitButton's joined halves). The panel is placed in flow below the
+/// button, because the engine has no anchor primitive to float it over
+/// other content; put the button in a stack if the panel must overlay.
+/// `open_fill` is the button fill while open (Rust: tint 0.16 flat, 0.3
+/// raised). The caller owns the open state.
+pub fn menu_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, icon: Option<str>, raised: bool, open: bool, radii: Option<ui.CornerRadii>, move on_toggle: Msg, menu: Menu, pick: fn(u64) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    let col = v.col(key, .Hug, .Hug, 0.0)
+    let style = if raised { blood_adwaita.button.ButtonStyle.Regular } else { blood_adwaita.button.ButtonStyle.Flat }
+    let open_fill = if open { .Some(p.tint(if raised { 0.3 } else { 0.16 })) } else { .None }
+    if icon is Option.Some { value: name } {
+        blood_adwaita.button.adw_button(mut v, "button", label, style, Option.Some(name), Option.None, false, false, false, 34.0, true, open_fill, radii, move on_toggle, p)
+    } else {
+        blood_adwaita.button.adw_button(mut v, "button", label, style, Option.None, Option.Some("pan-down-symbolic"), true, false, false, 34.0, true, open_fill, radii, move on_toggle, p)
+    }
+    if open {
+        menu_panel(mut v, "menu", menu, pick, p)
+    }
+    v.end(move col)
+}
+
+/// A split button: a main button joined to a menu button by a 1 point
+/// divider. The main button keeps the regular 12/17 point padding rather
+/// than the Rust 9 points (the shared button builder does not take a
+/// padding override); the menu half is 34 wide where the Rust widget
+/// allows 23. The menu button's accessibility name is "More Options".
+pub fn split_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, style: blood_adwaita.button.ButtonStyle, icon: Option<str>, open: bool, move on_press: Msg, move on_toggle: Msg, menu: Menu, pick: fn(u64) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    let row = v.row(key, .Hug, .Fixed { pt: 34.0 }, 0.0)
+    blood_adwaita.button.adw_button(mut v, "main", label, style, icon, Option.None, true, false, false, 33.0, true, Option.None, .Some(ui.CornerRadii { tl: blood_adwaita.BUTTON_RADIUS, tr: 0.0, br: 0.0, bl: blood_adwaita.BUTTON_RADIUS }), move on_press, p)
+    let divider = v.stack("divider", .Fixed { pt: 1.0 }, .Fill)
+    v.style(ui.slab.Style { fill_color: .Some(p.tint(0.2)) })
+    v.end(move divider)
+    menu_button(mut v, "menu", "More Options", Option.Some("pan-down-symbolic"), true, open, .Some(ui.CornerRadii { tl: 0.0, tr: blood_adwaita.BUTTON_RADIUS, br: blood_adwaita.BUTTON_RADIUS, bl: 0.0 }), move on_toggle, menu, pick, p)
+    v.end(move row)
+}
+
+/// One view of a `ViewSwitcher`, or one tab of a `TabBar`. `icon` is an
+/// optional leading symbolic icon. No `Copy` derive: the id and title are
+/// text.
+pub struct View {
+    pub id: str
+    pub title: str
+    pub icon: Option<str> = Option.None
+}
+
+/// A view switcher: a row of tabs (3 point gap), selected with the tint
+/// fill, unselected transparent. In the narrow form the switcher is full
+/// width with 6 point padding, tabs share the width equally, and each tab
+/// stacks its icon above a caption-heading title. Wide tabs are all as
+/// wide as the widest (the Rust widget's invisible-titles trick, ported:
+/// each tab carries a zero-height, invisible column of every view's
+/// icon+title). The engine has no Tab role; tabs are buttons carrying the
+/// SELECTED flag.
+pub fn view_switcher<Msg>(mut v: ui.slab.View<Msg>, key: str, views: [View], active: str, narrow: bool, pick: fn(u64) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    if narrow {
+        let row = v.row(key, .Fill, .Hug, 0.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets.xy(6.0, 6.0) })
+        for i in 0..views.len {
+            let view = views[i]
+            let selected = view.id == active
+            let tab = v.stack("view-$i", .Fill, .Hug)
+            v.button_box("hit", view.title, .Fill, .Fill, p.caption_heading().font(), pick(i))
+            v.style(ui.slab.Style {
+                radius: blood_adwaita.BUTTON_RADIUS,
+                fill_color: .Some(if selected { p.tint(0.1) } else { ui.Color.clear() }),
+                ink_color: .Some(ui.Color.clear()),
+            })
+            if selected { v.describe(ui.slab.SELECTED, "") }
+            v.spacer("minh", .Fixed { pt: 0.0 }, .Fixed { pt: 34.0 })
+            let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+            v.style(ui.slab.Style { pad: ui.slab.Insets.xy(0.0, 4.0) })
+            v.decorative()
+            let col = v.col("content", .Hug, .Hug, 2.0)
+            if view.icon is Option.Some { value: name } {
+                v.icon("icon", name, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: p.fg() } })
+            }
+            v.text_in("title", view.title, p.caption_heading().font())
+            v.style(ui.slab.Style { ink_color: .Some(p.fg()) })
+            v.end(move col)
+            v.end(move overlay)
+            v.end(move tab)
+        }
+        v.end(move row)
+        return
+    }
+    let row = v.row(key, .Hug, .Hug, 3.0)
+    for i in 0..views.len {
+        let view = views[i]
+        let selected = view.id == active
+        let tab = v.stack("view-$i", .Hug, .Fixed { pt: 34.0 })
+        v.button_box("hit", view.title, .Fill, .Fill, p.heading().font(), pick(i))
+        v.style(ui.slab.Style {
+            radius: blood_adwaita.BUTTON_RADIUS,
+            fill_color: .Some(if selected { p.tint(0.1) } else { ui.Color.clear() }),
+            ink_color: .Some(ui.Color.clear()),
+        })
+        if selected { v.describe(ui.slab.SELECTED, "") }
+        let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+        v.style(ui.slab.Style { pad: ui.slab.Insets.xy(12.0, 0.0) })
+        v.decorative()
+        v.spacer("lead", .Fill, .Fill)
+        let content = v.row("content", .Hug, .Hug, 6.0)
+        if view.icon is Option.Some { value: name } {
+            v.icon("icon", name, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: p.fg() } })
+        }
+        v.text_in("title", view.title, p.heading().font())
+        v.style(ui.slab.Style { ink_color: .Some(p.fg()) })
+        v.end(move content)
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move overlay)
+        // Ghost column: every view's icon+title at zero height, invisible,
+        // so this tab is at least as wide as the widest tab.
+        let ghost = v.col("ghost", .Hug, .Fixed { pt: 0.0 }, 0.0)
+        v.style(ui.slab.Style { pad: ui.slab.Insets.xy(12.0, 0.0), opacity: 0.0 })
+        v.decorative()
+        for j in 0..views.len {
+            let grow = v.row("ghost-$j", .Hug, .Hug, 6.0)
+            if views[j].icon is Option.Some { value: iname } {
+                v.icon("icon", iname, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: p.fg() } })
+            }
+            v.text_in("title", views[j].title, p.heading().font())
+            v.end(move grow)
+        }
+        v.end(move ghost)
+        v.end(move tab)
+    }
+    v.end(move row)
+}
+
+/// A tab bar: a full-width row of tabs (3 point gap, 6 point padding),
+/// each 34 points tall, growing to share the width. The selected tab has
+/// the tint fill; the rest are transparent. Each tab has a 24 point
+/// circular close button at the right, named "Close {title}". The title
+/// is centred between a 34 point left pad and the close button (the Rust
+/// widget pads left 34 and right 5, then the close button). The engine
+/// has no Tab role and no hover fill slot for the close button; tabs are
+/// buttons carrying the SELECTED flag.
+pub fn tab_bar<Msg>(mut v: ui.slab.View<Msg>, key: str, tabs: [View], active: str, pick: fn(u64) -> Msg, close: fn(u64) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    let row = v.row(key, .Fill, .Hug, 3.0)
+    v.style(ui.slab.Style { pad: ui.slab.Insets.xy(6.0, 6.0) })
+    for i in 0..tabs.len {
+        let tab = tabs[i]
+        let selected = tab.id == active
+        let t = v.stack("tab-$i", .Fill, .Fixed { pt: 34.0 })
+        v.button_box("hit", tab.title, .Fill, .Fill, p.body().font(), pick(i))
+        v.style(ui.slab.Style {
+            radius: blood_adwaita.BUTTON_RADIUS,
+            fill_color: .Some(if selected { p.tint(0.1) } else { ui.Color.clear() }),
+            ink_color: .Some(ui.Color.clear()),
+        })
+        if selected { v.describe(ui.slab.SELECTED, "") }
+        let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+        v.style(ui.slab.Style { pad: ui.slab.Insets { left: 34.0, top: 0.0, right: 29.0, bottom: 0.0 } })
+        v.decorative()
+        v.spacer("lead", .Fill, .Fill)
+        let content = v.row("content", .Hug, .Hug, 5.0)
+        if tab.icon is Option.Some { value: name } {
+            v.icon("icon", name, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: p.fg() } })
+        }
+        v.text_in("title", tab.title, p.body().font())
+        v.style(ui.slab.Style { ink_color: .Some(p.fg()) })
+        v.end(move content)
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move overlay)
+        let closerow = v.aligned("close", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+        v.spacer("lead", .Fill, .Fill)
+        let closebtn = v.stack("closebtn", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 })
+        v.button_box("hit", "Close ${tab.title}", .Fill, .Fill, p.body().font(), close(i))
+        v.style(ui.slab.Style {
+            corners: ui.CornerShape.Circle,
+            fill_color: .Some(ui.Color.clear()),
+            ink_color: .Some(ui.Color.clear()),
+        })
+        let cicon = v.aligned("icon", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+        v.decorative()
+        v.spacer("lead", .Fill, .Fill)
+        v.icon("x", "window-close-symbolic", ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: p.fg() } })
+        v.spacer("trail", .Fill, .Fill)
+        v.end(move cicon)
+        v.end(move closebtn)
+        v.end(move closerow)
+        v.end(move t)
+    }
+    v.end(move row)
+}
+
+/// A carousel: the page at `position` (clamped) above a row of dots, 12
+/// points apart. Each dot is a 24 point hit target with an 8 point pip,
+/// tint 0.9 when active, 0.3 otherwise, named "Page {n}". `page` renders
+/// the page's content into the view it is given. No pages renders an
+/// empty column. The engine has no swipe, so dots and `on_change` are the
+/// only way to move.
+pub fn carousel<Msg>(mut v: ui.slab.View<Msg>, key: str, pages: u64, position: u64, dots: bool, page: fn(u64, mut ui.slab.View<Msg>), change: fn(u64) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    let outer = v.col(key, .Fill, .Fill, 12.0)
+    if pages == 0u64 {
+        v.end(move outer)
+        return
+    }
+    let at = std.num.min(position, pages - 1u64)
+    let page_col = v.col("page", .Fill, .Fill, 0.0)
+    page(at, mut v)
+    v.end(move page_col)
+    if dots {
+        let dots_row = v.row("dots", .Fill, .Hug, 0.0)
+        v.spacer("lead", .Fill, .Hug)
+        for i in 0..pages {
+            let dot = v.stack("dot-$i", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 })
+            v.button_box("hit", "Page ${i + 1u64}", .Fill, .Fill, p.body().font(), change(i))
+            v.style(ui.slab.Style { fill_color: .Some(ui.Color.clear()), ink_color: .Some(ui.Color.clear()) })
+            if i == at { v.describe(ui.slab.SELECTED, "") }
+            let center = v.aligned("center", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+            v.decorative()
+            v.spacer("lead", .Fill, .Fill)
+            let pip = v.stack("pip", .Fixed { pt: 8.0 }, .Fixed { pt: 8.0 })
+            v.style(ui.slab.Style { corners: ui.CornerShape.Circle, fill_color: .Some(p.tint(if i == at { 0.9 } else { 0.3 })) })
+            v.end(move pip)
+            v.spacer("trail", .Fill, .Fill)
+            v.end(move center)
+            v.end(move dot)
+        }
+        v.spacer("trail", .Fill, .Hug)
+        v.end(move dots_row)
+    }
+    v.end(move outer)
+}
+
+/// Map one GTK accelerator modifier name to its short display form.
+/// Control/Ctrl/Ctl/Primary -> Ctrl, Super/Mod4/Meta -> Super, Alt/Mod1
+/// -> Alt, Shift/Shft -> Shift (case-insensitive); anything else is
+/// passed through unchanged.
+@budget(max_heap_allocs: 0)
+pub fn shortcut_modifier(name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "control" || lower == "ctrl" || lower == "ctl" || lower == "primary" { "Ctrl" }
+    else if lower == "super" || lower == "mod4" || lower == "meta" { "Super" }
+    else if lower == "alt" || lower == "mod1" { "Alt" }
+    else if lower == "shift" || lower == "shft" { "Shift" }
+    else { name }
+}
+
+/// Map one GTK accelerator key name to its display form. Single ASCII
+/// characters uppercase; named keys use the Rust widget's table
+/// (Left -> left arrow, Return -> Enter, Escape -> Esc, space -> Space,
+/// and so on); anything else has its underscores replaced with spaces.
+@budget(max_heap_allocs: 0)
+pub fn shortcut_key(key: str) -> str {
+    if key == "Left" { "←" }
+    else if key == "Right" { "→" }
+    else if key == "Up" { "↑" }
+    else if key == "Down" { "↓" }
+    else if key == "Page_Up" || key == "Prior" { "Page Up" }
+    else if key == "Page_Down" || key == "Next" { "Page Down" }
+    else if key == "Return" { "Enter" }
+    else if key == "Escape" { "Esc" }
+    else if key == "space" { "Space" }
+    else if key == "comma" { "," }
+    else if key == "period" { "." }
+    else if key == "slash" { "/" }
+    else if key == "question" { "?" }
+    else if key == "plus" { "+" }
+    else if key == "minus" { "−" }
+    else if key == "grave" { "`" }
+    else if key == "equal" { "=" }
+    else if key == "semicolon" { ";" }
+    else if key == "apostrophe" { "'" }
+    else if key == "backslash" { "\\" }
+    else if key == "bracketleft" { "[" }
+    else if key == "bracketright" { "]" }
+    else if key == "less" { "<" }
+    else if key == "greater" { ">" }
+    else if key == "numbersign" { "#" }
+    else if key == "asterisk" { "*" }
+    else if key == "BackSpace" { "Backspace" }
+    else if key == "Print" { "Print Screen" }
+    else if key == "Above_Tab" { "Key Above Tab" }
+    else if key.len == 1u64 {
+        let d = std.text.decode_char(key, 0u64)
+        let c = d.c
+        if c >= 97u32 && c <= 122u32 { std.text.from_scalar(c - 32u32) } else { key }
+    }
+    else { key.replace("_", " ") }
+}
+
+/// Split one accelerator ("<Control><Shift>q") into its display keys
+/// (["Ctrl", "Shift", "Q"]). Modifiers are the "<...>" parts before the
+/// last; the last part is the key.
+@budget(max_heap_allocs: 0)
+pub fn shortcut_keys(accelerator: str) -> Vec<str> {
+    let keys: Vec<str> = Vec.new()
+    if accelerator.is_empty() { return keys }
+    let bits = accelerator.split(">")
+    for i in 0..bits.len {
+        let bit = bits[i]
+        if i + 1u64 < bits.len {
+            let name = if bit.starts_with("<") { bit[1..] } else { bit }
+            keys.push(shortcut_modifier(name))
+        } else {
+            keys.push(shortcut_key(bit))
+        }
+    }
+    keys
+}
+
+/// The plain-text form of an accelerator: keys joined with "+", multiple
+/// accelerators (space separated) joined with " or ". "<Control><Shift>q"
+/// -> "Ctrl+Shift+Q"; "<Super>Left <Super>Page_Up" ->
+/// "Super+← or Super+Page Up"; "" -> "".
+@budget(max_heap_allocs: 0)
+pub fn shortcut_text(accelerator: str) -> str {
+    if accelerator.is_empty() { return "" }
+    let parts: Vec<str> = Vec.new()
+    let accs = accelerator.split(" ")
+    for i in 0..accs.len {
+        if !accs[i].is_empty() {
+            parts.push(std.text.join(shortcut_keys(accs[i]), "+"))
+        }
+    }
+    std.text.join(parts, " or ")
+}
+
+/// A shortcut label: key caps (at least 32 points wide, 6 point padding,
+/// 6 point radius, tint 0.1 fill) joined by "+" and separated by "/"
+/// between accelerators, in body text with dimmed separators. The inset
+/// bottom shadow the Rust widget paints under each cap has no engine
+/// equivalent. The whole row carries the plain-text form as its
+/// accessibility value.
+pub fn shortcut_label<Msg>(mut v: ui.slab.View<Msg>, key: str, accelerator: str, p: blood_adwaita.AdwaitaPalette) {
+    let row = v.row(key, .Hug, .Hug, 6.0)
+    v.describe(0u8, shortcut_text(accelerator))
+    let k = 0u64
+    let accs = accelerator.split(" ")
+    for ai in 0..accs.len {
+        let acc = accs[ai]
+        if acc.is_empty() { continue }
+        if ai > 0u64 {
+            v.text_in("sep-$k", "/", p.body().font())
+            v.style(ui.slab.Style { ink_color: .Some(p.dimmed()) })
+            k = k + 1u64
+        }
+        let keys = shortcut_keys(acc)
+        for ki in 0..keys.len {
+            if ki > 0u64 {
+                v.text_in("plus-$k", "+", p.body().font())
+                v.style(ui.slab.Style { ink_color: .Some(p.dimmed()) })
+                k = k + 1u64
+            }
+            let cap = v.stack("cap-$k", .Hug, .Hug)
+            v.style(ui.slab.Style { radius: 6.0, fill_color: .Some(p.tint(0.1)) })
+            let center = v.aligned("center", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+            v.style(ui.slab.Style { pad: ui.slab.Insets.xy(6.0, 6.0) })
+            v.spacer("lead", .Fill, .Fill)
+            v.text_in("key", keys[ki], p.body().font())
+            v.spacer("trail", .Fill, .Fill)
+            v.end(move center)
+            v.spacer("minw", .Fixed { pt: 32.0 }, .Fixed { pt: 0.0 })
+            v.end(move cap)
+            k = k + 1u64
+        }
+    }
+    v.end(move row)
+}
+
+/// The number of decimal digits of `n` (at least 1).
+@budget(max_heap_allocs: 0)
+pub fn decimal_digits(n: u32) -> u64 {
+    let d = 1u64
+    let m = 10u64
+    while n.to_u64() >= m {
+        d = d + 1u64
+        m = m * 10u64
+    }
+    d
+}
+
+/// Step `value` to `to`, wrapping around the ends of [low, high] (the Rust
+/// widget wraps instead of clamping). `to` is i64 so stepping past either
+/// end works; `value` is returned unchanged when the range is empty.
+@budget(max_heap_allocs: 0)
+pub fn spin_wrap(value: u32, low: u32, high: u32, to: i64) -> u32 {
+    let count = high.to_i64() - low.to_i64() + 1i64
+    if count <= 0i64 { return value }
+    let at = (to - low.to_i64()) % count
+    let at = if at < 0i64 { at + count } else { at }
+    (low.to_i64() + at).to_u32()
+}
+
+/// Format a spin-button value, zero-padded to the width of `high`.
+@budget(max_heap_allocs: 0)
+pub fn spin_shown(value: u32, high: u32) -> str {
+    let shown = "$value"
+    let digits = decimal_digits(high)
+    let s = shown
+    while s.len < digits { s = "0$s" }
+    s
+}
+
+/// A vertical spin button: an increase button, a line, the editable
+/// number, a line, a decrease button, in a 40 point wide column (scaled
+/// by the palette's text scale) with a 9 point radius and a tint 0.1 fill.
+/// Stepping wraps around the ends; the step buttons emit `change` with the
+/// wrapped value. Typed edits arrive through `edit` as `FieldChange`
+/// values — the app applies them to its field, parses the number, and
+/// feeds it back through `change` (the engine has no Enter event, so
+/// there is no separate apply callback). The number is shown zero-padded
+/// to the width of `high`, in the tabular numeric font, centred. The
+/// caller owns the `TextField`, as with `entry`.
+pub fn spin_button<Msg: std.Clone>(mut v: ui.slab.View<Msg>, key: str, label: str, value: u32, low: u32, high: u32, mut field: ui.TextField, enabled: bool, change: fn(u32) -> Msg, edit: fn(move ui.FieldChange) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    let width = p.sp(40.0)
+    let outer = v.col(key, .Fixed { pt: width }, .Hug, 0.0)
+    v.style(ui.slab.Style {
+        radius: blood_adwaita.BUTTON_RADIUS,
+        fill_color: .Some(p.tint(0.1)),
+        clip_children: true,
+        opacity: if enabled { 1.0 } else { 0.5 },
+    })
+    let up = v.stack("up", .Fill, .Fixed { pt: 34.0 })
+    let next_up = spin_wrap(value, low, high, value.to_i64() + 1i64)
+    v.button_box("hit", "Increase $label", .Fill, .Fill, p.body().font(), change(next_up))
+    v.style(ui.slab.Style { fill_color: .Some(ui.Color.clear()), ink_color: .Some(ui.Color.clear()) })
+    if !enabled { v.describe(ui.slab.DISABLED, "") }
+    let upicon = v.aligned("icon", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    v.icon("up", "value-increase-symbolic", ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: p.fg() } })
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move upicon)
+    v.end(move up)
+    let line1 = v.stack("line1", .Fill, .Fixed { pt: 1.0 })
+    v.style(ui.slab.Style { fill_color: .Some(p.tint(0.02)) })
+    v.end(move line1)
+    if !enabled { field.read_only = true }
+    let num = p.numeric().font()
+    v.field_in("field", label, .Fill, .Fixed { pt: 30.0 }, ui.slab.Font.aligned(num.size_pt, num.face, ui.TextAlign.Center), field, edit)
+    v.style(ui.slab.Style {
+        fill_color: .Some(ui.Color.clear()),
+        ink_color: .Some(p.fg()),
+    })
+    let line2 = v.stack("line2", .Fill, .Fixed { pt: 1.0 })
+    v.style(ui.slab.Style { fill_color: .Some(p.tint(0.02)) })
+    v.end(move line2)
+    let down = v.stack("down", .Fill, .Fixed { pt: 34.0 })
+    let next_down = spin_wrap(value, low, high, value.to_i64() - 1i64)
+    v.button_box("hit", "Decrease $label", .Fill, .Fill, p.body().font(), change(next_down))
+    v.style(ui.slab.Style { fill_color: .Some(ui.Color.clear()), ink_color: .Some(ui.Color.clear()) })
+    if !enabled { v.describe(ui.slab.DISABLED, "") }
+    let downicon = v.aligned("icon", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    v.icon("down", "value-decrease-symbolic", ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: p.fg() } })
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move downicon)
+    v.end(move down)
+    v.end(move outer)
+}
+
+/// One link in a paragraph: the words in the text that become a link.
+/// The app's `link_msg` receives the link's index when it is pressed.
+pub struct ParagraphLink {
+    pub words: str
+}
+
+struct ParaSeg {
+    text: str
+    link: Option<u64> = Option.None
+}
+
+/// Split `text` at every link word (first occurrence per link, in link
+/// order) into segments; link segments carry their link index.
+fn paragraph_segments(text: str, links: [ParagraphLink]) -> Vec<ParaSeg> {
+    let segs: Vec<ParaSeg> = Vec.new()
+    segs.push(ParaSeg { text: text.clone(), link: Option.None })
+    for li in 0..links.len {
+        let word = links[li].words
+        if word.is_empty() { continue }
+        let next: Vec<ParaSeg> = Vec.new()
+        for si in 0..segs.len {
+            let seg = segs[si]
+            if seg.link is Option.Some { value: _ } {
+                next.push(ParaSeg { text: seg.text.clone(), link: seg.link })
+            } else {
+                let parts = seg.text.split(word)
+                for pi in 0..parts.len {
+                    if !parts[pi].is_empty() {
+                        next.push(ParaSeg { text: parts[pi].clone(), link: Option.None })
+                    }
+                    if pi + 1u64 < parts.len {
+                        next.push(ParaSeg { text: word.clone(), link: .Some(li) })
+                    }
+                }
+            }
+        }
+        segs = next
+    }
+    segs
+}
+
+/// A paragraph in dimmed paragraph text. With no links it wraps in a
+/// full-width text box (centred when `centered`). With links, the link
+/// words render in the accent colour at the dimmed alpha and are
+/// pressable (each sends `link_msg` with its index); there is no
+/// underline (the engine has no text decoration) and, because the text
+/// is laid out as a row of segments, a linked paragraph does NOT wrap —
+/// keep linked paragraphs short, or split them. The Rust widget colours
+/// a link at the dimmed alpha and underlines it; the underline is the
+/// gap.
+pub fn paragraph<Msg>(mut v: ui.slab.View<Msg>, key: str, text: str, links: [ParagraphLink], centered: bool, link_msg: fn(u64) -> Msg, p: blood_adwaita.AdwaitaPalette) {
+    let font = p.paragraph().font()
+    if links.is_empty() {
+        if centered {
+            v.text_box(key, text, .Fill, .Hug, ui.slab.Font.aligned(font.size_pt, font.face, ui.TextAlign.Center))
+            v.style(ui.slab.Style { ink_color: .Some(p.dimmed()) })
+        } else {
+            v.text_box(key, text, .Fill, .Hug, font)
+            v.style(ui.slab.Style { ink_color: .Some(p.dimmed()) })
+        }
+        return
+    }
+    let row = v.row(key, .Hug, .Hug, 0.0)
+    let segs = paragraph_segments(text, links)
+    for si in 0..segs.len {
+        let seg = segs[si]
+        if seg.link is Option.Some { value: li } {
+            v.button_box("link-$si", seg.text, .Hug, .Hug, font, link_msg(li))
+            v.style(ui.slab.Style { ink_color: .Some(blood_adwaita.with_alpha(p.accent(), p.dimmed().a)) })
+        } else {
+            v.text_in("text-$si", seg.text, font)
+            v.style(ui.slab.Style { ink_color: .Some(p.dimmed()) })
+        }
+    }
+    v.end(move row)
+}

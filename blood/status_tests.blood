@@ -1,0 +1,72 @@
+/// Headless tests for `status.blood`: the status page renders its button
+/// (and the compact variant's), pressing it emits the message, and a page
+/// with no icon draws no icon row.
+namespace blood_adwaita.status_tests
+
+enum Msg { Pressed, PressedCompact }
+
+pub struct App {
+    pub pressed: bool = false
+    pub pressed_compact: bool = false
+}
+
+pub fn press() -> Msg { Msg.Pressed }
+pub fn press_compact() -> Msg { Msg.PressedCompact }
+
+impl ui.slab.App<Msg> for App {
+    fn draw(s: App, mut v: ui.slab.View<Msg>) {
+        let pal = blood_adwaita.AdwaitaPalette { mode: ui.Theme.Dark, accent: blood_adwaita.Accent.Blue }
+        let props: blood_adwaita.StatusPageProps<Msg> = blood_adwaita.StatusPageProps {
+            icon: "edit-find-symbolic",
+            title: "Nothing here",
+            description: "Try a different search",
+            button_label: "Retry",
+            on_button: .Some(press),
+            compact: false,
+        }
+        blood_adwaita.status_page(mut v, "page", pal, 800.0, props)
+        let compact_props: blood_adwaita.StatusPageProps<Msg> = blood_adwaita.StatusPageProps {
+            icon: "",
+            title: "Empty",
+            description: "",
+            button_label: "Add",
+            on_button: .Some(press_compact),
+            compact: true,
+        }
+        blood_adwaita.status_page(mut v, "compact", pal, 800.0, compact_props)
+    }
+    fn on(mut s: App, msg: Msg) -> ui.Cmd<Msg> {
+        match msg {
+            Msg.Pressed => { s.pressed = true }
+            Msg.PressedCompact => { s.pressed_compact = true }
+        }
+        ui.Cmd.none<Msg>()
+    }
+}
+
+test "status page renders its button and the button emits" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let button = ui.key("page").child("center").child("content").child("button-row").child("button")
+    assert w.a11y.node(button) is .Some(_)
+    let _ = w.input(mut app, .Activate { id: button })
+    assert app.pressed
+    let compact_button = ui.key("compact").child("center").child("content").child("button-row").child("button")
+    let _ = w.input(mut app, .Activate { id: compact_button })
+    assert app.pressed_compact
+}
+
+test "status page without an icon draws no icon row" {
+    let app = App {}
+    let w = ui.slab.Window.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let icon = ui.key("compact").child("center").child("content").child("icon-row").child("icon")
+    assert w.slab.shown.find(icon) is .None
+    let titled = ui.key("page").child("center").child("content").child("icon-row").child("icon")
+    assert w.slab.shown.find(titled) is .Some(_)
+}

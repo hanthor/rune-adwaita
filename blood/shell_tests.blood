@@ -1,0 +1,351 @@
+/// Headless tests for the GNOME Shell 51 look (`blood_adwaita.shell`).
+///
+/// Pure geometry/colour tests assert the Rust values directly; render tests step a
+/// `ShellApp` through `ui.slab.Window` with `OutlineText` (deterministic text metrics)
+/// and assert presented rects and a11y roles. Text never copies: structs with `str`
+/// fields carry no `@derive(Copy)`, and locals are `let` (mutable until borrowed).
+namespace blood_adwaita.shell_tests
+
+@derive(Eq, Show, Copy)
+pub enum Msg { Toggle, Day(u64), Pick(u64), Close, Prev, Next, Go }
+
+fn day_msg(i: u64) -> Msg { Msg.Day(i) }
+
+fn pick_msg(i: u64) -> Msg { Msg.Pick(i) }
+
+@derive(Copy)
+pub struct ShellApp {
+    case: u64 = 0
+    on: bool = false
+    toggles: u64 = 0
+    days: u64 = 0
+    picks: u64 = 0
+    closed: u64 = 0
+    look: blood_adwaita.Look = blood_adwaita.Look {}
+}
+
+fn month_days() -> [blood_adwaita.Day; 42] {
+    [
+        blood_adwaita.Day { number: 1, label: "1" },
+        blood_adwaita.Day { number: 2, label: "2" },
+        blood_adwaita.Day { number: 3, label: "3" },
+        blood_adwaita.Day { number: 4, label: "4" },
+        blood_adwaita.Day { number: 5, label: "5" },
+        blood_adwaita.Day { number: 6, label: "6" },
+        blood_adwaita.Day { number: 7, label: "7" },
+        blood_adwaita.Day { number: 8, label: "8" },
+        blood_adwaita.Day { number: 9, label: "9" },
+        blood_adwaita.Day { number: 10, label: "10" },
+        blood_adwaita.Day { number: 11, label: "11" },
+        blood_adwaita.Day { number: 12, label: "12" },
+        blood_adwaita.Day { number: 13, label: "13" },
+        blood_adwaita.Day { number: 14, label: "14" },
+        blood_adwaita.Day { number: 15, label: "15" },
+        blood_adwaita.Day { number: 16, label: "16" },
+        blood_adwaita.Day { number: 17, label: "17" },
+        blood_adwaita.Day { number: 18, label: "18" },
+        blood_adwaita.Day { number: 19, label: "19" },
+        blood_adwaita.Day { number: 20, label: "20" },
+        blood_adwaita.Day { number: 21, label: "21" },
+        blood_adwaita.Day { number: 22, label: "22" },
+        blood_adwaita.Day { number: 23, label: "23" },
+        blood_adwaita.Day { number: 24, label: "24" },
+        blood_adwaita.Day { number: 25, label: "25" },
+        blood_adwaita.Day { number: 26, label: "26" },
+        blood_adwaita.Day { number: 27, label: "27" },
+        blood_adwaita.Day { number: 28, label: "28" },
+        blood_adwaita.Day { number: 29, label: "29" },
+        blood_adwaita.Day { number: 30, label: "30" },
+        blood_adwaita.Day { number: 31, label: "31" },
+        blood_adwaita.Day { number: 1, label: "1", other_month: true },
+        blood_adwaita.Day { number: 2, label: "2", other_month: true },
+        blood_adwaita.Day { number: 3, label: "3", other_month: true },
+        blood_adwaita.Day { number: 4, label: "4", other_month: true },
+        blood_adwaita.Day { number: 5, label: "5", other_month: true },
+        blood_adwaita.Day { number: 6, label: "6", other_month: true },
+        blood_adwaita.Day { number: 7, label: "7", other_month: true },
+        blood_adwaita.Day { number: 8, label: "8", other_month: true },
+        blood_adwaita.Day { number: 9, label: "9", other_month: true },
+        blood_adwaita.Day { number: 10, label: "10", other_month: true },
+        blood_adwaita.Day { number: 11, label: "11", other_month: true },
+    ]
+}
+
+impl ui.slab.App<Msg> for ShellApp {
+    fn draw(s: ShellApp, mut v: ui.slab.View<Msg>) {
+        let look = s.look
+        let glass = blood_adwaita.Glass.none()
+        let root = v.col("root", .Fill, .Fill, 0.0)
+        if s.case == 0 {
+            let panel = blood_adwaita.panel(mut v, look)
+            blood_adwaita.panel_button(mut v, "clock", "Clock", 6.0, false, look, glass, "Sat Jan 2", "clock-symbolic", Msg.Go)
+            v.end(move panel)
+        } else if s.case == 1 {
+            let t = blood_adwaita.QuickToggle { key: "wifi", title: "Wi-Fi", subtitle: "Home", icon: "network-wireless-symbolic", on: s.on }
+            blood_adwaita.quick_toggle(mut v, t, Option.None, look, Msg.Toggle)
+        } else if s.case == 2 {
+            let dash = blood_adwaita.dash(mut v, blood_adwaita.DashLook.default(), 2, false, look, glass)
+            blood_adwaita.dash_item(mut v, "files", "Files", "folder-symbolic", Option.None, blood_adwaita.DashLook.default(), look, Msg.Go)
+            blood_adwaita.dash_item(mut v, "term", "Terminal", "utilities-terminal-symbolic", .Some(.Running), blood_adwaita.DashLook.default(), look, Msg.Go)
+            v.end(move dash)
+        } else if s.case == 3 {
+            let m = blood_adwaita.Message { key: "msg", title: "Update ready", body: "Restart to apply.", app_name: "Software", time: "10:24", icon: "software-symbolic" }
+            let card = blood_adwaita.message(mut v, m, look, .Some(Msg.Close))
+            v.end(move card)
+        } else if s.case == 4 {
+            let card = blood_adwaita.banner(mut v, "Battery low", "Plug in soon.", "battery-symbolic", look, .Some(Msg.Close))
+            let actions = blood_adwaita.banner_actions(mut v)
+            blood_adwaita.banner_action(mut v, "act", "Settings", look, Msg.Go)
+            v.end(move actions)
+            v.end(move card)
+        } else if s.case == 5 {
+            blood_adwaita.osd_level(mut v, 0.75, look)
+        } else if s.case == 6 {
+            let letters: [str; 7] = ["S", "M", "T", "W", "T", "F", "S"]
+            let names: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+            let weeks: [u64; 6] = [1, 2, 3, 4, 5, 6]
+            blood_adwaita.calendar(mut v, "January 2027", letters, names, month_days(), weeks, Option.None, .Some(Msg.Prev), .Some(Msg.Next), day_msg, look)
+        } else if s.case == 7 {
+            let card = blood_adwaita.modal_card(mut v, 360.0, look, glass)
+            blood_adwaita.modal_title(mut v, "Delete file?", look)
+            blood_adwaita.modal_text(mut v, "This cannot be undone.", look)
+            let radios = blood_adwaita.modal_radios(mut v)
+            blood_adwaita.modal_radio(mut v, "r1", "Move to Trash", true, look, Msg.Go)
+            blood_adwaita.modal_radio(mut v, "r2", "Delete permanently", false, look, Msg.Go)
+            v.end(move radios)
+            blood_adwaita.modal_check(mut v, "c1", "Remember my choice", true, look, Msg.Toggle)
+            let buttons = blood_adwaita.modal_buttons(mut v)
+            blood_adwaita.modal_button(mut v, "ok", "Cancel", look, Msg.Go)
+            blood_adwaita.modal_destructive(mut v, "del", "Delete", look, Msg.Close)
+            v.end(move buttons)
+            v.end(move card)
+        } else if s.case == 8 {
+            let card = blood_adwaita.window_switcher(mut v, look, glass)
+            let row = blood_adwaita.switcher_row(mut v, blood_adwaita.switcher_item_size(false).1)
+            blood_adwaita.switcher_item(mut v, "w1", "Terminal", "utilities-terminal-symbolic", false, Option.None, look, Msg.Go)
+            blood_adwaita.switcher_item(mut v, "w2", "Files", "folder-symbolic", true, Option.None, look, Msg.Go)
+            v.end(move row)
+            v.end(move card)
+        }
+        v.end(move root)
+    }
+    fn on(mut s: ShellApp, msg: Msg) -> ui.Cmd<Msg> {
+        match msg {
+            Msg.Toggle => { s.on = !s.on; s.toggles += 1 }
+            Msg.Day(_) => { s.days += 1 }
+            Msg.Pick(_) => { s.picks += 1 }
+            Msg.Close => { s.closed += 1 }
+            _ => (),
+        }
+        ui.Cmd.none<Msg>()
+    }
+}
+
+test "default geometry matches the Rust values" {
+    let look = blood_adwaita.Look.default()
+    assert blood_adwaita.panel_height(look) == 32.0
+    assert blood_adwaita.quick_toggle_size(look) == (176.0, 48.0)
+    assert blood_adwaita.calendar_width(look) == 280.0
+    assert blood_adwaita.calendar_height(look) == 307.0
+    assert blood_adwaita.week_number_width(look) == 37.0
+    assert blood_adwaita.osd_height() == 58.0
+    assert blood_adwaita.window_menu_row_height(look) == 37.0
+    assert blood_adwaita.quick_row_height(look) == 37.0
+    assert blood_adwaita.app_tile_size(64.0) == (113.0, 113.0)
+    assert blood_adwaita.window_caption_height() == 33.0
+    assert blood_adwaita.section_height(look, 0.0) == 50.0
+    assert blood_adwaita.DashLook.default().size(4, false) == (340.0, 100.0)
+    assert blood_adwaita.DashLook.vertical().size(4, true) == (285.0, 84.0)
+    assert blood_adwaita.DashLook.turned((285.0, 84.0)) == (84.0, 285.0)
+    assert blood_adwaita.menu_size((364.0, 158.0), 18.0) == (414.0, 208.0)
+    assert blood_adwaita.lock_notices_width() == 433.0
+    assert blood_adwaita.scroll_bar_width() == 20.0
+    assert blood_adwaita.scroll_thumb_width() == 8.0
+}
+
+test "look clamps text scale to 0.5..=3.0 and NaN to 1.0" {
+    let look = blood_adwaita.Look { text_scale: 0.1 }
+    assert blood_adwaita.Look.clamped(look).text_scale == 0.5
+    let look = blood_adwaita.Look { text_scale: 5.0 }
+    assert blood_adwaita.Look.clamped(look).text_scale == 3.0
+    let look = blood_adwaita.Look { text_scale: 0.0 / 0.0 }
+    assert blood_adwaita.Look.clamped(look).text_scale == 1.0
+    assert blood_adwaita.Look.default().text_scale == 1.0
+    assert blood_adwaita.calendar_width(blood_adwaita.Look { text_scale: 2.0 }) == 406.0
+}
+
+test "colours match style.rs" {
+    let look = blood_adwaita.Look.default()
+    let (fill, border) = blood_adwaita.menu_colors(look)
+    assert fill == ui.Color.from_rgb(0x36363a, 1.0)
+    assert border == ui.Color.from_rgb(0x424247, 1.0)
+    let (fill, _) = blood_adwaita.button_fill(look, false, Option.None)
+    assert fill == ui.Color.from_rgb(0x48484b, 1.0)
+    let (fill, _) = blood_adwaita.button_fill(look, true, Option.None)
+    assert fill == ui.Color.from_rgb(0x3584e4, 1.0)
+    assert blood_adwaita.secondary(look) == ui.Color.from_rgb(0xb2b2b4, 1.0)
+    assert blood_adwaita.overview_fg() == ui.Color.from_rgb(0xfafafb, 1.0)
+    let hc = blood_adwaita.Look { high_contrast: true }
+    let (fill, _) = blood_adwaita.menu_colors(hc)
+    assert fill == ui.Color.from_rgb(0x1a1a1a, 1.0)
+    assert blood_adwaita.lighter(ui.Color.from_rgb(0x3584e4, 1.0), 0.0) == ui.Color.from_rgb(0x3584e4, 1.0)
+}
+
+test "osd level mapping and scroll thumb metrics" {
+    assert blood_adwaita.osd_level_of(75.0, 100.0) == 0.75
+    assert blood_adwaita.osd_level_of(150.0, 100.0) == 1.5
+    assert blood_adwaita.osd_level_of(50.0, 0.0) == 0.0
+    assert blood_adwaita.scroll_thumb_len(100.0, 400.0) == 40.0
+    assert blood_adwaita.scroll_thumb_len(200.0, 400.0) == 100.0
+    assert blood_adwaita.scroll_thumb_len(400.0, 400.0) == 400.0
+    assert blood_adwaita.scroll_thumb_at(100.0, 400.0, 150.0) == 30.0
+    assert blood_adwaita.scroll_thumb_at(100.0, 400.0, 0.0) == 0.0
+    assert blood_adwaita.grid_time(.Apps, blood_adwaita.Look.default()) == 0.25
+    assert blood_adwaita.grid_time(.Search, blood_adwaita.Look { still: true }) == 0.0
+    assert blood_adwaita.submenu_height(3) == 111.0
+}
+
+test "panel renders 32 high with an accessible button" {
+    let app = ShellApp { case: 0 }
+    let w = ui.slab.Window.open<Msg>(32, 400.0, 32.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("panel")
+    let .Some(n) = w.slab.shown.find(id) else { assert false; return }
+    assert w.slab.shown.presented[n] == ui.Rect.new(0.0, 0.0, 400.0, 32.0)
+    let btn = ui.key("root").child("panel").child("clock").child("action")
+    let .Some(node) = w.a11y.node(btn) else { assert false; return }
+    assert node.role is .Button
+}
+
+test "quick toggle switches on click and reports checked" {
+    let app = ShellApp { case: 1 }
+    let w = ui.slab.Window.open<Msg>(32, 400.0, 100.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("wifi").child("action")
+    let .Some(n) = w.slab.shown.find(id) else { assert false; return }
+    assert w.slab.shown.presented[n] == ui.Rect.new(0.0, 0.0, 176.0, 48.0)
+    let .Some(off) = w.a11y.node(id) else { assert false; return }
+    assert off.role is .Switch && (off.flags & ui.slab.CHECKED) == 0u8
+    w.input(mut app, .Down { x: 88.0, y: 24.0 })
+    w.input(mut app, .Up { x: 88.0, y: 24.0 })
+    assert app.toggles == 1 && app.on
+    let _ = w.step(app, mut sh, text)
+    let .Some(on) = w.a11y.node(id) else { assert false; return }
+    assert on.role is .Switch && (on.flags & ui.slab.CHECKED) != 0u8
+}
+
+test "dash sizes to its items" {
+    let app = ShellApp { case: 2 }
+    let w = ui.slab.Window.open<Msg>(32, 400.0, 200.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("dash")
+    let .Some(n) = w.slab.shown.find(id) else { assert false; return }
+    assert w.slab.shown.presented[n] == ui.Rect.new(0.0, 0.0, 180.0, 100.0)
+    let item = ui.key("root").child("dash").child("files").child("action")
+    let .Some(node) = w.a11y.node(item) else { assert false; return }
+    assert node.role is .Button
+}
+
+test "message renders full width with a close button" {
+    let app = ShellApp { case: 3 }
+    let w = ui.slab.Window.open<Msg>(32, 400.0, 300.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("msg")
+    let .Some(n) = w.slab.shown.find(id) else { assert false; return }
+    assert w.slab.shown.presented[n].w == 400.0
+    let close = ui.key("root").child("msg").child("head").child("message-control").child("action")
+    let .Some(node) = w.a11y.node(close) else { assert false; return }
+    assert node.role is .Button
+    w.input(mut app, .Activate { id: close })
+    assert app.closed == 1
+}
+
+test "banner renders with an action button" {
+    let app = ShellApp { case: 4 }
+    let w = ui.slab.Window.open<Msg>(32, 400.0, 200.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("banner")
+    let .Some(n) = w.slab.shown.find(id) else { assert false; return }
+    assert w.slab.shown.presented[n].w == 400.0
+    let act = ui.key("root").child("banner").child("banner-actions").child("act")
+    let .Some(node) = w.a11y.node(act) else { assert false; return }
+    assert node.role is .Button
+}
+
+test "osd level bar fills three quarters" {
+    let app = ShellApp { case: 5 }
+    let w = ui.slab.Window.open<Msg>(32, 400.0, 100.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let fill = ui.key("root").child("osd-level").child("fill")
+    let .Some(n) = w.slab.shown.find(fill) else { assert false; return }
+    assert w.slab.shown.presented[n].w == 120.0
+    assert w.slab.shown.presented[n].h == 6.0
+    let trough = ui.key("root").child("osd-level").child("trough")
+    let .Some(m) = w.slab.shown.find(trough) else { assert false; return }
+    assert w.slab.shown.presented[m].w == 40.0
+}
+
+test "calendar renders 280 by 307 and day 15 is pressable" {
+    let app = ShellApp { case: 6 }
+    let w = ui.slab.Window.open<Msg>(256, 400.0, 400.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let id = ui.key("root").child("calendar")
+    let .Some(n) = w.slab.shown.find(id) else { assert false; return }
+    assert w.slab.shown.presented[n] == ui.Rect.new(0.0, 0.0, 280.0, 307.0)
+    let day = ui.key("root").child("calendar").child("week-2").child("day-14").child("action")
+    let .Some(node) = w.a11y.node(day) else { assert false; return }
+    assert node.role is .Button && node.label_len == 2u32
+    w.input(mut app, .Down { x: 20.0, y: 167.0 })
+    w.input(mut app, .Up { x: 20.0, y: 167.0 })
+    assert app.days == 1
+}
+
+test "modal variants render with the right roles and sizes" {
+    let app = ShellApp { case: 7 }
+    let w = ui.slab.Window.open<Msg>(32, 400.0, 600.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    let card = ui.key("root").child("modal-card")
+    let .Some(n) = w.slab.shown.find(card) else { assert false; return }
+    assert w.slab.shown.presented[n].w == 360.0
+    let ok = ui.key("root").child("modal-card").child("modal-buttons").child("ok")
+    let .Some(m) = w.slab.shown.find(ok) else { assert false; return }
+    assert w.slab.shown.presented[m].h == 34.0
+    let .Some(ok_node) = w.a11y.node(ok) else { assert false; return }
+    assert ok_node.role is .Button
+    let check = ui.key("root").child("modal-card").child("c1").child("action")
+    let .Some(check_node) = w.a11y.node(check) else { assert false; return }
+    assert check_node.role is .Switch && (check_node.flags & ui.slab.CHECKED) != 0u8
+    let radio = ui.key("root").child("modal-card").child("modal-radios").child("r1").child("action")
+    let .Some(radio_node) = w.a11y.node(radio) else { assert false; return }
+    assert radio_node.role is .Button
+}
+
+test "window switcher items size like app tiles" {
+    let app = ShellApp { case: 8 }
+    let w = ui.slab.Window.open<Msg>(32, 600.0, 200.0)
+    let sh = ui.WindowShell.headless(.Dark)
+    let text = ui.slab.OutlineText {}
+    let _ = w.step(app, mut sh, text)
+    assert blood_adwaita.switcher_item_size(false) == (113.0, 113.0)
+    let item = ui.key("root").child("window-switcher").child("switcher-row").child("w1")
+    let .Some(n) = w.slab.shown.find(item) else { assert false; return }
+    assert w.slab.shown.presented[n].w == 113.0
+    assert w.slab.shown.presented[n].h == 113.0
+}
+

@@ -1,0 +1,148 @@
+
+/// Adwaita buttons (buttons; see `crates/rune-adwaita/src/button.rs`).
+///
+/// A button is a stack holding a real `button_box` hit target (its label is
+/// the accessibility name; its ink is transparent) plus a decorative overlay
+/// that paints the visible content, so the hit target's natural size never
+/// constrains the visible layout. The overlay is centred with Fill spacers
+/// on both sides, so it stays centred when the stack grows past its natural
+/// width (for example under a `min_width`).
+///
+/// GAPS vs the Rust widget:
+/// - The engine owns hover and press fills for button nodes; there is no
+///   Style slot to set them. `ButtonStyle.colors` therefore returns the
+///   resting fill only, and the hover/press values are data for future
+///   engine support (documented on the struct, not applied).
+/// - A button's corners are `ui.CornerShape.Capsule` when `pill` or
+///   `circular`, a single `radius` otherwise, or the caller-supplied
+///   `radii` (SplitButton's joined halves). The engine does not squircle
+///   small radii the way Adwaita does; the shape is approximate.
+
+namespace blood_adwaita.button
+
+@budget(max_heap_allocs: 0)
+pub enum ButtonStyle { Regular, Flat, Suggested, Destructive }
+
+/// Resting colours for one `ButtonStyle`. `hover` and `press` are the fills
+/// the Rust widget paints on hover and press; the engine has no Style slot
+/// for them yet, so they are returned as data and documented here, not
+/// applied. `border` is `Some` only for the high-contrast outline.
+@derive(Copy)
+pub struct ButtonColors {
+    pub fill: ui.Color
+    pub hover: ui.Color
+    pub press: ui.Color
+    pub ink: ui.Color
+    pub border: Option<ui.Color> = Option.None
+}
+
+/// The Rust `ButtonStyle::colors` mapping, ported verbatim from
+/// `crates/rune-adwaita/src/button.rs`.
+@budget(max_heap_allocs: 0)
+pub fn ButtonStyle.colors(style: ButtonStyle, p: blood_adwaita.AdwaitaPalette) -> ButtonColors {
+    match style {
+        ButtonStyle.Regular => ButtonColors {
+            fill: p.tint(0.1),
+            hover: p.tint(0.15),
+            press: p.tint(0.3),
+            ink: p.fg(),
+            border: if p.high_contrast { .Some(p.border()) } else { .None },
+        },
+        ButtonStyle.Flat => ButtonColors {
+            fill: ui.Color.clear(),
+            hover: p.tint(0.07),
+            press: p.tint(0.16),
+            ink: p.fg(),
+            border: Option.None,
+        },
+        ButtonStyle.Suggested => ButtonColors {
+            fill: p.accent_bg(),
+            hover: blood_adwaita.blend(p.accent_bg(), blood_adwaita.white(), 0.1),
+            press: blood_adwaita.blend(p.accent_bg(), blood_adwaita.ink(1.0), 0.2),
+            ink: p.accent_fg(),
+            border: Option.None,
+        },
+        ButtonStyle.Destructive => ButtonColors {
+            fill: blood_adwaita.with_alpha(p.destructive(), 0.15),
+            hover: blood_adwaita.with_alpha(p.destructive(), 0.2),
+            press: blood_adwaita.with_alpha(p.destructive(), 0.35),
+            ink: p.destructive(),
+            border: Option.None,
+        },
+    }
+}
+
+/// The shared button builder. Prefer the `button` and `icon_button` wrappers;
+/// `MenuButton` and `SplitButton` call this directly to pass `end_icon`,
+/// `open_fill` and `radii`.
+///
+/// `icon` is an optional leading symbolic icon; `end_icon` an optional
+/// trailing one (the menu arrow). `show_label` false renders an icon-only
+/// button whose label is the accessibility name. `min_width` is the minimum
+/// total width in points (the Rust default is 34). `open_fill` overrides the
+/// resting fill when a menu is open. `radii` overrides the corner shape.
+pub fn adw_button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, style: ButtonStyle, icon: Option<str>, end_icon: Option<str>, show_label: bool, pill: bool, circular: bool, min_width: f32, enabled: bool, open_fill: Option<ui.Color>, radii: Option<ui.CornerRadii>, move msg: Msg, p: blood_adwaita.AdwaitaPalette) {
+    let colors = ButtonStyle.colors(style, p)
+    let fill = if open_fill is Option.Some { value: f } { f } else { colors.fill }
+    let icon_only = !show_label && icon is Option.Some { value: _ }
+    // Rust: icon-only (0, 0), pill (32, 10), label+icon (12, 5),
+    // label-only (17, 5). The overlay carries the padding; the hit target
+    // is invisible.
+    let pad_x = if icon_only { 0.0 } else if pill { 32.0 } else if icon is Option.Some { value: _ } { 12.0 } else { 17.0 }
+    let pad_y = if icon_only { 0.0 } else if pill { 10.0 } else { 5.0 }
+    let height = if pill { 44.0 } else { 34.0 }
+    let outer = v.stack(key, .Hug, .Fixed { pt: height })
+    // Minimum width, honoured even for a short label: the spacer is the
+    // widest child when the content is narrower.
+    if min_width > 0.0 {
+        let w = std.num.max(34.0, min_width)
+        v.spacer("minw", .Fixed { pt: w }, .Fixed { pt: 0.0 })
+    }
+    v.button_box("hit", label, if icon_only { .Fixed { pt: 34.0 } } else { .Fill }, .Fill, p.heading().font(), move msg)
+    v.style(ui.slab.Style {
+        radius: blood_adwaita.BUTTON_RADIUS,
+        corners: if pill || circular { ui.CornerShape.Capsule } else { ui.CornerShape.Rounded },
+        radii: radii,
+        fill_color: .Some(fill),
+        ink_color: .Some(ui.Color.clear()),
+        border_w: if colors.border is Option.Some { value: _ } { 1.0 } else { 0.0 },
+        border_color: if colors.border is Option.Some { value: b } { b } else { ui.Color.clear() },
+        opacity: if enabled { 1.0 } else { 0.5 },
+    })
+    if !enabled { v.describe(ui.slab.DISABLED, "") }
+    let overlay = v.aligned("overlay", .Fill, .Fill, 0.0, ui.slab.Align.Center)
+    v.style(ui.slab.Style { pad: ui.slab.Insets.xy(pad_x, pad_y) })
+    v.decorative()
+    v.spacer("lead", .Fill, .Fill)
+    let content = v.row("content", .Hug, .Hug, 6.0)
+    if icon is Option.Some { value: name } {
+        v.icon("icon", name, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: colors.ink } })
+    }
+    if show_label {
+        v.text_in("label", label, p.heading().font())
+        v.style(ui.slab.Style { ink_color: .Some(colors.ink) })
+    }
+    if end_icon is Option.Some { value: name } {
+        v.icon("end", name, ui.slab.Size { w: 16.0, h: 16.0 }, ui.slab.IconSpec { pt_size: 16.0, tint: ui.slab.IconTint.Color { color: colors.ink } })
+    }
+    v.end(move content)
+    v.spacer("trail", .Fill, .Fill)
+    v.end(move overlay)
+    v.end(move outer)
+}
+
+/// An Adwaita button. `icon` is an optional leading symbolic icon; when
+/// `show_label` is false the button is icon-only and `label` is only the
+/// accessibility name. `min_width` is the minimum total width in points
+/// (34 when 0 or smaller). `pill` renders the 44 px tall, 32 px padded
+/// action shape; `circular` a capsule of the same height as a regular
+/// button. `enabled` false dims the button and refuses dispatch.
+pub fn button<Msg>(mut v: ui.slab.View<Msg>, key: str, label: str, style: ButtonStyle, icon: Option<str>, show_label: bool, pill: bool, circular: bool, min_width: f32, enabled: bool, move msg: Msg, p: blood_adwaita.AdwaitaPalette) {
+    adw_button(mut v, key, label, style, icon, Option.None, show_label, pill, circular, min_width, enabled, Option.None, Option.None, move msg, p)
+}
+
+/// A flat icon-only button. `label` is the tooltip and accessibility name;
+/// nothing is pressed until the caller confirms.
+pub fn icon_button<Msg>(mut v: ui.slab.View<Msg>, key: str, icon: str, label: str, enabled: bool, move msg: Msg, p: blood_adwaita.AdwaitaPalette) {
+    button(mut v, key, label, ButtonStyle.Flat, Option.Some(icon), false, false, false, 34.0, enabled, move msg, p)
+}
