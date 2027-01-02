@@ -57,8 +57,8 @@ impl ui.slab.App<Msg> for Widgets {
         blood_adwaita.widgets.check_button(mut v, "chk", "Remember me", s.check_on, false, true, Msg.ToggleCheck, pal)
         blood_adwaita.widgets.check_button(mut v, "rad", "Option A", s.radio_on, true, true, Msg.ToggleRadio, pal)
         blood_adwaita.widgets.slider(mut v, "vol", "Volume", s.volume, 0.0, 100.0, 10.0, [blood_adwaita.widgets.SliderMark { value: 0.0, label: "Low" }, blood_adwaita.widgets.SliderMark { value: 50.0, label: "Mid" }, blood_adwaita.widgets.SliderMark { value: 100.0, label: "High" }], true, Option.None, true, set_volume, pal)
-        let mut name_field = s.name.clone()
-        let mut off_field = ui.TextField { value: "off" }
+        let name_field = s.name.clone()
+        let off_field = ui.TextField { value: "off" }
         blood_adwaita.widgets.entry(mut v, "name", "Name", mut name_field, "Type a name", Option.Some("edit-find-symbolic"), Option.None, false, false, true, name_change, pal)
         blood_adwaita.widgets.entry(mut v, "disabled-name", "Disabled", mut off_field, "", Option.None, Option.None, false, false, false, name_change, pal)
         blood_adwaita.widgets.progress_bar(mut v, "p25", 0.25, "Quarter", pal)
